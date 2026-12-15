@@ -866,7 +866,7 @@ fn ring_pts(cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, n: usize) -> V
 
 /// Miniature eye for the slice localizer: anterior is on the left (cornea), posterior on the
 /// right (optic nerve). `top` = top view (nerve exits nasally, drawn below centre).
-fn eye_localizer(w: f32, h: f32, cx: f32, cy: f32, sc: f32, top: bool) -> Shape {
+pub(crate) fn eye_localizer(w: f32, h: f32, cx: f32, cy: f32, sc: f32, top: bool) -> Shape {
     use std::f32::consts::PI;
     let ink = Color::srgb(0x3b4654);
     let mut sh = Shape::new().rounded_rect([0.0, 0.0, w, h], 3.0, Color::srgb(0xf1e6c8));

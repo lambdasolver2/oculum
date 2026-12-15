@@ -147,7 +147,7 @@ fn labels(s: &AppState, m: &Metrics, aspect: f32) -> El {
     let x_min = m.center_x + 4.0;
     let x_max = m.center_x + m.center_w - 4.0;
     let y_min = 94.0;
-    let y_max = h - 96.0;
+    let y_max = h - 124.0;
     let mut anchors: Vec<(f32, f32, &'static crate::cells::CellType)> = Vec::new();
     for c in CELL_TYPES {
         let p = anchor_world(c, s);
@@ -168,12 +168,14 @@ fn labels(s: &AppState, m: &Metrics, aspect: f32) -> El {
         if n == 0 {
             continue;
         }
-        let mut ys: Vec<f32> = list.iter().map(|a| (a.1 - 9.5).clamp(y_min, y_max - 20.0)).collect();
+        // The right column stops above the "where you are" eye inset.
+        let y_lim = if is_right { y_max - 186.0 } else { y_max };
+        let mut ys: Vec<f32> = list.iter().map(|a| (a.1 - 9.5).clamp(y_min, y_lim - 20.0)).collect();
         for i in 1..n {
             ys[i] = ys[i].max(ys[i - 1] + 23.0);
         }
-        if ys[n - 1] > y_max - 20.0 {
-            ys[n - 1] = y_max - 20.0;
+        if ys[n - 1] > y_lim - 20.0 {
+            ys[n - 1] = y_lim - 20.0;
             for i in (0..n - 1).rev() {
                 ys[i] = ys[i].min(ys[i + 1] - 23.0);
             }
@@ -282,6 +284,58 @@ fn progression_bar(s: &AppState, center_w: f32) -> El {
         )
         .child(txt(narration, 10.0, 600.0, if s.cell_stress == 0 { PANEL_TEXT } else { ACCENT_INK }).w_full().wrap())
         .child(sl)
+}
+
+/// "Where am I?" inset: the whole eye with light entering through cornea and lens, a magnifier
+/// box on the posterior retina near the fovea, and a mini layer strip matching the cell view
+/// (vitreous / light on the left → choroid on the right).
+fn eye_context(_s: &AppState) -> El {
+    let (w, h) = (236.0_f32, 118.0_f32);
+    let sc = 2.35;
+    let cx = 70.0;
+    let cy = h * 0.5;
+    let mut sh = crate::atlas_ui::eye_localizer(146.0, h, cx, cy, sc, false);
+    // Light ray through the pupil and lens to the fovea.
+    let gold = Color::srgb(0xf2b233);
+    sh = sh.stroke(vec![[2.0, cy - 2.6 * sc], [cx - 6.45 * sc, cy - 1.0 * sc], [cx + 10.6 * sc, cy]], 1.2, gold);
+    sh = sh.stroke(vec![[2.0, cy + 2.6 * sc], [cx - 6.45 * sc, cy + 1.0 * sc], [cx + 10.6 * sc, cy]], 1.2, gold);
+    // Magnifier box on the retina at the posterior pole.
+    let bx = cx + 10.0 * sc;
+    let box_ = [bx - 4.0, cy - 7.0, 11.0, 14.0];
+    let teal = Color::srgb(0x0f8f8a);
+    sh = sh
+        .stroke(vec![[box_[0], box_[1]], [box_[0] + box_[2], box_[1]], [box_[0] + box_[2], box_[1] + box_[3]], [box_[0], box_[1] + box_[3]], [box_[0], box_[1]]], 1.6, teal)
+        .stroke(vec![[box_[0] + box_[2], box_[1]], [158.0, 8.0]], 1.0, teal)
+        .stroke(vec![[box_[0] + box_[2], box_[1] + box_[3]], [158.0, h - 8.0]], 1.0, teal);
+    // Mini layer strip (same order and palette as the cell view).
+    let strip: [(f32, u32); 9] = [
+        (0.10, 0xebd69e), // NFL
+        (0.10, 0xcc619e), // GCL
+        (0.12, 0xfbf2dc), // IPL
+        (0.13, 0x33adb3), // INL
+        (0.06, 0xfbeedf), // OPL
+        (0.15, 0x5242a0), // ONL
+        (0.16, 0xf2b838), // photoreceptor segments
+        (0.06, 0x573320), // RPE
+        (0.12, 0x9e4d42), // choroid
+    ];
+    let (x0, x1) = (158.0_f32, w - 4.0);
+    let mut x = x0;
+    for (frac, c) in strip {
+        let ww = (x1 - x0) * frac;
+        sh = sh.rect([x, 8.0, ww, h - 16.0], Color::srgb(c));
+        x += ww;
+    }
+    sh = sh.stroke(vec![[x0, 8.0], [x1, 8.0], [x1, h - 8.0], [x0, h - 8.0], [x0, 8.0]], 1.2, teal);
+    col()
+        .gap(2.0)
+        .padding(5.0)
+        .radius(3.0)
+        .fill(glass())
+        .border(1.0, glass_border())
+        .child(txt("WHERE YOU ARE · retina near the fovea (~250 µm thick)", 7.8, 650.0, ACCENT_INK))
+        .child(canvas(sh).key("cells-eye-context").size(w, h))
+        .child(txt("light → vitreous · ganglion … photoreceptors · RPE · choroid", 7.4, 500.0, MUTED))
 }
 
 fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
@@ -425,7 +479,8 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     host = host
         .child(row().absolute(m.center_x, 8.0).w(m.center_w).justify_center().child(cam))
         .child(row().absolute(m.center_x, 37.0).w(m.center_w).justify_center().child(view))
-        .child(col().absolute(m.center_x, bar_y).w(m.center_w).child(progression_bar(s, m.center_w)));
+        .child(col().absolute(m.center_x, bar_y).w(m.center_w).child(progression_bar(s, m.center_w)))
+        .child(col().absolute(m.center_x + m.center_w - 262.0, bar_y - 176.0).child(eye_context(s)));
     if s.cell_o2 {
         // Colour key for the oxygen map.
         let mut key = row().gap(0.0);
