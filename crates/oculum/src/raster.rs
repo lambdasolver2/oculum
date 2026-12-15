@@ -13,7 +13,7 @@ pub const PERIM_W: usize = 320;
 pub const PERIM_H: usize = 288;
 pub const SCENE_W: usize = 320;
 pub const SCENE_H: usize = 320;
-pub const FIELD_N: usize = 112;
+pub const FIELD_N: usize = 224;
 pub const DIAG_W: usize = 900;
 pub const DIAG_H: usize = 380;
 pub const BLUR_W: usize = 440;
@@ -374,13 +374,14 @@ impl Caches {
 /* -------------------------------------------------------------------------- */
 
 pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, t_sec: f64, _compact: bool) {
-    let w = PERIM_W as i32;
-    let h = PERIM_H as i32;
-    let gw = 96usize;
-    let gh = 86usize;
+    // Rendered at 2x (and a 2x denser field grid) so scotoma edges stay crisp on HiDPI screens.
+    let w = (PERIM_W * 2) as i32;
+    let h = (PERIM_H * 2) as i32;
+    let gw = 192usize;
+    let gh = 172usize;
     let grid = sample_field_bounds(model, t_sec, gw, gh, 100.0, 90.0);
-    let mut cv = Canvas::new(PERIM_W, PERIM_H, [6, 10, 17]);
-    let pad = 18.0_f32;
+    let mut cv = Canvas::new(PERIM_W * 2, PERIM_H * 2, [6, 10, 17]);
+    let pad = 36.0_f32;
     let s = ((w as f32 - 2.0 * pad) / 200.0).min((h as f32 - 2.0 * pad) / 180.0);
     let cx = w as f32 / 2.0;
     let cy = h as f32 / 2.0;
@@ -472,7 +473,7 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
             let mut alpha = 0.0_f32;
             for ring in [10.0_f32, 20.0, 30.0, 45.0, 60.0, 90.0] {
                 let major = ring == 30.0 || ring == 60.0 || ring == 90.0;
-                let half_w = if major { 0.62 } else { 0.42 };
+                let half_w = if major { 0.62 } else { 0.42 } * 1.0;
                 if (rdeg - ring).abs() < half_w {
                     alpha = alpha.max(if major { 0.42 } else { 0.22 });
                 }
@@ -482,7 +483,7 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
             let diff = (deg - nearest).abs();
             let ang_w = (diff.to_radians().sin().abs()) * dist;
             let major = (nearest as i32).rem_euclid(90) == 0;
-            if dist > 2.0 && ang_w < if major { 0.7 } else { 0.5 } {
+            if dist > 4.0 && ang_w < if major { 1.4 } else { 1.0 } {
                 alpha = alpha.max(if major { 0.34 } else { 0.15 });
             }
             if alpha > 0.0 {
@@ -505,11 +506,11 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
             let q = dx.hypot(dy);
             let mean_r = (brx * bry).sqrt();
             let dd = (q - 1.0) * mean_r;
-            if dd.abs() < 1.0 {
+            if dd.abs() < 2.0 {
                 let theta = dy.atan2(dx);
                 let dash = ((theta / std::f32::consts::TAU * 22.0).rem_euclid(1.0)) > 0.42;
                 if dash {
-                    cv.blend(px, py, amber, 0.85 * (1.0 - dd.abs() * 0.35));
+                    cv.blend(px, py, amber, 0.85 * (1.0 - dd.abs() * 0.18));
                 }
             }
         }
@@ -517,9 +518,9 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
 
     // fixation crosshair
     let dark = Rgb::new(8.0, 12.0, 18.0);
-    cv.line(cx - 9.0, cy, cx + 9.0, cy, dark, 1.4, 0.8);
-    cv.line(cx, cy - 9.0, cx, cy + 9.0, dark, 1.4, 0.8);
-    cv.circle(cx, cy, 2.4, Rgb::new(227.0, 93.0, 79.0), 1.0);
+    cv.line(cx - 18.0, cy, cx + 18.0, cy, dark, 2.8, 0.8);
+    cv.line(cx, cy - 18.0, cx, cy + 18.0, dark, 2.8, 0.8);
+    cv.circle(cx, cy, 4.8, Rgb::new(227.0, 93.0, 79.0), 1.0);
 
     // vignette
     for py in 0..h {
@@ -537,18 +538,18 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
     // labels — note the temporal field is on the right for OD and on the left for OS.
     let label_c = Rgb::new(178.0, 194.0, 212.0);
     let dim_c = Rgb::new(120.0, 140.0, 160.0);
-    cv.text("SUPERIOR", cx as i32, 5, 1, label_c, 0.72, 1);
-    cv.text("INFERIOR", cx as i32, h - 12, 1, label_c, 0.72, 1);
+    cv.text("SUPERIOR", cx as i32, 10, 2, label_c, 0.72, 1);
+    cv.text("INFERIOR", cx as i32, h - 24, 2, label_c, 0.72, 1);
     let left = if eye == MonocularEye::OD { "NASAL" } else { "TEMPORAL" };
     let right = if eye == MonocularEye::OD { "TEMPORAL" } else { "NASAL" };
-    cv.text(left, 4, h - 18, 1, label_c, 0.70, 0);
-    cv.text(right, w - 4, h - 18, 1, label_c, 0.70, 2);
+    cv.text(left, 8, h - 36, 2, label_c, 0.70, 0);
+    cv.text(right, w - 8, h - 36, 2, label_c, 0.70, 2);
     for deg in [-90i32, -60, -30, 30, 60, 90] {
         let tx = cx + deg as f32 * s;
-        cv.text(&format!("{}°", deg.abs()), tx as i32, (cy - 10.0) as i32, 1, dim_c, 0.55, 1);
+        cv.text(&format!("{}°", deg.abs()), tx as i32, (cy - 20.0) as i32, 2, dim_c, 0.55, 1);
     }
-    cv.text(eye.as_str(), 8, 6, 2, Rgb::new(246.0, 180.0, 91.0), 0.95, 0);
-    cv.text("BLIND SPOT", bx as i32, (by - bry - 11.0) as i32, 1, amber, 0.78, 1);
+    cv.text(eye.as_str(), 16, 12, 4, Rgb::new(246.0, 180.0, 91.0), 0.95, 0);
+    cv.text("BLIND SPOT", bx as i32, (by - bry - 22.0) as i32, 2, amber, 0.78, 1);
 
     cv.write_to(pixels);
 }

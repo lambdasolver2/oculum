@@ -18,6 +18,11 @@ thread_local! {
 }
 
 thread_local! {
+    /// Vertical pan of the 2D section in q-units (mirrors uniform slot 34).
+    pub static SECTION_PAN_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+thread_local! {
     static STAGE_FIT: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([1.6, 0.5, 0.6]) };
 }
 
@@ -111,10 +116,37 @@ pub fn camera_cfg(
 /// plane offset along the shader's plane normal.
 pub fn camera_cfg_for(state: &AppState) -> CamCfg {
     if state.camera == CameraPreset::Section {
-        section_cfg_for(state)
+        let mut c = section_cfg_for(state);
+        c.target[0] += state.pan[0];
+        c
     } else {
-        camera_cfg(state.camera, state.orbit_yaw, state.orbit_pitch, state.explode, state.zoom)
+        let mut c = camera_cfg(state.camera, state.orbit_yaw, state.orbit_pitch, state.explode, state.zoom);
+        if (c.view_mode - 1.0).abs() > 0.5 {
+            apply_pan(&mut c, state.pan);
+        }
+        c
     }
+}
+
+/// Camera right / up unit vectors (matching the shader, incl. the right-eye mirror).
+pub fn cam_basis(c: &CamCfg) -> ([f32; 3], [f32; 3]) {
+    let dir = [c.yaw.sin() * c.pitch.cos(), c.pitch.sin(), c.yaw.cos() * c.pitch.cos()];
+    let fwd = norm(scale(dir, -1.0));
+    // Mirrored camera (see eye.wgsl): right eye shown with the correct laterality.
+    let right = scale(norm(cross(fwd, [0.0, 1.0, 0.0])), -1.0);
+    let up = scale(cross(right, fwd), -1.0);
+    (right, up)
+}
+
+/// Shift the orbit target in the screen plane (pan), in mm.
+pub fn apply_pan(c: &mut CamCfg, pan: [f32; 2]) {
+    let (r, u) = cam_basis(c);
+    c.target = add(c.target, add(scale(r, pan[0]), scale(u, pan[1])));
+}
+
+/// World mm per screen pixel at the orbit target (for pan drags).
+pub fn mm_per_px(c: &CamCfg, stage_h: f32) -> f32 {
+    2.0 * c.dist * (c.fov_deg.to_radians() * 0.5).tan() / stage_h.max(1.0)
 }
 
 /// Section-view camera for the state's slice plane / offset (also used to place labels on the
@@ -183,7 +215,8 @@ fn struct_index(id: &str) -> i32 {
         .map_or(-1, |i| i as i32)
 }
 
-pub fn eye_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
+pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8) -> ElementShader {
+    let draft = draft_kind > 0;
     let cfg = camera_cfg_for(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let mut systems_mask: u32 = 0;
@@ -218,10 +251,12 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
     // no soft shadows/AO, no supersampling and no ray-traced pass. When still, the full-quality
     // (and, at Balanced/Cinematic, supersampled) image is rendered again.
     let section = state.camera == CameraPreset::Section;
-    let quality_eff = if draft && !section { -1.0 } else { state.quality.value() };
+    // quality: -1 hull draft (analytic outline), -2 lite draft (all geometry, fewer steps).
+    let quality_eff = if draft && !section { if draft_kind == 2 { -1.0 } else { -2.0 } } else { state.quality.value() };
     let ray_eff = state.ray_tracing && !draft;
     let slicer_on = state.slicer_3d && !section;
-    let floats: [f32; 34] = [
+    SECTION_PAN_Y.with(|v| v.set(if section { state.pan[1] } else { 0.0 }));
+    let floats: [f32; 35] = [
         aspect.max(0.2),
         state.shader_time,
         cfg.yaw,
@@ -257,8 +292,8 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
         if state.aura_side == oculum_vision::Side::Right { 1.0 } else { -1.0 },
         // 29: visibility bits for structures 28+ (short ciliary nerves).
         (extra & 0x3fff) as f32,
-        // 30: render style (0 photoreal, 1 engraving).
-        if (section && state.engraving_2d) || (!section && state.engraving) { 1.0 } else { 0.0 },
+        // 30: render style (0 realistic, 1 engraving, 2 textbook).
+        state.style.code(),
         // 31..33: 3D slicer (mode, plane, world offset) — same plane as the 2D section.
         if slicer_on { if state.slicer_flip { -1.0 } else { 1.0 } } else { 0.0 },
         match state.slice_plane {
@@ -267,6 +302,8 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
             SlicePlane::Coronal => 2.0,
         },
         state.slice_offset,
+        // 34: vertical pan of the 2D section (q-units).
+        if section { state.pan[1] } else { 0.0 },
     ];
     let mut u = ShaderUniforms::new();
     for v in floats {
@@ -300,6 +337,11 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Option<(f32, f32)> {
+    project_point_m(cfg, aspect, p, w, h, true)
+}
+
+/// Projection with an explicit camera mirror (the eye renderer mirrors, the cell renderer not).
+pub fn project_point_m(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32, mirror: bool) -> Option<(f32, f32)> {
     if (cfg.view_mode - 1.0).abs() < 0.5 {
         return None;
     }
@@ -314,6 +356,7 @@ pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> 
             let along = p[0] * cfg.yaw.cos() + p[1] * cfg.yaw.sin();
             ((cfg.target[2] - p[2]) / half + cfg.target[0], along / half)
         };
+        let qy = qy + SECTION_PAN_Y.with(|v| v.get());
         let u = (qx / aspect + 1.0) * 0.5;
         let vv = (1.0 - qy) * 0.5;
         if !(-0.02..=1.02).contains(&u) || !(-0.02..=1.02).contains(&vv) {
@@ -329,8 +372,10 @@ pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> 
     ];
     let ro = add(cfg.target, scale(dir, cfg.dist));
     let fwd = norm(sub(cfg.target, ro));
-    let right = norm(cross(fwd, [0.0, 1.0, 0.0]));
-    let up = cross(right, fwd);
+    // Mirrored camera (see eye.wgsl): right eye shown with the correct laterality.
+    let m = if mirror { -1.0 } else { 1.0 };
+    let right = scale(norm(cross(fwd, [0.0, 1.0, 0.0])), m);
+    let up = scale(cross(right, fwd), m);
     let v = sub(p, ro);
     let z = dot(v, fwd);
     if z <= 0.2 {

@@ -64,16 +64,22 @@ pub fn glass_border() -> Color {
 
 /* ------------------------------- typography ------------------------------- */
 
+/// Global readability scale for all UI text (sizes in the code are design sizes; small sizes
+/// get a little more boost than large ones so dense panels stay legible).
+pub fn ts(size: f32) -> f32 {
+    if size < 12.0 { size * 1.16 } else { size * 1.08 }
+}
+
 pub fn style(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight)
+    TextStyle::new(ts(size), weight)
 }
 
 pub fn body_style(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight).lh(size * 1.42)
+    TextStyle::new(ts(size), weight).lh(ts(size) * 1.42)
 }
 
 pub fn caption_style(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight).tracking(0.45)
+    TextStyle::new(ts(size), weight).tracking(0.45)
 }
 
 /// Single-line text with explicit size / weight / colour.
@@ -386,15 +392,23 @@ pub fn slider(
             Phase::Down => {
                 d.data = get(s);
                 set(s, to_value(d.x));
+                // Live slider: 3D renders a lite (fewer steps, no supersampling) frame while the
+                // knob moves; full quality returns ~150 ms after it stops.
+                s.mark_slider();
+                tx.wake_after(std::time::Duration::from_millis(60));
             }
             Phase::Move => {
                 set(s, to_value(d.x));
+                s.mark_slider();
                 tx.instant();
+                tx.wake_after(std::time::Duration::from_millis(60));
             }
             Phase::Up => {
                 if d.cancelled() {
                     set(s, d.data);
                 }
+                s.mark_slider();
+                tx.wake_after(std::time::Duration::from_millis(60));
             }
         })
         .child(

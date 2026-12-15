@@ -740,6 +740,7 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     if s.interact_until > 0.0 && !s.pointer_drag && !s.auto_rotate {
         if t >= s.interact_until {
             s.interact_until = 0.0;
+            s.slider_active = false;
             changed = true;
         } else {
             let wait = ((s.interact_until - t) * 1000.0).ceil().max(1.0) as u64;

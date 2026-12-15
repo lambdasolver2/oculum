@@ -111,7 +111,7 @@ pub fn scenario_list(s: &AppState, _for_atlas: bool) -> El {
 }
 
 fn search_box(s: &AppState) -> El {
-    text_input(&s.search, TextStyle::new(10.6, 450.0))
+    text_input(&s.search, crate::theme::style(10.6, 450.0))
         .key("anatomy-search")
         .label("Search structures")
         .placeholder("Search structures, tags, clinical…", DIM)
@@ -657,6 +657,29 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
 /* Stage overlays: viewport controls, labels, instruments                     */
 /* -------------------------------------------------------------------------- */
 
+/// Style: Realistic (default) · Textbook · Engraving — applies to 2D and 3D.
+pub(crate) fn style_switch(s: &AppState) -> El {
+    let mut r = row().radius(2.0).border(1.0, BORDER);
+    for st in crate::state::RenderStyle::ALL {
+        let active = s.style == st;
+        r = r.child(
+            el()
+                .role("button")
+                .label(format!("Style: {}", st.label()))
+                .focusable(true)
+                .h(21.0)
+                .px(6.0)
+                .center()
+                .fill(if active { ACCENT } else { CARD })
+                .hover_fill(if active { ACCENT } else { CARD_HI })
+                .press_fill(INSET)
+                .child(txt(st.label(), 8.8, 600.0, if active { Color::WHITE } else { PANEL_TEXT }))
+                .on_press(move |s: &mut AppState| s.style = st),
+        );
+    }
+    r
+}
+
 /// Segmented 2D / 3D switch (first control in the camera bar).
 pub(crate) fn dim_switch(s: &AppState) -> El {
     let two_d = s.camera == CameraPreset::Section;
@@ -718,17 +741,7 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
         .child(stage_btn("Isolate", s.isolate, |s: &mut AppState| {
             s.isolate = !s.isolate;
         }))
-        .child(stage_btn(
-            "Engraving",
-            if s.camera == CameraPreset::Section { s.engraving_2d } else { s.engraving },
-            |s: &mut AppState| {
-                if s.camera == CameraPreset::Section {
-                    s.engraving_2d = !s.engraving_2d;
-                } else {
-                    s.engraving = !s.engraving;
-                }
-            },
-        ))
+        .child(style_switch(s))
         .child(stage_btn("Slicer", s.slicer_3d, |s: &mut AppState| {
             let on = !s.slicer_3d;
             s.set_slicer_3d(on);
@@ -741,7 +754,8 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
                 .align(rune::Align::Center),
         )
         .child(stage_btn("+", false, |s: &mut AppState| s.zoom_by(1.18)))
-        .child(stage_btn("Fit", false, |s: &mut AppState| s.reset_zoom()));
+        .child(stage_btn("Fit", false, |s: &mut AppState| s.reset_zoom()))
+        .child(stage_btn("Pan", s.pan_mode, |s: &mut AppState| s.pan_mode = !s.pan_mode));
     if show_quality {
         r = r
             .child(el().size(1.0, 13.0).fill(BORDER))
@@ -841,6 +855,69 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
         })
 }
 
+fn ring_pts(cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, n: usize) -> Vec<[f32; 2]> {
+    (0..=n)
+        .map(|i| {
+            let a = a0 + (a1 - a0) * i as f32 / n as f32;
+            [cx + a.cos() * rx, cy + a.sin() * ry]
+        })
+        .collect()
+}
+
+/// Miniature eye for the slice localizer: anterior is on the left (cornea), posterior on the
+/// right (optic nerve). `top` = top view (nerve exits nasally, drawn below centre).
+fn eye_localizer(w: f32, h: f32, cx: f32, cy: f32, sc: f32, top: bool) -> Shape {
+    use std::f32::consts::PI;
+    let ink = Color::srgb(0x3b4654);
+    let mut sh = Shape::new().rounded_rect([0.0, 0.0, w, h], 3.0, Color::srgb(0xf1e6c8));
+    // Orbital fat background hint + extraocular muscles (straps above / below the globe).
+    let m_off = 12.6 * sc;
+    for sgn in [-1.0_f32, 1.0] {
+        let y0 = cy + sgn * m_off;
+        let pts = vec![
+            [cx - 6.0 * sc, y0 - sgn * 1.2 * sc],
+            [cx + 2.0 * sc, y0 + sgn * 0.6 * sc],
+            [w - 2.0, cy + sgn * 4.0 * sc],
+            [w - 2.0, cy + sgn * 2.4 * sc],
+            [cx + 2.0 * sc, y0 - sgn * 0.9 * sc],
+            [cx - 6.0 * sc, y0 - sgn * 2.2 * sc],
+        ];
+        sh = sh.fill(pts, Color::srgb(0xd9776f));
+    }
+    // Optic nerve with sheath.
+    let ny = if top { cy + 3.4 * sc } else { cy - 0.3 * sc };
+    sh = sh.fill(
+        vec![[cx + 10.5 * sc, ny - 1.7 * sc], [w - 2.0, ny - 1.5 * sc], [w - 2.0, ny + 1.9 * sc], [cx + 10.5 * sc, ny + 1.7 * sc]],
+        Color::srgb(0xf2dfa6),
+    );
+    sh = sh.stroke(vec![[cx + 10.5 * sc, ny - 1.7 * sc], [w - 2.0, ny - 1.5 * sc]], 0.8, ink);
+    sh = sh.stroke(vec![[cx + 10.5 * sc, ny + 1.7 * sc], [w - 2.0, ny + 1.9 * sc]], 0.8, ink);
+    // Globe: sclera (white), choroid (dark red) and retina (pink) lining the posterior 2/3.
+    sh = sh.fill(ring_pts(cx, cy, 11.9 * sc, 11.9 * sc, 0.0, 2.0 * PI, 64), Color::srgb(0xf4f1ea));
+    sh = sh.stroke(ring_pts(cx, cy, 11.9 * sc, 11.9 * sc, -2.35, 2.35, 48), 1.1, ink);
+    sh = sh.stroke(ring_pts(cx, cy, 11.2 * sc, 11.2 * sc, -2.25, 2.25, 48), 1.4, Color::srgb(0x7a2a24));
+    sh = sh.stroke(ring_pts(cx, cy, 10.7 * sc, 10.7 * sc, -2.2, 2.2, 48), 1.0, Color::srgb(0xe99a86));
+    sh = sh.fill(ring_pts(cx, cy, 10.4 * sc, 10.4 * sc, 0.0, 2.0 * PI, 48), Color::srgb(0xf8f6f0));
+    // Cornea (clear dome, anterior = left) and anterior chamber.
+    let cc = cx - 5.03 * sc;
+    sh = sh.fill(ring_pts(cx - (5.03 - 0.0) * sc, cy, 7.8 * sc, 7.8 * sc, PI - 0.78, PI + 0.78, 20), Color::srgb(0xd6ecf7));
+    sh = sh.stroke(ring_pts(cc, cy, 7.8 * sc, 7.8 * sc, PI - 0.80, PI + 0.80, 20), 1.1, Color::srgb(0x4a7fa0));
+    // Iris (brown bars) and lens (biconvex).
+    let ix = cx - 9.1 * sc;
+    sh = sh
+        .line([ix, cy - 5.7 * sc], [ix, cy - 1.6 * sc], 1.8, LineCap::Butt, Color::srgb(0x7a4a24))
+        .line([ix, cy + 1.6 * sc], [ix, cy + 5.7 * sc], 1.8, LineCap::Butt, Color::srgb(0x7a4a24));
+    sh = sh.fill(ring_pts(cx - 6.45 * sc, cy, 1.9 * sc, 4.6 * sc, 0.0, 2.0 * PI, 32), Color::srgb(0xb9d3ee));
+    sh = sh.stroke(ring_pts(cx - 6.45 * sc, cy, 1.9 * sc, 4.6 * sc, 0.0, 2.0 * PI, 32), 0.8, Color::srgb(0x4a6f9a));
+    // Ciliary body.
+    for sgn in [-1.0_f32, 1.0] {
+        sh = sh.fill(ring_pts(cx - 8.0 * sc, cy + sgn * 5.6 * sc, 0.9 * sc, 0.7 * sc, 0.0, 2.0 * PI, 12), Color::srgb(0x8c3833));
+    }
+    // Fovea marker (posterior pole) and optic disc.
+    sh = sh.fill(ring_pts(cx + 10.6 * sc, cy, 0.7 * sc, 0.7 * sc, 0.0, 2.0 * PI, 10), Color::srgb(0xe2a23a));
+    sh
+}
+
 /// 2D controls: cutting plane, MRI-style slice position, and a localizer (right) that shows where
 /// the current slice cuts the eye in the orthogonal view.
 fn section_bar(s: &AppState, center_w: f32) -> El {
@@ -879,53 +956,42 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
         .gap(4.0)
         .child(planes)
         .child(pos)
-        .child(txt(
-            if s.camera == CameraPreset::Section {
-                format!("{} · drag up/down on the image or use the scroll bar", orient)
-            } else {
-                "3D slicer · same plane as the 2D view · scroll bar on the right moves the cut · drag to orbit".to_string()
-            },
-            8.0,
-            500.0,
-            MUTED,
-        ));
-    // Localizer: orthogonal schematic (side view for axial/coronal, top view for sagittal) with
-    // the slice drawn as a teal line.
-    let sc = 1.55; // px per mm
-    let cx = loc_w * 0.62;
+        .child(
+            txt(
+                if s.camera == CameraPreset::Section {
+                    format!("{} · drag up/down on the image or use the scroll bar", orient)
+                } else {
+                    "3D slicer · same plane as the 2D view · scroll bar on the right moves the cut · drag to orbit".to_string()
+                },
+                8.4,
+                500.0,
+                MUTED,
+            )
+            .w_full()
+            .wrap()
+            .pb(2.0),
+        );
+    // Localizer: a small anatomical drawing of the eye in the orthogonal view (side view for
+    // axial / coronal slices, top view for sagittal) with the current slice as a teal line.
+    let sc = 1.75; // px per mm
+    let cx = loc_w * 0.56;
     let cy = loc_h * 0.5;
-    let mut shape = Shape::new().rounded_rect([0.0, 0.0, loc_w, loc_h], 3.0, Color::srgb(0xf4f7fa));
-    let mut circle: Vec<[f32; 2]> = Vec::new();
-    for i in 0..=48 {
-        let a = i as f32 / 48.0 * std::f32::consts::TAU;
-        circle.push([cx + a.cos() * 11.9 * sc, cy + a.sin() * 11.9 * sc]);
-    }
-    let ink = Color::srgb(0x3b4654);
-    shape = shape.stroke(circle, 1.2, ink);
-    // Cornea bump (anterior = left) and optic nerve (posterior = right).
-    let mut cornea: Vec<[f32; 2]> = Vec::new();
-    for i in 0..=16 {
-        let a = (i as f32 / 16.0 - 0.5) * 1.5;
-        cornea.push([cx - (5.03 + 7.8 * a.cos()) * sc, cy + 7.8 * a.sin() * sc]);
-    }
-    shape = shape.stroke(cornea, 1.2, ink);
-    // Nerve exits nasally: below centre in the top view (sagittal localizer), at centre in side view.
-    let ny = if s.slice_plane == SlicePlane::Sagittal { cy + 4.2 * sc } else { cy - 0.4 * sc };
-    shape = shape
-        .stroke(vec![[cx + 11.2 * sc, ny - 1.6 * sc], [loc_w - 2.0, ny - 1.4 * sc]], 1.1, ink)
-        .stroke(vec![[cx + 11.2 * sc, ny + 1.6 * sc], [loc_w - 2.0, ny + 1.8 * sc]], 1.1, ink);
+    let shape = eye_localizer(loc_w, loc_h, cx, cy, sc, s.slice_plane == SlicePlane::Sagittal);
     let teal = Color::srgb(0x0f8f8a);
-    match s.slice_plane {
+    let shape = match s.slice_plane {
         SlicePlane::Axial | SlicePlane::Sagittal => {
-            // Side view: superior is up, so +y offset draws higher. Top view: temporal (+x) up.
             let y = cy - s.slice_offset * sc;
-            shape = shape.line([4.0, y], [loc_w - 4.0, y], 1.8, LineCap::Round, teal);
+            shape
+                .line([3.0, y], [loc_w - 3.0, y], 3.4, LineCap::Round, Color::WHITE.alpha(0.8))
+                .line([3.0, y], [loc_w - 3.0, y], 1.8, LineCap::Round, teal)
         }
         SlicePlane::Coronal => {
             let x = cx - s.slice_offset * sc;
-            shape = shape.line([x, 4.0], [x, loc_h - 4.0], 1.8, LineCap::Round, teal);
+            shape
+                .line([x, 3.0], [x, loc_h - 3.0], 3.4, LineCap::Round, Color::WHITE.alpha(0.8))
+                .line([x, 3.0], [x, loc_h - 3.0], 1.8, LineCap::Round, teal)
         }
-    }
+    };
     let loc_caption = match s.slice_plane {
         SlicePlane::Axial | SlicePlane::Coronal => "Localizer · side view",
         SlicePlane::Sagittal => "Localizer · top view",
@@ -1083,7 +1149,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     // Place chips in two textbook columns (left / right margins of the centre column), each
     // sorted by anchor height, so leader lines keep the same vertical order as their anchors and
     // never cross each other or run over another label. Each side holds at most `per_side`.
-    let chip_w = |st: &oculum_core::AnatomyStructure| st.name.chars().count() as f32 * 4.9 + 30.0;
+    let chip_w = |st: &oculum_core::AnatomyStructure| st.name.chars().count() as f32 * 5.75 + 32.0;
     let per_side = if section { 12 } else { 6 };
     let mid = if anchors.is_empty() {
         m.center_x + m.center_w * 0.5
@@ -1241,8 +1307,13 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let shader_state = cx.shader_status(&spec);
     crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
     // Adaptive quality: draft while the camera moves, refined full-quality frame once still.
-    let draft = s.pointer_drag || s.auto_rotate || s.interact_until > 0.0;
-    let shader = eye_shader(s, aspect, draft);
+    let mut draft_kind = s.draft_kind();
+    // Any click / toggle that changes the image renders a lite frame immediately, then refines.
+    if draft_kind == 0 && refine_pending(cx, scene_sig(s, aspect)) {
+        draft_kind = 1;
+    }
+    let draft = draft_kind > 0;
+    let shader = eye_shader(s, aspect, draft_kind);
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -1293,7 +1364,22 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     Phase::Down => {
                         s.drag_yaw = s.orbit_yaw;
                         s.drag_pitch = if s.camera == CameraPreset::Section { s.slice_offset } else { s.orbit_pitch };
+                        s.drag_pan = s.pan;
                         s.pointer_drag = true;
+                        let mods = d.press_mods();
+                        d.data = if s.pan_mode || mods.shift || mods.ctrl || mods.alt { 1.0 } else { 0.0 };
+                    }
+                    Phase::Move if d.data > 0.5 => {
+                        // Pan: the image follows the pointer.
+                        if s.camera == CameraPreset::Section {
+                            let k = 2.0 / d.h.max(1.0);
+                            s.pan = [s.drag_pan[0] + d.dx * k, s.drag_pan[1] - d.dy * k];
+                        } else if s.camera != CameraPreset::Fundus {
+                            let cfg = crate::eye_shader::camera_cfg_for(s);
+                            let k = crate::eye_shader::mm_per_px(&cfg, d.h);
+                            s.pan = [s.drag_pan[0] - d.dx * k, s.drag_pan[1] + d.dy * k];
+                        }
+                        tx.instant();
                     }
                     Phase::Move if s.camera == CameraPreset::Section => {
                         // MRI-style: drag up / down scrolls through slices (~0.06 mm per pixel).
@@ -1316,7 +1402,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     }
                     Phase::Up => {
                         s.pointer_drag = false;
-                        if d.dx.abs() + d.dy.abs() < 5.0 {
+                        if d.dx.abs() + d.dy.abs() < 5.0 && d.data < 0.5 {
                             let a = (d.w / d.h.max(1.0)).clamp(0.35, 3.0);
                             s.selected = pick_structure(s, a, d.w, d.h, d.x, d.y);
                             if s.selected.is_none() {
@@ -1334,7 +1420,8 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let two_cam_rows = m.center_w < 424.0;
     let view_y = 8.0 + if two_cam_rows { 55.0 } else { 29.0 };
     let bar_rows = if m.center_w >= 640.0 { 1.0 } else { 2.0 };
-    let bar_h = if bar_rows == 1.0 { 68.0 } else { 106.0 };
+    let slicing_bar = s.camera == CameraPreset::Section || s.slicer_3d;
+    let bar_h = if slicing_bar { 112.0 } else if bar_rows == 1.0 { 68.0 } else { 106.0 };
     let bar_y = (m.main_h - 10.0 - bar_h).max(view_y + 34.0);
     // Small technical status chip (top-left of the centre column, below the view bar).
     let status = row()
@@ -1408,6 +1495,47 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
         return crate::cells_ui::panels(s, cx, m);
     }
     (atlas_left(s, m), atlas_stage(s, cx, m), atlas_right(s, m))
+}
+
+thread_local! {
+    /// (last scene signature, unix ms when it last changed)
+    static SCENE_SIG: std::cell::Cell<(u64, i64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Signature of everything that changes the 3D image except time (clicks, toggles, presets).
+pub(crate) fn scene_sig(s: &AppState, aspect: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let key = format!(
+        "{:?}|{:.3}|{:.4}|{:.4}|{:.4}|{:.3}|{:.3}|{:.3}|{:.3}|{:.3}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:.3}|{}|{:?}|{}|{}|{}|{}|{:?}|{:.3}|{}|{}|{:?}|{:.3}|{}|{:?}|{:?}|{}",
+        s.camera, aspect, s.orbit_yaw, s.orbit_pitch, s.zoom, s.cutaway, s.explode, s.light, s.accommodation, s.flow,
+        s.selected, s.hovered, s.system_visible, s.hidden, s.isolate, s.scenario_id, s.scenario_t, s.ray_tracing,
+        s.quality, s.style.code(), s.engraving_2d, s.slicer_3d, s.slicer_flip, s.slice_plane, s.slice_offset, s.micro,
+        s.cell_stress, s.cell_selected, s.cell_sev, s.cell_o2, s.cell_hovered, s.scenario_eye, s.labels
+    );
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut h);
+    h.finish()
+}
+
+/// True while a recent change is waiting for its full-quality refine (~170 ms after the last
+/// change); schedules the view rebuild that performs the refine.
+pub(crate) fn refine_pending(cx: &mut Cx<AppState>, sig: u64) -> bool {
+    let now = cx.unix_ms();
+    let (last, at) = SCENE_SIG.with(|c| c.get());
+    if last == 0 {
+        SCENE_SIG.with(|c| c.set((sig, now - 1000)));
+        return false;
+    }
+    if sig != last {
+        SCENE_SIG.with(|c| c.set((sig, now)));
+        cx.wake_at_unix(now + 170);
+        return true;
+    }
+    if now - at < 160 {
+        cx.wake_at_unix(at + 170);
+        return true;
+    }
+    false
 }
 
 /// Eye / Cells scale switch (next to the 2D / 3D switch).

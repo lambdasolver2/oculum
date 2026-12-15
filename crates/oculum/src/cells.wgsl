@@ -517,7 +517,7 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
         // 2D: plane z = 0 through the front row of cells, vitreous on the left.
         let half = max(u(4u), 10.0);
         let wx = (q2.x - u(16u)) * half;
-        let p = vec3<f32>(wx, q2.y * half, 0.0);
+        let p = vec3<f32>(wx, (q2.y - u(17u)) * half, 0.0);
         let q = c_local(p);
         let h = c_map(q);
         var col = c_histo(q, h, pxs * half);

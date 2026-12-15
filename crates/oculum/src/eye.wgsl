@@ -6,6 +6,7 @@
 // 28 aura_side (+1 right hemifield loss -> left V1, -1 left hemifield loss -> right V1)
 // 29 extra visibility bits for structures 28+ (bit 0 = short ciliary nerves)
 // 30 render style (0 photoreal PBR, 1 anatomical engraving)
+// 34 vertical pan of the 2D section (q units)
 // 31 3D slicer (0 off, +1 keep side below the plane, -1 flipped) | 32 plane (0 axial y, 1 sagittal x,
 // 2 coronal z) | 33 plane offset in mm (world)
 
@@ -25,6 +26,9 @@ fn oc_slicer_sd(p: vec3<f32>) -> f32 {
 }
 
 fn u(i: u32) -> f32 { return rune_param(i); }
+
+// Render style (slot 30): 0 realistic, 1 engraving, 2 textbook.
+fn oc_style() -> i32 { return i32(u(30u) + 0.5); }
 
 // Runtime zero (aspect is always > 0). Used as a loop start so GPU compilers cannot fully unroll
 // loops around the SDF / renderer — keeps pipeline compile time down.
@@ -441,17 +445,17 @@ fn oc_box_light(d: vec3<f32>, ldir: vec3<f32>, hw: f32, hh: f32, soft: f32) -> f
 fn oc_studio_env(d: vec3<f32>) -> vec3<f32> {
     let yy = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
     var c = mix(vec3<f32>(0.010, 0.014, 0.022), vec3<f32>(0.040, 0.052, 0.072), smoothstep(0.0, 1.0, yy));
-    let key_dir = normalize(vec3<f32>(-0.46, 0.64, 0.62));
+    let key_dir = normalize(vec3<f32>(0.46, 0.64, 0.62));
     let k = dot(d, key_dir);
     c += vec3<f32>(1.0, 0.93, 0.84) * smoothstep(0.86, 0.985, k) * 2.2;
     c += vec3<f32>(1.0, 0.86, 0.70) * pow(clamp(k, 0.0, 1.0), 42.0) * 1.0;
     // Large key softbox (upper-left window) + narrow cool rim strip (right window).
     c += vec3<f32>(1.0, 0.97, 0.92) * oc_box_light(d, key_dir, 0.32, 0.17, 0.055) * 4.6;
-    let win2 = normalize(vec3<f32>(0.70, 0.32, 0.60));
+    let win2 = normalize(vec3<f32>(-0.70, 0.32, 0.60));
     c += vec3<f32>(0.74, 0.88, 1.0) * oc_box_light(d, win2, 0.085, 0.30, 0.04) * 2.6;
     let s = dot(d, win2);
     c += vec3<f32>(0.35, 0.58, 0.85) * smoothstep(0.90, 0.992, s) * 0.7;
-    let r = dot(d, normalize(vec3<f32>(0.20, 0.15, -0.96)));
+    let r = dot(d, normalize(vec3<f32>(-0.20, 0.15, -0.96)));
     c += vec3<f32>(0.95, 0.45, 0.22) * pow(clamp(r, 0.0, 1.0), 22.0) * 0.45;
     return c;
 }
@@ -467,9 +471,9 @@ fn oc_studio_env(d: vec3<f32>) -> vec3<f32> {
 //  * an optional grazing "sheen" for fibrous tissue (tendon, dura, nerve fibre layer).
 
 const OC_PI: f32 = 3.14159265;
-const OC_LK: vec3<f32> = vec3<f32>(-0.4587, 0.6382, 0.6183);
-const OC_LF: vec3<f32> = vec3<f32>(0.7230, 0.2566, 0.6414);
-const OC_LR: vec3<f32> = vec3<f32>(0.1509, 0.2516, -0.9560);
+const OC_LK: vec3<f32> = vec3<f32>(0.4587, 0.6382, 0.6183);
+const OC_LF: vec3<f32> = vec3<f32>(-0.7230, 0.2566, 0.6414);
+const OC_LR: vec3<f32> = vec3<f32>(-0.1509, 0.2516, -0.9560);
 const OC_KEY: vec3<f32> = vec3<f32>(1.32, 1.18, 1.02);
 const OC_FILL: vec3<f32> = vec3<f32>(0.24, 0.33, 0.48);
 const OC_RIM: vec3<f32> = vec3<f32>(0.95, 0.58, 0.36);
@@ -904,7 +908,7 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
         let ang = atan2(p.y, p.x);
         let grain = 0.5 + 0.5 * sin(ang * 24.0 + 0.8 * sin(ang * 5.0));
         let col = mix(vec3<f32>(0.235, 0.195, 0.18), vec3<f32>(0.34, 0.285, 0.255), grain * 0.60);
-        let soft = 0.78 + 0.22 * clamp(dot(n, normalize(vec3<f32>(-0.46, 0.64, 0.62))), 0.0, 1.0);
+        let soft = 0.78 + 0.22 * clamp(dot(n, normalize(vec3<f32>(0.46, 0.64, 0.62))), 0.0, 1.0);
         return oc_se(col * soft);
     }
     if (id == 5) {
@@ -945,7 +949,7 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
         let ndv = clamp(dot(n, v), 0.0, 1.0);
         let depth_shadow = 1.0 - 0.28 * smoothstep(0.74, 1.0, uu);
         var lit = ic * depth_shadow * (0.72 + 0.34 * ndv);
-        lit += ic * 0.38 * max(dot(n, normalize(vec3<f32>(-0.46, 0.64, 0.62))), 0.0);
+        lit += ic * 0.38 * max(dot(n, normalize(vec3<f32>(0.46, 0.64, 0.62))), 0.0);
         lit += oc_studio_env(reflect(-v, n)) * pow(1.0 - ndv, 4.0) * 0.06;
         let sel = i32(u(15u));
         let hov = i32(u(16u));
@@ -1196,6 +1200,60 @@ fn oc_hatch(c: f32, sp: f32, w: f32) -> f32 {
     return 1.0 - smoothstep(w - 0.28, w + 0.28, h);
 }
 
+// Natural tissue colours for the 2D section (Realistic style): what a freshly cut eye and orbit
+// look like — white sclera, dark red-brown uvea, translucent pink retina, yellow macula, cream
+// nerve, red muscle, yellow orbital fat, clear media.
+fn oc_slice_real(kind: i32, p: vec3<f32>, lat: f32, lob: f32) -> vec3<f32> {
+    let n1 = oc_noise2(vec2<f32>(lat, p.z) * 2.2);
+    let n2 = oc_noise2(vec2<f32>(lat, p.z) * 7.0);
+    var c = vec3<f32>(0.5);
+    switch (kind) {
+        case 100: {
+            let lob2 = oc_noise2(vec2<f32>(lat, p.z) * 1.1 + vec2<f32>(4.0, 1.0));
+            c = mix(vec3<f32>(0.93, 0.78, 0.38), vec3<f32>(0.98, 0.88, 0.55), smoothstep(-0.2, 0.3, lob2));
+            c = mix(c, vec3<f32>(0.86, 0.66, 0.40), (1.0 - smoothstep(0.0, 0.02, abs(lob2))) * 0.6);
+        }
+        case 101: { c = vec3<f32>(0.90, 0.86, 0.76) * (0.90 + 0.12 * n2); }
+        case 102: { c = vec3<f32>(0.90, 0.70, 0.60) * (0.94 + 0.08 * n1); }
+        case 103: { c = vec3<f32>(0.955, 0.962, 0.972); }
+        case 104: { c = vec3<f32>(0.95, 0.955, 0.95); }
+        case 105: { c = vec3<f32>(0.93, 0.95, 0.97); }
+        case 0: { c = vec3<f32>(0.94, 0.92, 0.87) * (0.96 + 0.05 * n1); }
+        case 1: { c = vec3<f32>(0.88, 0.92, 0.94); }
+        case 3: { c = vec3<f32>(0.80, 0.78, 0.76); }
+        case 5: { c = vec3<f32>(0.36, 0.20, 0.10) * (0.85 + 0.25 * n2); }
+        case 7: { c = vec3<f32>(0.93, 0.91, 0.80); }
+        case 8: { c = vec3<f32>(0.22, 0.09, 0.06) * (0.85 + 0.25 * n2); }
+        case 9: { c = vec3<f32>(0.85, 0.86, 0.86); }
+        case 12: { c = vec3<f32>(0.90, 0.66, 0.60); }
+        case 13: { c = vec3<f32>(0.90, 0.74, 0.46); }
+        case 14: { c = vec3<f32>(0.86, 0.62, 0.38); }
+        case 15: { c = vec3<f32>(0.14, 0.07, 0.05); }
+        case 16: { c = vec3<f32>(0.36, 0.08, 0.06) * (0.80 + 0.35 * n2); }
+        case 18: { c = vec3<f32>(0.93, 0.88, 0.76) * (0.94 + 0.08 * n1); }
+        case 21, 22, 200: { c = vec3<f32>(0.72, 0.06, 0.05); }
+        case 23, 201: { c = vec3<f32>(0.32, 0.06, 0.12); }
+        case 25: {
+            let fl = 0.5 + 0.5 * sin(atan2(p.y, p.x) * 260.0 + n1 * 2.0);
+            c = vec3<f32>(0.62, 0.13, 0.11) * (0.86 + 0.14 * fl);
+        }
+        case 28: { c = vec3<f32>(0.94, 0.88, 0.66); }
+        default: { c = vec3<f32>(0.80, 0.78, 0.74); }
+    }
+    return c;
+}
+
+// Textbook style in 3D: flat atlas colours with a little shading and ink silhouettes.
+fn oc_textbook3d(id: i32, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    let lam = max(dot(n, OC_LK), 0.0);
+    var c = oc_slice_fill(id) * (0.55 + 0.45 * lam) + vec3<f32>(0.03);
+    let rim = 1.0 - smoothstep(0.12, 0.30, dot(n, v));
+    c = mix(c, vec3<f32>(0.16, 0.17, 0.20), rim * 0.9);
+    let sel = i32(u(15u));
+    if (id == sel) { c = mix(c, vec3<f32>(0.18, 0.72, 0.68), 0.35); }
+    return c;
+}
+
 // 2D section in the style of early-20th-century anatomical engravings (e.g. Testut's atlas):
 // black ink on paper, each tissue with its own engraved texture — bone cross-hatched and
 // stippled, fat as outlined lobules, muscle as lines along the fibres, sclera / cornea / lens in
@@ -1331,8 +1389,11 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
         inside = true;
         kind = 1;
     }
-    if (u(30u) > 0.5) {
+    if (oc_style() == 1) {
         return oc_slice_engrave(kind, p, d, pxmm, lat, lob, dc, skin_c, inside && id == i32(u(15u)), inside && id == i32(u(16u)));
+    }
+    if (oc_style() == 0) {
+        col = oc_slice_real(kind, p, lat, lob);
     }
     let sel = i32(u(15u));
     let hov = i32(u(16u));
@@ -1340,7 +1401,8 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
     if (inside && id == hov && id != sel) { col = mix(col, vec3<f32>(0.95, 0.62, 0.25), 0.35); }
     // Outlines: dark ink at every material boundary (|d| ~ 0) and around the cornea.
     let ink = 1.0 - smoothstep(0.35, 1.25, abs(d) / max(pxmm, 1e-4));
-    col = mix(col, vec3<f32>(0.30, 0.30, 0.34), ink * 0.80);
+    // Realistic: soft dark tissue boundaries instead of ink lines.
+    col = mix(col, select(vec3<f32>(0.30, 0.30, 0.34), col * 0.72, oc_style() == 0), ink * select(0.80, 0.55, oc_style() == 0));
     let cink = 1.0 - smoothstep(0.35, 1.25, min(abs(dc - 7.25), abs(dc - 7.80)) / max(pxmm, 1e-4));
     if (p.z > 9.6 && length(p.xy) < 6.2 && oc_vis(1)) { col = mix(col, vec3<f32>(0.16, 0.18, 0.22), cink * 0.85); }
     return col;
@@ -1578,20 +1640,26 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
     let s_n = vec3<f32>(-sin(yaw), cos(yaw), 0.0);
     let s_half = max(u(4u), 1.0);
     // u3 = 1 -> coronal plane z = u6 viewed from the front (temporal +X on screen left).
-    var slice_p = s_e * (q.y * s_half) + vec3<f32>(0.0, 0.0, u(7u) - (q.x - u(5u)) * s_half) + s_n * u(6u);
+    let qsy = q.y - u(34u);
+    var slice_p = s_e * (qsy * s_half) + vec3<f32>(0.0, 0.0, u(7u) - (q.x - u(5u)) * s_half) + s_n * u(6u);
     if (slice && u(3u) > 0.5) {
-        slice_p = vec3<f32>(-(q.x - u(5u)) * s_half, q.y * s_half, u(6u));
+        slice_p = vec3<f32>(-(q.x - u(5u)) * s_half, qsy * s_half, u(6u));
     }
 
     let tgt = vec3<f32>(u(5u), u(6u), u(7u));
     let dist = u(4u);
     let ro = tgt + dist * vec3<f32>(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch));
     let fwd = normalize(tgt - ro);
-    let right = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
-    let up = cross(right, fwd);
+    // Model space has +X = temporal of a RIGHT eye seen with a left-handed screen mapping; the
+    // camera's right vector is mirrored so the image shows an anatomically correct right eye
+    // (nasal side / optic disc toward the viewer's right when seen from the front). Lights are
+    // mirrored with it, so the key light still comes from the upper left of the screen.
+    let right = -normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
+    let up = -cross(right, fwd);
     let rd = normalize(fwd * fovs + right * q.x + up * q.y);
-    if (draft && view_mode == 0) {
-        if (u(30u) > 0.5) {
+    let hull = draft && u(18u) > -1.5;
+    if (hull && view_mode == 0) {
+        if (oc_style() != 0) {
             let dl = dot(oc_aces(oc_draft(ro, rd) * 1.18), vec3<f32>(0.299, 0.587, 0.114));
             return mix(vec3<f32>(0.965, 0.950, 0.905), vec3<f32>(0.11, 0.10, 0.09), clamp((0.62 - dl) * 1.4, 0.0, 0.9));
         }
@@ -1634,8 +1702,8 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
                     let limb_fade = 1.0 - 0.93 * smoothstep(4.45, 5.85, rho);
                     let fr = (edge_f + (1.0 - edge_f) * pow(1.0 - ndv, 5.0)) * limb_fade;
                     let refl_dir = reflect(rd, n2);
-                    let lk = normalize(vec3<f32>(-0.46, 0.64, 0.62));
-                    let ls = normalize(vec3<f32>(0.70, 0.32, 0.60));
+                    let lk = normalize(vec3<f32>(0.46, 0.64, 0.62));
+                    let ls = normalize(vec3<f32>(-0.70, 0.32, 0.60));
                     let hl = pow(max(dot(refl_dir, lk), 0.0), 520.0) * 5.5 + pow(max(dot(refl_dir, ls), 0.0), 140.0) * 1.1;
                     let sky = oc_studio_env(refl_dir);
                     cornea_refl = sky * (0.55 + 0.20 * (1.0 - ndv)) + vec3<f32>(1.0, 0.96, 0.90) * hl;
@@ -1661,7 +1729,7 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
     }
 
     var max_steps: i32 = 46;
-    if (draft) { max_steps = 30; } else if (quality > 1.5) { max_steps = 80; } else if (quality > 0.5) { max_steps = 62; }
+    if (draft) { max_steps = 38; } else if (quality > 1.5) { max_steps = 80; } else if (quality > 0.5) { max_steps = 62; }
     if (ray_mode) { max_steps += 24; }
     let far_t = dist + 160.0;
     let do_ao = (quality > 1.5 || ray_mode) && !slice;
@@ -1770,7 +1838,7 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
         cc = mix(cc, vec3<f32>(0.18, 0.18, 0.22), ink * 0.85);
         let sel_c = i32(u(15u));
         if (cid == sel_c) { cc = mix(cc, vec3<f32>(0.18, 0.72, 0.68), 0.35); }
-        if (u(30u) > 0.5) { return cc; }
+        if (oc_style() != 0) { return cc; }
         // Displayed as-is (already display-referred), with the same vignette as the 3D view.
         return pow(cc, vec3<f32>(1.0)) * (1.0 - 0.26 * smoothstep(0.55, 1.45, length(q * vec2<f32>(0.55, 0.62))));
     }
@@ -1791,7 +1859,11 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
         return pow(ftm, vec3<f32>(1.0 / 2.2));
     }
 
-    let engr = u(30u) > 0.5 && view_mode != 1;
+    let engr = oc_style() == 1 && view_mode != 1;
+    let tbook = oc_style() == 2 && view_mode != 1;
+    if (tbook && hit_id < 0) {
+        return vec3<f32>(0.955, 0.962, 0.972);
+    }
     if (engr && hit_id < 0) {
         // Paper with a faint fibre texture.
         return vec3<f32>(0.965, 0.950, 0.905) * (0.985 + 0.015 * oc_noise2(uv * vec2<f32>(aspect * 260.0, 260.0)));
@@ -1802,6 +1874,9 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
         let surf = oc_shade(eff, hit_p, n, vv, ro_m, rd_m, rc);
         var col = surf.extra;
         if (surf.pbr > 0.001) { col += oc_pbr(surf.m, n, vv) * surf.pbr; }
+        if (tbook) {
+            return oc_textbook3d(eff, n, vv);
+        }
         if (engr) {
             var alb = surf.m.albedo;
             if (eff == 12 || eff == 13 || eff == 14) { alb = rc; }
@@ -1856,7 +1931,8 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     // Pixel footprint in uv space (evaluated in uniform control flow).
     let px = fwidth(uv);
     let qraw = u(18u);
-    // quality < 0 = interactive draft while the camera moves (see eye_shader.rs).
+    // quality -1 = hull draft (camera motion on the intact globe), -2 = lite draft (sliders /
+    // modified scene): full geometry with fewer steps, no AO / supersampling.
     let draft = qraw < -0.5;
     let quality = clamp(qraw, 0.0, 2.0);
     let ray_mode = u(17u) > 0.5 && !draft;

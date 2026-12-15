@@ -135,6 +135,36 @@ impl CameraPreset {
     }
 }
 
+/// Visual style of the 2D section and 3D views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderStyle {
+    /// Real tissue colours (PBR in 3D, natural tissue colours in 2D).
+    Realistic,
+    /// Flat textbook atlas colours with ink outlines.
+    Textbook,
+    /// Early-20th-century engraving plate (ink hatching, red arteries / blue veins).
+    Engraving,
+}
+
+impl RenderStyle {
+    pub const ALL: [RenderStyle; 3] = [RenderStyle::Realistic, RenderStyle::Textbook, RenderStyle::Engraving];
+    pub const fn label(self) -> &'static str {
+        match self {
+            RenderStyle::Realistic => "Realistic",
+            RenderStyle::Textbook => "Textbook",
+            RenderStyle::Engraving => "Engraving",
+        }
+    }
+    /// Shader code (uniform slot 30): 0 realistic, 1 engraving, 2 textbook.
+    pub const fn code(self) -> f32 {
+        match self {
+            RenderStyle::Realistic => 0.0,
+            RenderStyle::Engraving => 1.0,
+            RenderStyle::Textbook => 2.0,
+        }
+    }
+}
+
 /// MRI-style cutting plane of the 2D section view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlicePlane {
@@ -468,12 +498,20 @@ pub struct AppState {
     pub drag_pitch: f32,
     /// Optical magnification: 1.0 = preset framing, >1 zoomed in; wheel / pinch / buttons.
     pub zoom: f32,
+    /// Pan offset: 3D = mm along the camera's right / up axes; 2D = screen q-units.
+    pub pan: [f32; 2],
+    /// Drag pans instead of orbiting (also: Shift / Ctrl / Alt + drag).
+    pub pan_mode: bool,
+    /// Pan at the start of the current drag gesture.
+    pub drag_pan: [f32; 2],
     /// True while the pointer is held on the 3D stage (draft-resolution orbit).
     pub pointer_drag: bool,
     /// Clock deadline (seconds) until which the stage renders an interactive draft; after this
     /// time the full-quality image is rendered again. `f64::INFINITY` = "input just happened";
     /// `poll` converts it into `clock + 0.15` (event handlers have no fresh clock).
     pub interact_until: f64,
+    /// The current draft was triggered by a slider (keep the full geometry while it moves).
+    pub slider_active: bool,
     pub isolate: bool,
     pub auto_rotate: bool,
     pub light: f32,
@@ -481,7 +519,9 @@ pub struct AppState {
     pub flow: f32,
     pub quality: Quality,
     pub ray_tracing: bool,
-    /// 3D rendering style: false = photoreal PBR, true = anatomical engraving (ink hatching on
+    /// Rendering style for 2D and 3D (Realistic is the default).
+    pub style: RenderStyle,
+    /// Legacy flag (kept in sync with `style`): 3D rendering style: false = photoreal PBR, true = anatomical engraving (ink hatching on
     /// paper with red arteries / blue veins, like classic anatomy atlases).
     pub engraving: bool,
     /// 2D section style: true = atlas engraving (default), false = colour textbook plate.
@@ -571,8 +611,12 @@ impl AppState {
             drag_yaw: 0.0,
             drag_pitch: 0.0,
             zoom: 1.0,
+            pan: [0.0, 0.0],
+            pan_mode: false,
+            drag_pan: [0.0, 0.0],
             pointer_drag: false,
             interact_until: 0.0,
+            slider_active: false,
             isolate: false,
             auto_rotate: false,
             light: 0.68,
@@ -580,8 +624,9 @@ impl AppState {
             flow: 0.7,
             quality: Quality::Balanced,
             ray_tracing: false,
+            style: RenderStyle::Realistic,
             engraving: false,
-            engraving_2d: true,
+            engraving_2d: false,
             last_camera_3d: CameraPreset::Home,
             slice_plane: SlicePlane::Axial,
             slice_offset: SlicePlane::Axial.default_offset(),
@@ -845,6 +890,7 @@ impl AppState {
             self.last_camera_3d = preset;
         }
         self.camera = preset;
+        self.pan = [0.0, 0.0];
         self.orbit_yaw = 0.0;
         self.orbit_pitch = 0.0;
         self.zoom = 1.0;
@@ -897,6 +943,7 @@ impl AppState {
             return;
         }
         self.micro = on;
+        self.pan = [0.0, 0.0];
         self.orbit_yaw = 0.0;
         self.orbit_pitch = 0.0;
         self.zoom = 1.0;
@@ -929,6 +976,30 @@ impl AppState {
         self.interact_until = f64::INFINITY;
     }
 
+    /// Note slider input: like `mark_interaction`, but the draft keeps all geometry (lite render).
+    pub fn mark_slider(&mut self) {
+        self.interact_until = f64::INFINITY;
+        self.slider_active = true;
+    }
+
+    /// Draft kind for the 3D stage: 0 full, 1 lite (all geometry, cheaper sampling),
+    /// 2 hull (analytic outline only — fastest, used for pure camera motion on the intact globe).
+    pub fn draft_kind(&self) -> u8 {
+        let moving = self.pointer_drag || self.auto_rotate || self.interact_until > 0.0;
+        if !moving {
+            return 0;
+        }
+        let modified = self.slider_active
+            || self.cutaway > 0.001
+            || self.explode > 0.01
+            || self.slicer_3d
+            || self.isolate_active()
+            || self.style != RenderStyle::Realistic
+            || self.system_visible.iter().any(|v| !*v)
+            || !self.hidden.is_empty();
+        if modified { 1 } else { 2 }
+    }
+
     /// Multiply the current magnification, clamped to a useful macro-to-context range.
     pub fn zoom_by(&mut self, factor: f32) {
         if factor.is_finite() && factor > 0.0 {
@@ -938,6 +1009,7 @@ impl AppState {
 
     pub fn reset_zoom(&mut self) {
         self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
     }
 
     pub fn set_zoom(&mut self, zoom: f32) {

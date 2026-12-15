@@ -158,7 +158,7 @@ fn labels(s: &AppState, m: &Metrics, aspect: f32) -> El {
         }
     }
     let mid = m.center_x + m.center_w * 0.5;
-    let chip_w = |c: &crate::cells::CellType| c.name.chars().count() as f32 * 4.9 + 30.0;
+    let chip_w = |c: &crate::cells::CellType| c.name.chars().count() as f32 * 5.75 + 32.0;
     let mut placed: Vec<(f32, f32, f32, f32, bool, &'static crate::cells::CellType)> = Vec::new();
     // Top / bottom columns would collide with the bars, so: left and right columns sorted by height.
     let (mut lft, mut rgt): (Vec<_>, Vec<_>) = anchors.into_iter().partition(|a| a.0 < mid);
@@ -278,7 +278,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
     let spec = ShaderSpec::new(CELLS_WGSL);
     let status = cx.shader_status(&spec);
-    let draft = s.pointer_drag || s.interact_until > 0.0;
+    let draft = s.pointer_drag || s.interact_until > 0.0 || crate::atlas_ui::refine_pending(cx, crate::atlas_ui::scene_sig(s, aspect));
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -316,7 +316,20 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     Phase::Down => {
                         s.drag_yaw = s.orbit_yaw;
                         s.drag_pitch = s.orbit_pitch;
+                        s.drag_pan = s.pan;
                         s.pointer_drag = true;
+                        let mods = d.press_mods();
+                        d.data = if s.pan_mode || mods.shift || mods.ctrl || mods.alt || two_d(s) { 1.0 } else { 0.0 };
+                    }
+                    Phase::Move if d.data > 0.5 => {
+                        if two_d(s) {
+                            let k = 2.0 / d.h.max(1.0);
+                            s.pan = [s.drag_pan[0] + d.dx * k, s.drag_pan[1] - d.dy * k];
+                        } else {
+                            let k = crate::eye_shader::mm_per_px(&crate::cells::cell_cfg(s), d.h);
+                            s.pan = [s.drag_pan[0] - d.dx * k, s.drag_pan[1] + d.dy * k];
+                        }
+                        tx.instant();
                     }
                     Phase::Move => {
                         if !two_d(s) {
@@ -374,9 +387,11 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             .child(stage_btn("+", false, |s: &mut AppState| s.zoom = (s.zoom * 1.2).clamp(0.45, 4.0)))
             .child(stage_btn("Fit", false, |s: &mut AppState| {
                 s.zoom = 1.0;
+                s.pan = [0.0, 0.0];
                 s.orbit_yaw = 0.0;
                 s.orbit_pitch = 0.0;
-            })),
+            }))
+            .child(stage_btn("Pan", s.pan_mode, |s: &mut AppState| s.pan_mode = !s.pan_mode)),
     );
     let bar_h = 64.0;
     let bar_y = (m.main_h - 10.0 - bar_h).max(120.0);

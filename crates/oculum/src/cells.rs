@@ -318,6 +318,13 @@ pub fn two_d(state: &AppState) -> bool {
 
 /// 3D camera of the cellular diorama.
 pub fn cell_cfg(state: &AppState) -> CamCfg {
+    let mut c = cell_cfg_base(state);
+    // The cell renderer is not mirrored: flip the horizontal pan to match the mirrored basis.
+    crate::eye_shader::apply_pan(&mut c, [-state.pan[0], state.pan[1]]);
+    c
+}
+
+fn cell_cfg_base(state: &AppState) -> CamCfg {
     CamCfg {
         yaw: 0.42 + state.orbit_yaw,
         pitch: (0.16 + state.orbit_pitch).clamp(-1.2, 1.2),
@@ -333,7 +340,7 @@ pub fn histo_fit(state: &AppState) -> (f32, f32) {
     let [aspect, cfrac, wfrac] = crate::eye_shader::stage_fit();
     let usable = (wfrac * 0.62).clamp(0.12, 1.0);
     let half = (330.0 / (2.0 * aspect.max(0.2) * usable)).clamp(70.0, 600.0) / state.zoom.clamp(0.45, 4.0);
-    (half, (cfrac * 2.0 - 1.0) * aspect)
+    (half, (cfrac * 2.0 - 1.0) * aspect + state.pan[0])
 }
 
 /// Screen position of a world point in the current cellular view.
@@ -341,7 +348,7 @@ pub fn project(state: &AppState, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Op
     if two_d(state) {
         let (half, qoff) = histo_fit(state);
         let qx = p[0] / half + qoff;
-        let qy = p[1] / half;
+        let qy = p[1] / half + state.pan[1];
         let u = (qx / aspect + 1.0) * 0.5;
         let v = (1.0 - qy) * 0.5;
         if !(-0.02..=1.02).contains(&u) || !(-0.02..=1.02).contains(&v) {
@@ -349,7 +356,7 @@ pub fn project(state: &AppState, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Op
         }
         Some((u * w, v * h))
     } else {
-        crate::eye_shader::project_point(&cell_cfg(state), aspect, p, w, h)
+        crate::eye_shader::project_point_m(&cell_cfg(state), aspect, p, w, h, false)
     }
 }
 
@@ -357,7 +364,7 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
     let cfg = cell_cfg(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let (half, qoff) = histo_fit(state);
-    let floats: [f32; 17] = [
+    let floats: [f32; 18] = [
         aspect.max(0.2),
         state.shader_time,
         cfg.yaw,
@@ -375,6 +382,7 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
         state.cell_selected.map_or(-1.0, |k| k as f32),
         state.cell_hovered.map_or(-1.0, |k| k as f32),
         qoff,
+        state.pan[1],
     ];
     let mut u = ShaderUniforms::new();
     for v in floats {
