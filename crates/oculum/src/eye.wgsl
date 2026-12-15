@@ -1163,8 +1163,10 @@ fn oc_fundus_finish(p: vec3<f32>, v: vec3<f32>, rc: vec3<f32>) -> vec3<f32> {
     col *= 0.86 + 0.24 * ndv;
     let rp = length(q);
     col *= 1.0 - 0.55 * smoothstep(5.2, 10.5, rp);
-    let sheen = pow(1.0 - ndv, 3.0) * 0.35 + 0.06 * sin(q.x * 1.8 + q.y * 1.4);
-    col += oc_studio_env(reflect(-v, n)) * max(sheen, 0.0) * 0.22;
+    // Young-retina ILM sheen: soft, wispy reflex along the arcades (no studio reflections — a
+    // fundus camera's coaxial flash does not mirror room lights).
+    let arc_reflex = exp(-pow((abs(q.y) - 3.2) / 1.2, 2.0)) * smoothstep(1.0, 3.0, q.x + 5.0) * (0.5 + 0.5 * oc_noise2(q * 1.3));
+    col += vec3<f32>(0.32, 0.26, 0.22) * arc_reflex * 0.10;
     col *= 0.95 + 0.12 * exp(-pow(rp / 5.0, 2.0));
     let discd = length(q - vec2<f32>(-4.10, 0.20));
     let ac = select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), sel == 14 || sel == 13 || sel == 17 || sel == 12);
