@@ -49,7 +49,7 @@ fn left(s: &AppState, m: &Metrics) -> El {
     let mut killers = col().w_full().gap(2.0);
     for (i, k) in CELL_STRESSES.iter().enumerate() {
         let c = if i == 0 { GREEN } else { RED };
-        killers = killers.child(list_row(k.name, k.kills, c, s.cell_stress == i, move |s| s.set_cell_stress(i)));
+        killers = killers.child(list_row(k.name, k.kills, c, s.cell_stress == i, move |s| s.guide_cell_stress(i)));
     }
     let mut cells = col().w_full().gap(2.0);
     for c in CELL_TYPES {
@@ -247,12 +247,22 @@ fn progression_bar(s: &AppState, center_w: f32) -> El {
         |s| s.cell_sev,
         |s, v| s.set_cell_sev(v),
     );
-    let play = stage_btn(if s.cell_playing { "❚❚ Pause" } else { "▶ Play" }, s.cell_playing, |s: &mut AppState| {
-        if s.cell_stress == 0 {
-            s.set_cell_stress(1);
-        }
-        s.cell_playing = !s.cell_playing;
-    });
+    let play = stage_btn(
+        if s.cell_playing { "❚❚ Pause" } else if s.cell_sev >= 0.999 { "↺ Replay" } else { "▶ Play" },
+        s.cell_playing,
+        |s: &mut AppState| {
+            if s.cell_stress == 0 {
+                s.guide_cell_stress(1);
+                return;
+            }
+            if s.cell_sev >= 0.999 {
+                s.cell_sev = 0.0;
+            }
+            s.cell_playing = !s.cell_playing;
+        },
+    );
+    let stage_i = ((s.cell_sev * 4.0) as usize).min(3);
+    let narration = format!("{} / 4 · {}", stage_i + 1, k.stages[stage_i]);
     col()
         .w(center_w)
         .gap(4.0)
@@ -270,6 +280,7 @@ fn progression_bar(s: &AppState, center_w: f32) -> El {
                 .child(el().grow(1.0))
                 .child(play),
         )
+        .child(txt(narration, 10.0, 600.0, if s.cell_stress == 0 { PANEL_TEXT } else { ACCENT_INK }).w_full().wrap())
         .child(sl)
 }
 
@@ -369,7 +380,11 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             .child(scale_switch(s))
             .child(el().size(1.0, 13.0).fill(BORDER))
             .child(txt(
-                if two_d(s) { "H&E histology section · plane through the front row of cells" } else { "Cellular retina · 3D · drag to orbit" },
+                if two_d(s) {
+                    if s.cell_histo { "H&E histology section · light enters from the left" } else { "Cell illustration · light enters from the left (vitreous)" }
+                } else {
+                    "Cellular retina · 3D · drag to orbit · right-drag to pan"
+                },
                 9.0,
                 600.0,
                 PANEL_TEXT,
@@ -381,6 +396,18 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             .center_y()
             .child(stage_btn("Labels", s.labels, |s: &mut AppState| s.toggle_labels()))
             .child(stage_btn("O₂ / ROS map", s.cell_o2, |s: &mut AppState| s.cell_o2 = !s.cell_o2))
+            .child(stage_btn("Illustration", two_d(s) && !s.cell_histo, |s: &mut AppState| {
+                s.cell_histo = false;
+                if !two_d(s) {
+                    s.set_dimension_2d(true);
+                }
+            }))
+            .child(stage_btn("H&E histology", two_d(s) && s.cell_histo, |s: &mut AppState| {
+                s.cell_histo = true;
+                if !two_d(s) {
+                    s.set_dimension_2d(true);
+                }
+            }))
             .child(el().size(1.0, 13.0).fill(BORDER))
             .child(stage_btn("−", false, |s: &mut AppState| s.zoom = (s.zoom / 1.2).clamp(0.45, 4.0)))
             .child(txt(format!("{:.0}%", s.zoom * 100.0), 8.8, 650.0, PANEL_TEXT).w(34.0).align(rune::Align::Center))
@@ -393,7 +420,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             }))
             .child(stage_btn("Pan", s.pan_mode, |s: &mut AppState| s.pan_mode = !s.pan_mode)),
     );
-    let bar_h = 64.0;
+    let bar_h = 92.0;
     let bar_y = (m.main_h - 10.0 - bar_h).max(120.0);
     host = host
         .child(row().absolute(m.center_x, 8.0).w(m.center_w).justify_center().child(cam))

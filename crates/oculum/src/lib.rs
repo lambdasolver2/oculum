@@ -749,8 +749,13 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     }
     if s.cell_playing && s.mode == Mode::Atlas && s.micro {
         // Disease progression playback (~16 s from onset to end stage, then loops).
-        let next = s.cell_sev + dt as f32 / 16.0;
-        s.cell_sev = if next > 1.0 { 0.0 } else { next };
+        let next = s.cell_sev + dt as f32 / 18.0;
+        if next >= 1.0 {
+            s.cell_sev = 1.0;
+            s.cell_playing = false;
+        } else {
+            s.cell_sev = next;
+        }
         changed = true;
         tx.wake_after(Duration::from_millis(80));
     }

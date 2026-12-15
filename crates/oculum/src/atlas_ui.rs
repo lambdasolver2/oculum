@@ -1510,7 +1510,7 @@ pub(crate) fn scene_sig(s: &AppState, aspect: f32) -> u64 {
         s.camera, aspect, s.orbit_yaw, s.orbit_pitch, s.zoom, s.cutaway, s.explode, s.light, s.accommodation, s.flow,
         s.selected, s.hovered, s.system_visible, s.hidden, s.isolate, s.scenario_id, s.scenario_t, s.ray_tracing,
         s.quality, s.style.code(), s.engraving_2d, s.slicer_3d, s.slicer_flip, s.slice_plane, s.slice_offset, s.micro,
-        s.cell_stress, s.cell_selected, s.cell_sev, s.cell_o2, s.cell_hovered, s.scenario_eye, s.labels
+        s.cell_stress, s.cell_selected, s.cell_sev, s.cell_o2, s.cell_hovered, s.scenario_eye, s.labels || s.cell_histo
     );
     let mut h = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut h);

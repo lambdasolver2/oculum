@@ -159,6 +159,27 @@
         }
       }
       if (!inited) throw lastErr || new Error('wasm init failed');
+      // Auto-reload: poll the build id; when a new build is deployed (or rebuilt locally) the
+      // page reloads itself — but never while a pointer button is held (mid-drag).
+      (async () => {
+        const read = async () => {
+          try {
+            const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+            if (!r.ok) return null;
+            return (await r.json()).build || null;
+          } catch (_) { return null; }
+        };
+        const first = await read();
+        if (!first) return;
+        let pressed = false;
+        window.addEventListener('pointerdown', () => { pressed = true; }, true);
+        window.addEventListener('pointerup', () => { pressed = false; }, true);
+        setInterval(async () => {
+          if (document.hidden || pressed) return;
+          const now = await read();
+          if (now && now !== first) location.reload();
+        }, 20000);
+      })();
       setProgress(60, 'Starting Rune UI & field engine…', 'UI');
       // Single loading screen: keep this shell up until Rune has drawn its first frame AND the
       // WebGPU eye-shader pipeline has compiled (or failed — the app then shows its own notice).

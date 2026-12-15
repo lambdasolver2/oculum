@@ -459,6 +459,128 @@ fn c_aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Layer bands behind the cells (illustration): soft pastel tints like a textbook plate.
+fn c_band(d: f32, gap: f32) -> vec3<f32> {
+    let di = d - gap;
+    var c = vec3<f32>(0.985, 0.978, 0.965);
+    if (d < -4.0 && d > -62.0) { c = vec3<f32>(0.96, 0.86, 0.84); }
+    if (d >= -4.0 && d < 12.0) { c = vec3<f32>(0.93, 0.88, 0.82); }
+    if (gap > 0.5 && d >= 12.0 && d < 12.0 + gap) { c = vec3<f32>(0.90, 0.95, 0.98); }
+    if (di >= 12.0 && di < 62.0) { c = vec3<f32>(0.95, 0.94, 0.99); }
+    if (di >= 62.0 && di < 108.0) { c = vec3<f32>(0.94, 0.93, 0.98); }
+    if (di >= 108.0 && di < 126.0) { c = vec3<f32>(0.98, 0.95, 0.90); }
+    if (di >= 126.0 && di < 166.0) { c = vec3<f32>(0.93, 0.97, 0.96); }
+    if (di >= 166.0 && di < 202.0) { c = vec3<f32>(0.99, 0.96, 0.89); }
+    if (di >= 202.0 && di < 218.0) { c = vec3<f32>(0.98, 0.93, 0.96); }
+    if (di >= 218.0 && di < 236.0) { c = vec3<f32>(0.99, 0.97, 0.88); }
+    return c;
+}
+
+// 2D cell illustration (default 2D style of the cellular view): every cell drawn as in a
+// textbook plate — soft volumetric shading inside each outline, ink contours, and organelles
+// (nuclei + nucleoli, outer-segment discs, inner-segment mitochondria with cristae, RPE melanin and
+// microvilli, red cells with pale centres, synaptic ribbons, Nissl substance).
+fn c_illus(qf: vec3<f32>, pxum: f32) -> vec3<f32> {
+    if (abs(qf.x) > 63.0 || qf.y < -62.0 || qf.y > 240.0 + c_gap()) { return vec3<f32>(0.955, 0.96, 0.97); }
+    var h = CHit(1.0e5, -1);
+    var q = qf;
+    var found = false;
+    var front_d = 1.0e5;
+    for (var k = cz(); k < 3; k = k + 1) {
+        let zz = select(select(-6.5, -4.3, k == 1), 0.0, k == 0);
+        let qq = vec3<f32>(qf.x, qf.y, zz);
+        let hh = c_map(qq);
+        if (k == 0) { front_d = hh.d; }
+        if (hh.d < 0.0 && hh.id >= 0) {
+            h = hh;
+            q = qq;
+            found = true;
+            break;
+        }
+        if (k == 0) { h = hh; }
+    }
+    let gap = c_gap();
+    var col = c_band(qf.y, gap);
+    // Fine fibrous texture in the plexiform layers and the nerve fibre layer.
+    let di = qf.y - gap;
+    if ((di > 108.0 && di < 126.0) || (di > 166.0 && di < 202.0)) {
+        col *= 0.97 + 0.03 * sin(qf.x * 3.1 + sin(qf.y * 0.7) * 2.0);
+    }
+    if (found) {
+        let id = h.id % 64;
+        let base = c_color(id);
+        let inside = clamp(-h.d / 2.2, 0.0, 1.0);
+        // Volumetric shading: brighter core, darker rim, light from the upper left.
+        var c = mix(base * 0.72, base * 1.12, smoothstep(0.0, 1.0, inside));
+        let pd = q.y - gap - c_drusen_lift(q.x);
+        let ai = round(q.x / 5.0);
+        let lx = q.x - ai * 5.0;
+        if (id == 6 || id == 7) {
+            // Stacked membrane discs.
+            let disc = smoothstep(0.55, 0.95, abs(sin(pd * 6.2)));
+            c = mix(c, c * 0.62, disc * 0.55);
+        }
+        if (id == 8 || id == 9) {
+            if (pd > 41.0 && pd < 55.5) {
+                let m = c_mito(lx * select(1.0, 0.75, id == 9), pd);
+                let mc = mix(vec3<f32>(0.96, 0.52, 0.36), vec3<f32>(0.78, 0.30, 0.22), m.y * 0.6);
+                var mcol = mc;
+                if (c_stress() == 1 || c_stress() == 4) { mcol = mix(mc, vec3<f32>(0.90, 0.88, 0.84), smoothstep(0.2, 0.9, c_sev())); }
+                c = mix(c, mcol, m.x * 0.92);
+            }
+        }
+        if (id == 10) {
+            c = mix(c, c * 0.55, step(0.62, c_noise(q.xy * 2.4)) * 0.6);
+        }
+        if (id == 12 || id == 13 || id == 14 || id == 15) {
+            // Nucleus (purple) with a nucleolus; Nissl speckles in ganglion cells.
+            let nuc = smoothstep(1.2, 2.0, -h.d);
+            c = mix(c, vec3<f32>(0.36, 0.26, 0.62) * (0.85 + 0.25 * c_noise(q.xy * 2.6)), nuc * 0.9);
+            let nl = smoothstep(3.2, 3.8, -h.d);
+            c = mix(c, vec3<f32>(0.20, 0.12, 0.38), nl * 0.8);
+            if (id == 15) { c = mix(c, c * 0.7, step(0.8, c_h21(floor(q.xy * 1.8))) * (1.0 - nuc) * 0.6); }
+        }
+        if (id == 5) {
+            let ry = q.y - c_drusen_lift(q.x);
+            let la = q.x - round(q.x / 13.0) * 13.0;
+            let nucr = length(vec2<f32>(la, ry - 1.5) / vec2<f32>(3.0, 2.2));
+            c = mix(c, vec3<f32>(0.46, 0.38, 0.66), (1.0 - smoothstep(0.85, 1.0, nucr)) * 0.9);
+            let mel = step(0.52, c_h21(floor(vec2<f32>(q.x * 1.7, ry * 1.7)))) * smoothstep(5.0, 8.5, ry);
+            c = mix(c, vec3<f32>(0.08, 0.05, 0.03), mel * 0.9);
+            let st = c_stress();
+            let lip_amt = select(0.08, 0.08 + 0.7 * c_sev(), st == 3 || st == 7);
+            let lip = step(1.0 - lip_amt * 0.5, c_h21(floor(vec2<f32>(q.x * 1.3 + 7.0, ry * 1.3)))) * (1.0 - smoothstep(4.0, 7.0, ry));
+            c = mix(c, vec3<f32>(0.96, 0.80, 0.24), lip * 0.85);
+        }
+        if (id == 3) {
+            // Red cell: pale biconcave centre.
+            c = mix(vec3<f32>(0.86, 0.12, 0.10), vec3<f32>(0.95, 0.42, 0.38), smoothstep(1.4, 2.6, -h.d) * 0.7);
+        }
+        if (id == 2 || id == 17) {
+            c = mix(c, vec3<f32>(0.58, 0.40, 0.70), step(0.82, c_h21(floor(q.xy * 0.4))) * 0.6);
+        }
+        if (id == 11) {
+            // Synaptic ribbon (dark bar) inside the terminal.
+            let rb = abs(lx) < 0.25 && abs(pd - 113.5) < 0.9;
+            c = select(c, vec3<f32>(0.20, 0.16, 0.30), rb);
+        }
+        if (c_stress() == 2 && (id == 13 || id == 15 || id == 16 || id == 14 || id == 12)) {
+            c = mix(c, vec3<f32>(0.94, 0.94, 0.92), 0.7 * c_sev());
+        }
+        let sel = i32(u(14u));
+        if (sel == id) { c = mix(c, vec3<f32>(0.18, 0.72, 0.68), 0.35); }
+        let hov = i32(u(15u));
+        if (hov == id && hov != sel) { c = mix(c, vec3<f32>(0.95, 0.62, 0.25), 0.28); }
+        col = c;
+    }
+    // Ink contour (thin, anti-aliased); front plane only (behind-plane cells get a lighter one).
+    let e = 1.0 - smoothstep(0.35, 1.0, abs(h.d) / max(pxum, 1e-4));
+    col = mix(col, vec3<f32>(0.16, 0.13, 0.20), e * 0.85);
+    let e2 = 1.0 - smoothstep(0.35, 1.0, abs(front_d) / max(pxum, 1e-4));
+    col = mix(col, vec3<f32>(0.16, 0.13, 0.20), e2 * 0.6);
+    return col;
+}
+
 // H&E histology (2D): haematoxylin (blue-purple) nuclei, eosin (pink) cytoplasm / neuropil,
 // melanin brown-black, red cells bright orange-red; layers fill like a real section.
 fn c_histo(q: vec3<f32>, h: CHit, pxum: f32) -> vec3<f32> {
@@ -519,8 +641,13 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
         let wx = (q2.x - u(16u)) * half;
         let p = vec3<f32>(wx, (q2.y - u(17u)) * half, 0.0);
         let q = c_local(p);
-        let h = c_map(q);
-        var col = c_histo(q, h, pxs * half);
+        var col = vec3<f32>(0.0);
+        if (u(18u) > 0.5) {
+            let h = c_map(q);
+            col = c_histo(q, h, pxs * half);
+        } else {
+            col = c_illus(q, pxs * half);
+        }
         if (o2 && abs(q.x) <= 63.0 && q.y > -62.0 && q.y < 236.0 + c_gap()) { col = mix(col, c_po2_color(c_po2(q)), 0.45); }
         return col;
     }
@@ -629,9 +756,14 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let px = fwidth(in.uv);
     var acc = vec3<f32>(0.0);
-    let ns = select(2, 1, u(13u) < 0.5);
+    // 2D (cheap) is always 4x supersampled for smooth, non-pixelated edges.
+    var ns = select(2, 1, u(13u) < 0.5);
+    if (u(9u) > 0.5) { ns = 4; }
     for (var i = cz(); i < ns; i = i + 1) {
-        let off = select(vec2<f32>(0.0), select(vec2<f32>(-0.25, 0.25), vec2<f32>(0.25, -0.25), i == 0), ns > 1);
+        var off = select(vec2<f32>(0.0), select(vec2<f32>(-0.25, 0.25), vec2<f32>(0.25, -0.25), i == 0), ns > 1);
+        if (ns == 4) {
+            off = select(select(select(vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), i == 2), vec2<f32>(-0.375, 0.125), i == 1), vec2<f32>(0.125, 0.375), i == 0);
+        }
         acc += c_render(in.uv + off * px, px.y * 2.0);
     }
     return rune_from_srgb(vec4<f32>(acc / f32(ns), 1.0));

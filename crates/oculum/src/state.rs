@@ -538,6 +538,8 @@ pub struct AppState {
     pub cell_stress: usize,
     pub cell_sev: f32,
     pub cell_o2: bool,
+    /// Cells 2D: H&E histology instead of the (default) cell illustration.
+    pub cell_histo: bool,
     pub cell_playing: bool,
     pub cell_selected: Option<i32>,
     pub cell_hovered: Option<i32>,
@@ -634,6 +636,7 @@ impl AppState {
             cell_stress: 0,
             cell_sev: 0.0,
             cell_o2: false,
+            cell_histo: false,
             cell_playing: false,
             cell_selected: None,
             cell_hovered: None,
@@ -955,6 +958,18 @@ impl AppState {
         self.cell_sev = if i == 0 { 0.0 } else { 0.6 };
     }
 
+    /// Guided animation for a cell killer: best view (2D illustration or 3D), O2 map, then play
+    /// the progression from onset to end stage with narrated stages.
+    pub fn guide_cell_stress(&mut self, i: usize) {
+        let k = crate::cells::stress(i);
+        self.cell_stress = i;
+        self.cell_sev = 0.0;
+        self.cell_o2 = k.guide_o2;
+        self.cell_histo = false;
+        self.set_dimension_2d(k.guide_2d);
+        self.cell_playing = i != 0;
+    }
+
     pub fn set_cell_sev(&mut self, v: f32) {
         if v.is_finite() {
             self.cell_sev = v.clamp(0.0, 1.0);
@@ -1159,8 +1174,19 @@ impl AppState {
         self.scenario_playing = false;
         self.play_accum = 0.0;
         self.selected = None;
-        if id == ScenarioId::MigraineAura && self.mode == Mode::Atlas {
-            self.set_camera(CameraPreset::Pathway);
+        if self.mode == Mode::Atlas {
+            // Guided: jump to the view where this pathophysiology is visible and start playing.
+            self.micro = false;
+            let cam = match id {
+                ScenarioId::MigraineAura => CameraPreset::Pathway,
+                ScenarioId::Healthy => CameraPreset::Home,
+                _ => CameraPreset::Fundus,
+            };
+            self.set_camera(cam);
+            if sc.time.play_speed > 0.0 {
+                self.scenario_t = sc.time.min;
+                self.scenario_playing = true;
+            }
         }
         self.vision_dirty = true;
     }

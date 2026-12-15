@@ -1086,236 +1086,265 @@ fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Anatomical/pathophysiological circuit: eye -> optic nerve -> chiasm -> LGN -> V1, animated with
-/// the selected flash mechanism and phase (0..1). Output is a 600x272 RGB image.
+/// Point at fraction `u` (0..1) along a polyline (by arc length).
+fn poly_at(pts: &[(f32, f32)], u: f32) -> (f32, f32) {
+    let mut total = 0.0;
+    for w in pts.windows(2) {
+        total += (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+    }
+    let mut target = u.clamp(0.0, 1.0) * total;
+    for w in pts.windows(2) {
+        let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        if target <= l || l <= 1e-4 {
+            let k = if l > 1e-4 { target / l } else { 0.0 };
+            return (w[0].0 + (w[1].0 - w[0].0) * k, w[0].1 + (w[1].1 - w[0].1) * k);
+        }
+        target -= l;
+    }
+    *pts.last().unwrap_or(&(0.0, 0.0))
+}
+
+fn poly_line(cv: &mut Canvas, pts: &[(f32, f32)], c: Rgb, width: f32, a: f32) {
+    for w in pts.windows(2) {
+        cv.line(w[0].0, w[0].1, w[1].0, w[1].1, c, width, a);
+    }
+}
+
+/// Anatomically routed visual-pathway circuit (schematic, viewed from above, patient's right side
+/// up, anterior on the left). Each retina is split into a temporal (lateral) and nasal (medial)
+/// half: nasal fibres cross in the chiasm, temporal fibres do not, so a signal born in one
+/// hemiretina reaches exactly one LGN and one V1. Spikes travel eye → nerve → chiasm → tract →
+/// LGN → optic radiation (Meyer's loop for the lower bundle) → V1. Retinal mechanisms inject the
+/// false signal in the retina; cortical spreading depression starts in V1 itself and sends
+/// nothing from the eye; an occipital TIA silences V1 so normal input finds no cortex.
+/// Output is a 600x272 logical canvas rendered at 2x.
 pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
     let w = FLASH_W as i32;
     let h = FLASH_H as i32;
-    let bg_top = c8(13, 20, 29);
-    let bg_bot = c8(9, 14, 21);
     let mut cv = Canvas::new_scaled(FLASH_W, FLASH_H, [11, 16, 24], 2);
-    cv.vgrad(0, 0, w, h, bg_top, bg_bot);
+    cv.vgrad(0, 0, w, h, c8(14, 21, 31), c8(8, 12, 19));
     let t = t.clamp(0.0, 1.0);
     let info = oculum_core::flash_mechanism(mech);
     let accent = match info.domain {
-        oculum_core::DdxDomain::BloodVascular => c8(214, 86, 70),
-        oculum_core::DdxDomain::CorticalMechanical => c8(155, 112, 240),
-        _ => c8(80, 170, 220),
+        oculum_core::DdxDomain::BloodVascular => c8(236, 96, 78),
+        oculum_core::DdxDomain::CorticalMechanical => c8(168, 128, 250),
+        _ => c8(90, 180, 230),
     };
-    let gold = c8(255, 204, 112);
-    let pulse = (t * std::f32::consts::TAU).sin().abs();
-    // Stage envelope: vasospasm flares and resolves; CSD wave spreads; traction is a brief pulse; TIA is persistent.
-    let (env, wave_r, intensity) = match info.id {
+    let gold = c8(255, 206, 120);
+    let label = c8(150, 166, 184);
+    let dim = c8(86, 100, 118);
+    let temporal_c = c8(96, 170, 224);
+    let nasal_c = c8(232, 160, 84);
+
+    // Envelope (0..1) of the abnormal signal over the phase.
+    let env = match info.id {
         "vasospasm" => {
-            let e = if t < 0.18 {
-                ease(t / 0.18)
-            } else if t < 0.62 {
-                1.0
-            } else {
-                1.0 - ease((t - 0.62) / 0.38)
-            };
-            (e, 0.0, e)
+            if t < 0.18 { ease(t / 0.18) * 0.25 } else if t < 0.62 { 1.0 } else { 1.0 - ease((t - 0.62) / 0.38) }
+        }
+        "vitreoretinal" => {
+            // Brief mechanical burst (traction pulls, photoreceptors fire for ~0.1-0.3 s).
+            let k = (t * 3.0).fract();
+            if k < 0.12 { 1.0 } else { (1.0 - (k - 0.12) / 0.2).clamp(0.0, 1.0) }
+        }
+        "cortical-csd" => ease((t / 0.08).clamp(0.0, 1.0)) * (1.0 - ease(((t - 0.85) / 0.15).clamp(0.0, 1.0))),
+        _ => 1.0,
+    };
+
+    // ---------- layout ----------
+    let od = (74.0_f32, 82.0_f32);
+    let os = (74.0_f32, 190.0_f32);
+    let er = 30.0_f32;
+    let chiasm = (196.0_f32, 136.0_f32);
+    let lgn_r = (300.0_f32, 92.0_f32);
+    let lgn_l = (300.0_f32, 180.0_f32);
+    let v1_r = (532.0_f32, 86.0_f32);
+    let v1_l = (532.0_f32, 186.0_f32);
+
+    cv.text("HOW A FLASH IS BORN", 14, 8, 2, c8(226, 234, 242), 1.0, 0);
+    cv.text(info.short, 14, 26, 1, accent, 1.0, 0);
+    cv.text("SCHEMATIC FROM ABOVE · PATIENT'S RIGHT SIDE UP", w - 12, 10, 1, dim, 0.9, 2);
+
+    // ---------- eyes with hemiretinas ----------
+    for (eye, name, lateral_up) in [(od, "OD RIGHT EYE", true), (os, "OS LEFT EYE", false)] {
+        cv.circle(eye.0, eye.1, er + 3.0, c8(34, 46, 60), 0.9);
+        cv.circle(eye.0, eye.1, er, c8(222, 214, 200), 1.0);
+        cv.circle(eye.0, eye.1, er - 4.0, c8(150, 60, 44), 0.95);
+        // Cornea / lens at the front (left).
+        cv.circle(eye.0 - er + 3.0, eye.1, 9.0, c8(170, 205, 225), 0.85);
+        cv.circle(eye.0 - er + 12.0, eye.1, 6.0, c8(200, 220, 235), 0.7);
+        // Posterior retina arc: temporal half (lateral) and nasal half (medial, toward midline).
+        for k in 0..28 {
+            let a = -1.25 + 2.5 * k as f32 / 27.0;
+            let x = eye.0 + (er - 3.5) * a.cos();
+            let y = eye.1 + (er - 3.5) * a.sin();
+            let is_upper = a < 0.0;
+            let temporal = if lateral_up { is_upper } else { !is_upper };
+            cv.circle(x, y, 2.2, if temporal { temporal_c } else { nasal_c }, 0.95);
+        }
+        cv.text(name, (eye.0 - 30.0) as i32, (eye.1 + if lateral_up { -er - 14.0 } else { er + 6.0 }) as i32, 1, label, 0.95, 0);
+    }
+    cv.text("TEMPORAL HALF", (od.0 + er + 6.0) as i32, (od.1 - er + 2.0) as i32, 1, temporal_c, 0.9, 0);
+    cv.text("NASAL HALF", (od.0 + er + 6.0) as i32, (od.1 + er - 12.0) as i32, 1, nasal_c, 0.9, 0);
+
+    // ---------- fibre routes ----------
+    let nerve_out = |eye: (f32, f32)| (eye.0 + er + 2.0, eye.1);
+    let od_out = nerve_out(od);
+    let os_out = nerve_out(os);
+    let tract_r = (250.0_f32, 112.0_f32);
+    let tract_l = (250.0_f32, 160.0_f32);
+    // Optic radiations: upper (parietal) bundle direct, lower bundle loops forward (Meyer's loop).
+    let rad_r_up = [(lgn_r.0 + 8.0, lgn_r.1 - 4.0), (400.0, 60.0), (480.0, 66.0), (v1_r.0 - 22.0, v1_r.1 - 6.0)];
+    let rad_r_lo = [(lgn_r.0 + 6.0, lgn_r.1 + 4.0), (282.0, 124.0), (360.0, 120.0), (460.0, 108.0), (v1_r.0 - 22.0, v1_r.1 + 8.0)];
+    let rad_l_up = [(lgn_l.0 + 6.0, lgn_l.1 - 4.0), (282.0, 148.0), (360.0, 152.0), (460.0, 164.0), (v1_l.0 - 22.0, v1_l.1 - 8.0)];
+    let rad_l_lo = [(lgn_l.0 + 8.0, lgn_l.1 + 4.0), (400.0, 212.0), (480.0, 206.0), (v1_l.0 - 22.0, v1_l.1 + 6.0)];
+    let fibre = c8(120, 112, 98);
+    // Nerves (two bundles each), chiasm crossing, tracts.
+    poly_line(&mut cv, &[od_out, (150.0, 112.0), chiasm, tract_r, lgn_r], temporal_c, 1.6, 0.55);
+    poly_line(&mut cv, &[od_out, (150.0, 116.0), chiasm, tract_l, lgn_l], nasal_c, 1.6, 0.55);
+    poly_line(&mut cv, &[os_out, (150.0, 160.0), chiasm, tract_l, lgn_l], temporal_c, 1.6, 0.55);
+    poly_line(&mut cv, &[os_out, (150.0, 156.0), chiasm, tract_r, lgn_r], nasal_c, 1.6, 0.55);
+    for r in [&rad_r_up[..], &rad_r_lo[..], &rad_l_up[..], &rad_l_lo[..]] {
+        poly_line(&mut cv, r, fibre, 2.4, 0.75);
+    }
+    cv.circle(chiasm.0, chiasm.1, 6.0, c8(40, 54, 70), 1.0);
+    cv.circle(chiasm.0, chiasm.1, 3.0, c8(200, 190, 170), 0.95);
+    cv.text("OPTIC NERVES", 112, 132, 1, dim, 0.95, 0);
+    cv.text("CHIASM", (chiasm.0 - 16.0) as i32, (chiasm.1 + 9.0) as i32, 1, label, 0.95, 0);
+    cv.text("NASAL FIBRES CROSS", (chiasm.0 - 38.0) as i32, (chiasm.1 + 19.0) as i32, 1, nasal_c, 0.85, 0);
+    cv.text("OPTIC TRACT", 214, 100, 1, dim, 0.95, 0);
+    cv.text("MEYER'S LOOP", 300, 129, 1, dim, 0.95, 0);
+    cv.text("OPTIC RADIATION", 380, 50, 1, dim, 0.95, 0);
+
+    // LGN: 6 laminae (1,4,6 contralateral eye; 2,3,5 ipsilateral eye).
+    for (lg, right) in [(lgn_r, true), (lgn_l, false)] {
+        cv.circle(lg.0, lg.1, 13.0, c8(36, 48, 62), 1.0);
+        for k in 0..6 {
+            let rr = 4.0 + k as f32 * 1.5;
+            let contra = matches!(k, 0 | 3 | 5);
+            cv.circle(lg.0, lg.1 + 1.0, rr, if contra { nasal_c } else { temporal_c }, 0.20);
+        }
+        cv.text(if right { "R LGN" } else { "L LGN" }, (lg.0 - 14.0) as i32, (lg.1 + if right { -24.0 } else { 16.0 }) as i32, 1, label, 0.95, 0);
+    }
+
+    // V1 occipital poles with the calcarine fissure.
+    let tia = info.id == "occipital-tia";
+    let csd = info.id == "cortical-csd";
+    for (v, right) in [(v1_r, true), (v1_l, false)] {
+        let affected_l = !right && (tia || csd);
+        cv.circle(v.0, v.1, 38.0, c8(36, 46, 60), 1.0);
+        cv.circle(v.0, v.1, 35.0, c8(176, 120, 112), 0.95);
+        cv.circle(v.0 + 4.0, v.1, 24.0, c8(150, 96, 92), 0.6);
+        cv.line(v.0 - 30.0, v.1, v.0 + 32.0, v.1, c8(70, 40, 44), 2.0, 0.9);
+        if affected_l && tia {
+            cv.circle(v.0, v.1, 35.0, c8(30, 20, 26), 0.78 * env);
+            cv.line(v.0 - 14.0, v.1 - 14.0, v.0 + 14.0, v.1 + 14.0, c8(255, 120, 100), 2.4, 0.9);
+            cv.line(v.0 - 14.0, v.1 + 14.0, v.0 + 14.0, v.1 - 14.0, c8(255, 120, 100), 2.4, 0.9);
+        }
+        if affected_l && csd {
+            // Spreading depression: wave of depolarisation (bright scintillating front) followed
+            // by suppressed cortex, travelling ~3 mm/min from the occipital pole forward.
+            let wr = 4.0 + 30.0 * ease(t);
+            cv.circle(v.0 + 30.0 - wr, v.1, wr * 0.9, c8(34, 24, 44), 0.55 * env);
+            for k in 0..40 {
+                let a = k as f32 / 40.0 * std::f32::consts::TAU;
+                let zig = if k % 2 == 0 { 2.5 } else { -2.5 };
+                let x = v.0 + 30.0 - wr + (wr + zig) * a.cos();
+                let y = v.1 + (wr + zig) * a.sin() * 0.9;
+                if (x - v.0).hypot(y - v.1) < 35.0 {
+                    cv.glow(x, y, 5.0, gold, 2.2, 0.8 * env);
+                }
+            }
+        }
+        cv.text(
+            if right { "R V1 (CALCARINE) · LEFT FIELD" } else { "L V1 (CALCARINE) · RIGHT FIELD" },
+            (v.0 + 36.0) as i32,
+            (v.1 + if right { -50.0 } else { 42.0 }) as i32,
+            1,
+            label,
+            0.95,
+            2,
+        );
+    }
+
+    // ---------- the active route and its spike train ----------
+    let mut route: Vec<(f32, f32)> = Vec::new();
+    let mut src = (0.0, 0.0);
+    let mut caption = "";
+    match info.id {
+        "vasospasm" => {
+            // OD nasal hemiretina (ischaemic sector) -> crosses -> left LGN layers 1/4/6 -> left V1.
+            src = (od.0 + (er - 3.5) * 0.85_f32.cos(), od.1 + (er - 3.5) * 0.85_f32.sin());
+            route = vec![src, od_out, (150.0, 116.0), chiasm, tract_l, lgn_l];
+            route.extend_from_slice(&rad_l_up);
+            caption = "OD NASAL RETINA FIRES -> CROSSES -> LEFT V1 -> SHIMMER IN THE RIGHT EYE'S TEMPORAL FIELD";
+        }
+        "vitreoretinal" => {
+            // Traction on OD temporal periphery -> uncrossed -> right LGN layers 2/3/5 -> right V1.
+            src = (od.0 + (er - 3.5) * (-1.15_f32).cos(), od.1 + (er - 3.5) * (-1.15_f32).sin());
+            route = vec![src, od_out, (150.0, 112.0), chiasm, tract_r, lgn_r];
+            route.extend_from_slice(&rad_r_lo);
+            caption = "TRACTION ON OD TEMPORAL RETINA -> UNCROSSED -> RIGHT V1 -> FLASH IN THE NASAL FIELD";
         }
         "cortical-csd" => {
-            let e = ease((t / 0.10).clamp(0.0, 1.0)) * (1.0 - ease(((t - 0.82) / 0.18).clamp(0.0, 1.0)));
-            (e, 12.0 + 40.0 * ease(t), e)
-        }
-        "vitreoretinal" => {
-            let e = (1.0 - (t / 0.38).clamp(0.0, 1.0)).powf(2.0);
-            (e, 0.0, e)
-        }
-        _ => (1.0, 70.0, 0.85),
-    };
-
-    // ---- Panel labels (top strip) -----------------------------------------
-    let label_gray = c8(148, 164, 181);
-    let dim = c8(80, 95, 112);
-    cv.text("HOW A FLASH IS BORN", 18, 12, 2, c8(224, 233, 242), 1.0, 0);
-    cv.text(info.short, 18, 31, 1, accent, 1.0, 0);
-
-    // ---- Eye / retina on the left -----------------------------------------
-    let ex = 98.0_f32;
-    let ey = 156.0_f32;
-    let er = 60.0_f32;
-    cv.circle(ex, ey, er + 6.0, c8(35, 46, 60), 0.8);
-    cv.circle(ex, ey, er, c8(226, 219, 205), 1.0); // sclera
-    cv.circle(ex, ey, er - 6.0, c8(176, 70, 48), 0.96); // retina / choroid interior
-    cv.circle(ex, ey, er - 16.0, c8(205, 128, 72), 0.55);
-    // optic disc (nasal side) and fovea
-    cv.circle(ex - 27.0, ey + 3.0, 8.0, c8(246, 216, 160), 0.95);
-    cv.circle(ex + 8.0, ey, 6.0, c8(110, 44, 28), 0.9);
-    cv.text("EYE", (ex - 16.0) as i32, (ey + 34.0) as i32, 1, dim, 0.9, 0);
-
-    // Vessel arcade + active mechanism overlay inside the eye
-    let vessel = c8(150, 36, 30);
-    match info.id {
-        "vasospasm" | "occipital-tia" => {
-            // Branch retinal artery with a focal constriction (vasospasm) highlighted in gold/red.
-            let a = (ex - 26.0, ey + 3.0);
-            let b = (ex + 16.0, ey - 34.0);
-            let c = (ex + 42.0, ey - 16.0);
-            if info.id == "vasospasm" && env > 0.05 {
-                let spasm = 1.0 - 0.65 * intensity;
-                let mx = a.0 + (b.0 - a.0) * 0.45;
-                let my = a.1 + (b.1 - a.1) * 0.45;
-                cv.line(a.0, a.1, mx, my, vessel, 4.0, 0.95);
-                cv.line(mx, my, mx + (b.0 - mx) * spasm, my + (b.1 - my) * spasm, gold, 4.5, 0.95);
-                cv.line(mx + (b.0 - mx) * spasm, my + (b.1 - my) * spasm, b.0, b.1, vessel, 4.0, 0.95);
-                cv.line(b.0, b.1, c.0, c.1, vessel, 3.0, 0.9);
-                // ischaemic sector glow + shimmer sparks
-                cv.glow(mx + 12.0, my - 12.0, 40.0 + 8.0 * pulse, gold, 1.8, 0.55 * intensity);
-                cv.glow(b.0 + 4.0, b.1 + 8.0, 26.0, c8(255, 236, 190), 2.0, 0.6 * intensity);
-                for k in 0..7 {
-                    let a = (k as f32 * 1.71 + t * 9.0) * 1.0;
-                    let rr = 18.0 + 14.0 * ((k as f32 * 0.77 + t * 5.0).sin().abs());
-                    let sx = mx + 10.0 + rr * a.cos();
-                    let sy = my - 10.0 + rr * a.sin();
-                    cv.glow(sx, sy, 7.0, c8(255, 240, 200), 2.4, 0.85 * intensity);
-                }
-                cv.circle(mx + 14.0, my - 14.0, 16.0 + 5.0 * pulse, c8(11, 16, 24), 0.42 * intensity);
-            } else {
-                cv.line(a.0, a.1, b.0, b.1, vessel, 4.0, 0.95);
-                cv.line(b.0, b.1, c.0, c.1, vessel, 3.0, 0.9);
-                if info.id == "occipital-tia" {
-                    cv.text("RETINA NORMAL", 50, 238, 1, dim, 0.95, 0);
-                } else {
-                    cv.text("SPASM RESOLVED", 50, 238, 1, dim, 0.95, 0);
-                }
-            }
-            cv.text("RETINAL ARTERY", 18, 56, 1, if info.id == "vasospasm" && env > 0.05 { gold } else { label_gray }, 0.95, 0);
-        }
-        "vitreoretinal" => {
-            // brief mechanical arc flash at the superior-temporal periphery
-            let fx = ex + 26.0;
-            let fy = ey - er + 12.0;
-            cv.line(fx - 16.0, fy + 10.0, fx + 10.0, fy - 4.0, c8(255, 236, 180), 3.0, 0.45 + 0.55 * intensity);
-            cv.glow(fx, fy, 34.0, c8(255, 228, 160), 1.8, 0.85 * intensity);
-            for k in 0..5 {
-                let a = -0.9 + k as f32 * 0.42;
-                cv.line(fx + a.cos() * 8.0, fy + a.sin() * 8.0, fx + a.cos() * 24.0, fy + a.sin() * 24.0, c8(255, 244, 210), 2.0, 0.8 * intensity);
-            }
-            cv.text("VITREOUS PULL", 18, 56, 1, gold, 0.95, 0);
+            caption = "NOTHING COMES FROM THE EYES: THE WAVE STARTS IN LEFT V1 -> RIGHT HALF-FIELD OF BOTH EYES";
         }
         _ => {
-            cv.text("RETINA NORMAL", 18, 56, 1, label_gray, 0.95, 0);
-            cv.text("NO RETINAL SIGNAL", 42, 238, 1, dim, 0.95, 0);
+            // Normal right-hemifield input (OD nasal + OS temporal) reaches a silent left V1.
+            src = (od.0 + (er - 3.5) * 0.85_f32.cos(), od.1 + (er - 3.5) * 0.85_f32.sin());
+            route = vec![src, od_out, (150.0, 116.0), chiasm, tract_l, lgn_l];
+            route.extend_from_slice(&rad_l_up);
+            caption = "INPUT ARRIVES BUT ISCHAEMIC LEFT V1 CANNOT RESPOND -> DARK RIGHT HALF-FIELD (NEGATIVE)";
         }
     }
-
-    // ---- Pathway: optic nerve -> chiasm -> LGN -> V1 -----------------------
-    let nerve = c8(206, 184, 150);
-    let active = if matches!(info.id, "vasospasm" | "vitreoretinal") { accent.lerp(gold, 0.35) } else { accent };
-    let _ = pulse;
-    let eye_out = (ex + er + 2.0, ey - 14.0);
-    let chiasm = (262.0_f32, 142.0_f32);
-    let lgn_l = (322.0_f32, 112.0_f32);
-    let lgn_r = (322.0_f32, 176.0_f32);
-    let v1_l = (474.0_f32, 92.0_f32);
-    let v1_r = (474.0_f32, 194.0_f32);
-    // Companion eye input (dim; this schematic starts from the affected eye)
-    cv.dashed_line(226.0, 82.0, chiasm.0, chiasm.1, nerve, 2.5, 0.23, 6.0, 5.0);
-    // Active optic nerve
-    cv.line(eye_out.0, eye_out.1, chiasm.0, chiasm.1, if matches!(info.id, "vasospasm" | "vitreoretinal") { active } else { nerve }, 5.0, 0.92);
-    if matches!(info.id, "vasospasm" | "vitreoretinal") && intensity > 0.05 {
-        // travelling spike along the optic nerve
-        let k = (t * 3.0).fract();
-        let sx = eye_out.0 + (chiasm.0 - eye_out.0) * k;
-        let sy = eye_out.1 + (chiasm.1 - eye_out.1) * k;
-        cv.glow(sx, sy, 16.0, gold, 2.0, 0.9 * intensity);
-    }
-    // chiasm -> LGN -> V1 (both hemispheres; active tracing depending on mechanism)
-    let cortical_active = matches!(info.id, "cortical-csd" | "occipital-tia");
-    let trace_a = if cortical_active { accent } else { nerve };
-    let trace_b = if cortical_active { nerve } else if intensity > 0.08 { active } else { nerve };
-    // Left V1 route (upper)
-    cv.line(chiasm.0, chiasm.1, lgn_l.0, lgn_l.1, trace_a, 4.0, 0.86);
-    cv.line(lgn_l.0, lgn_l.1, v1_l.0 - 46.0, v1_l.1, trace_a, 4.0, 0.86);
-    // Right V1 route (lower)
-    cv.line(chiasm.0, chiasm.1, lgn_r.0, lgn_r.1, trace_a, 4.0, 0.86);
-    cv.line(lgn_r.0, lgn_r.1, v1_r.0 - 46.0, v1_r.1, trace_a, 4.0, 0.86);
-    let _ = trace_b;
-    // Nodes
-    cv.circle(chiasm.0, chiasm.1, 7.0, c8(38, 51, 67), 1.0);
-    cv.circle(chiasm.0, chiasm.1, 4.0, accent, 0.95);
-    cv.circle(lgn_l.0, lgn_l.1, 8.0, c8(38, 51, 67), 1.0);
-    cv.circle(lgn_l.0, lgn_l.1, 4.5, trace_a, 0.95);
-    cv.circle(lgn_r.0, lgn_r.1, 8.0, c8(38, 51, 67), 1.0);
-    cv.circle(lgn_r.0, lgn_r.1, 4.5, trace_a, 0.95);
-    cv.text("OPTIC NERVE", 158, 160, 1, label_gray, 0.95, 0);
-    cv.text("CHIASM", 242, 162, 1, label_gray, 0.95, 0);
-    cv.text("LGN", 300, 122, 1, label_gray, 0.95, 0);
-    cv.text("OPTIC RADIATION", 332, 58, 1, dim, 0.95, 0);
-
-    // ---- V1 hemispheres (right side of canvas) -----------------------------
-    let draw_v1 = |cv: &mut Canvas, cx: f32, cy: f32, label: &str, active_region: bool, variant: &str, wave: f32, inten: f32| {
-        cv.circle(cx, cy, 46.0, c8(30, 40, 53), 1.0);
-        // cortical ribbon / gyri
-        for k in 0..5 {
-            let rr = 38.0 - k as f32 * 7.0;
-            cv.circle(cx, cy, rr, if k % 2 == 0 { c8(122, 82, 70) } else { c8(154, 106, 88) }, 0.40);
+    if !route.is_empty() {
+        let route_col = if tia { c8(120, 140, 160) } else { accent };
+        poly_line(&mut cv, &route, route_col, 3.2, 0.35 + 0.6 * env);
+        // Direction chevrons along the route.
+        for k in 1..9 {
+            let u = k as f32 / 9.0;
+            let a = poly_at(&route, u - 0.01);
+            let b = poly_at(&route, u + 0.01);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let l = dx.hypot(dy).max(1e-3);
+            let (nx, ny) = (dx / l, dy / l);
+            let p = poly_at(&route, u);
+            cv.line(p.0, p.1, p.0 - nx * 5.0 - ny * 3.5, p.1 - ny * 5.0 + nx * 3.5, route_col, 1.4, 0.8);
+            cv.line(p.0, p.1, p.0 - nx * 5.0 + ny * 3.5, p.1 - ny * 5.0 - nx * 3.5, route_col, 1.4, 0.8);
         }
-        cv.circle(cx, cy, 45.0, c8(8, 12, 19), 0.95);
-        cv.circle(cx, cy, 43.5, c8(226, 213, 198), 0.86);
-        cv.circle(cx, cy, 41.5, c8(177, 112, 102), 0.96);
-        cv.circle(cx, cy, 31.0, c8(144, 87, 85), 0.60);
-        if active_region {
-            if variant == "tia" {
-                // persistent ischaemic territory (dark, no positive shimmer)
-                for y in -40..=40 {
-                    for x in -40..=40 {
-                        if (x * x + y * y) < 38 * 38 && x > -5 {
-                            cv.blend_l((cx as i32) + x, (cy as i32) + y, c8(24, 15, 21), 0.74 * inten);
-                        }
-                    }
-                }
-                cv.text("ISCHAEMIC", (cx - 25.0) as i32, (cy - 4.0) as i32, 1, c8(255, 176, 156), 0.95, 0);
-            } else if variant == "csd" {
-                let wr = wave.clamp(8.0, 40.0);
-                // suppressed zone behind the wave
-                for y in -41..=41 {
-                    for x in -41..=41 {
-                        let d = ((x * x + y * y) as f32).sqrt();
-                        if d < wr && d < 39.0 {
-                            cv.blend_l((cx as i32) + x, (cy as i32) + y, c8(24, 16, 30), 0.56 * inten);
-                        }
-                    }
-                }
-                // zig-zag scintillating border
-                let mut prev: Option<(f32, f32)> = None;
-                for k in 0..=72 {
-                    let a = k as f32 / 72.0 * std::f32::consts::TAU;
-                    let zig = if k % 2 == 0 { 3.6 } else { -3.6 };
-                    let rr = (wr + zig).min(39.0);
-                    let px = cx + rr * a.cos();
-                    let py = cy + rr * a.sin();
-                    if let Some((qx, qy)) = prev {
-                        cv.line(qx, qy, px, py, gold, 2.2, 0.95 * inten);
-                    }
-                    prev = Some((px, py));
-                }
-                cv.glow(cx, cy, wr + 8.0, gold, 2.6, 0.20 * inten);
+        // Spike train (action potentials) moving eye -> cortex. The animation is slowed: real
+        // retina-to-V1 latency is ~60-80 ms.
+        let n_sp = 7;
+        for k in 0..n_sp {
+            let u = ((t * 2.2) - k as f32 / n_sp as f32).rem_euclid(1.0);
+            let stop = if tia { 0.83 } else { 1.0 };
+            if u > stop {
+                continue;
             }
+            let p = poly_at(&route, u);
+            cv.glow(p.0, p.1, 9.0, gold, 2.0, 0.9 * env);
+            cv.circle(p.0, p.1, 2.2, c8(255, 245, 220), env);
         }
-        cv.text(label, (cx + 52.0) as i32, (cy - 4.0) as i32, 1, label_gray, 0.95, 0);
-    };
-    let v1_active_top = matches!(info.id, "occipital-tia"); // left V1 stroke -> right hemifield loss (schematic)
-    let v1_active_bot = matches!(info.id, "cortical-csd");
-    let variant = if info.id == "occipital-tia" { "tia" } else { "csd" };
-    draw_v1(&mut cv, v1_l.0, v1_l.1, "LEFT V1", v1_active_top, variant, wave_r, env);
-    draw_v1(&mut cv, v1_r.0, v1_r.1, "RIGHT V1", v1_active_bot, variant, wave_r, env);
-    let (tag, tag_col) = match info.id {
-        "cortical-csd" if env > 0.05 => ("SPREADING DEPRESSION", gold),
-        "occipital-tia" => ("PERSISTENT HOMONYMOUS LOSS", c8(255, 166, 146)),
-        "vasospasm" if env > 0.05 => ("MONOCULAR POSITIVE SHIMMER", gold),
-        "vitreoretinal" if env > 0.05 => ("BRIEF MONOCULAR ARC FLASH", gold),
-        _ => ("", dim),
-    };
-    if !tag.is_empty() {
-        cv.text(tag, 18, 252, 1, tag_col, 0.92, 0);
+        // Generator site glow.
+        if !tia {
+            cv.glow(src.0, src.1, 16.0 + 4.0 * (t * 20.0).sin().abs(), gold, 1.8, 0.9 * env);
+        }
     }
-    // Phase indicator at the top right, clear of the V1 labels
-    cv.text(&format!("PHASE {:02}", (8.0 + t * 28.0) as i32), w - 18, 16, 1, dim, 0.95, 2);
+    if info.id == "vasospasm" {
+        // The constricted branch artery feeding the sector.
+        cv.line(od.0 - 4.0, od.1 + 2.0, od.0 + 18.0, od.1 + 16.0, c8(120, 30, 26), 2.6, 0.9);
+        cv.text("BRANCH ARTERY SPASM", 8, (od.1 + er + 8.0) as i32, 1, gold, 0.9 * env.max(0.3), 0);
+    }
 
+    // ---------- captions ----------
+    cv.text(caption, 14, h - 30, 1, if tia { c8(200, 210, 220) } else { accent }, 0.95, 0);
+    let physics = match info.id {
+        "cortical-csd" => "CSD FRONT ~3 MM/MIN ACROSS V1 -> AURA MARCHES OUTWARD OVER ~20-30 MIN, THEN FADES",
+        "vitreoretinal" => "MECHANICAL DEPOLARISATION OF PHOTORECEPTORS -> BRIEF ARC, SAME SPOT, OFTEN WITH EYE MOVEMENT",
+        "occipital-tia" => "NO POSITIVE SIGNAL: LOSS FROM THE START, MINUTES, RESPECTS THE VERTICAL MIDLINE IN BOTH EYES",
+        _ => "RETINA -> V1 ~60-80 MS · AXONS 1-2 M/S IN RETINA, 10-20 M/S IN NERVE · SHOWN SLOWED",
+    };
+    cv.text(physics, 14, h - 16, 1, dim, 0.95, 0);
+    cv.text(&format!("PHASE {:02}", (t * 100.0) as i32), w - 12, 26, 1, dim, 0.95, 2);
     cv.write_to(pixels);
 }
 

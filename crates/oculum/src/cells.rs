@@ -212,6 +212,10 @@ pub struct CellStress {
     pub mechanism: &'static str,
     pub timescale: &'static str,
     pub clue: &'static str,
+    /// Guided tour: (show 2D illustration, O2 map on) + narration for onset / early / established / end.
+    pub guide_2d: bool,
+    pub guide_o2: bool,
+    pub stages: [&'static str; 4],
 }
 
 pub const CELL_STRESSES: &[CellStress] = &[
@@ -222,6 +226,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Oxygen diffuses from the choriocapillaris (~65-70 mmHg) across Bruch's membrane and the RPE; the inner-segment mitochondria burn almost all of it to power the dark current, so pO2 falls close to zero at the ellipsoid zone. The inner retina lives on its own capillary plexuses. Two separate blood supplies → two separate ways to die.",
         timescale: "Steady state; outer segments renew ~10% per day.",
         clue: "Turn on the O₂ / ROS map to see the two supplies and the oxygen trough at the photoreceptor mitochondria.",
+        guide_2d: false,
+        guide_o2: true,
+        stages: [
+            "Choriocapillaris delivers O₂ to the RPE and photoreceptors.",
+            "Inner-segment mitochondria consume it — pO₂ falls toward ~0 at the ellipsoid zone.",
+            "Retinal capillaries feed bipolar, amacrine and ganglion cells separately.",
+            "Two supplies, two ways to fail: watch the killers on the left.",
+        ],
     },
     CellStress {
         name: "Choroidal ischaemia",
@@ -230,6 +242,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "If choroidal flow stops (giant-cell arteritis, posterior ciliary artery occlusion, shock, severe vasospasm) the outer retina loses its only O2 source. The ellipsoid mitochondria cannot make ATP → Na+/K+ pumps fail → cells depolarise and swell (can fire = photopsia), outer segments shorten, then apoptosis. The inner retina, fed by retinal capillaries, survives.",
         timescale: "Dysfunction in seconds-minutes; irreversible photoreceptor loss after ~hours.",
         clue: "Fundus may look normal early; OCT later shows loss of the ellipsoid zone; ICG shows choroidal non-perfusion.",
+        guide_2d: false,
+        guide_o2: true,
+        stages: [
+            "Choroidal flow falls: red cells slow and stop in the choriocapillaris.",
+            "Outer-retina O₂ collapses; inner-segment mitochondria swell, pumps fail — cells depolarise (photopsia).",
+            "Outer segments shorten; photoreceptors start apoptosis. Inner retina is spared.",
+            "Photoreceptors and RPE lost; inner retina intact (its capillaries still flow).",
+        ],
     },
     CellStress {
         name: "Retinal artery occlusion",
@@ -238,6 +258,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "The central retinal artery is an end artery. An embolus or thrombus stops the three capillary plexuses: inner retinal neurons (high-energy spiking ganglion cells first) lose ATP, swell with intracellular oedema — the retina turns opaque white — and die. Photoreceptors still get choroidal O2, which is why the fovea (no inner retina) shows a cherry-red spot.",
         timescale: "Ganglion cells irreversibly damaged after ~90-240 min of complete ischaemia (animal data).",
         clue: "Sudden painless monocular loss; whitened retina, cherry-red spot, boxcar segmentation. Stroke-equivalent: urgent stroke work-up.",
+        guide_2d: true,
+        guide_o2: true,
+        stages: [
+            "An embolus blocks the central retinal artery: capillary flow stops.",
+            "Inner-retinal O₂ falls; ganglion and bipolar cells swell (opaque white retina).",
+            "Ganglion cells die first (highest energy use), then bipolar / amacrine cells.",
+            "Inner retina lost; photoreceptors survive on choroidal O₂ (cherry-red fovea).",
+        ],
     },
     CellStress {
         name: "Light & oxidative damage",
@@ -246,6 +274,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Outer segments combine very high O2, intense light and membranes rich in DHA (6 double bonds) — the perfect recipe for lipid peroxidation. Photosensitisers (all-trans-retinal, lipofuscin / A2E in the RPE) make singlet oxygen and free radicals; mitochondria leak superoxide. When antioxidant capacity (glutathione, SOD, lutein/zeaxanthin) is exceeded, discs and RPE are damaged and lipofuscin accumulates.",
         timescale: "Acute (solar/laser retinopathy: hours) or chronic (decades, ageing / AMD).",
         clue: "Solar retinopathy: small foveal outer-retinal hole on OCT. Chronic: autofluorescence changes, drusen.",
+        guide_2d: false,
+        guide_o2: true,
+        stages: [
+            "Light + high O₂ + DHA-rich discs: reactive oxygen species appear (green sparks).",
+            "Lipid peroxidation damages outer-segment discs; lipofuscin (A2E) builds up in the RPE.",
+            "Antioxidant defences overwhelmed: discs disorganise, outer segments shorten.",
+            "Photoreceptor and RPE loss in the most exposed area (e.g. solar maculopathy).",
+        ],
     },
     CellStress {
         name: "Mitochondrial failure",
@@ -254,6 +290,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Ganglion-cell axons are unmyelinated inside the eye, so conduction is expensive and mitochondria cluster in the nerve fibre layer. Complex I mutations (LHON), ethambutol, linezolid, methanol, B12/folate deficiency reduce ATP and raise ROS → the smallest, most active fibres (papillomacular bundle, central vision) die first.",
         timescale: "Subacute: weeks to months (LHON second eye within weeks-months).",
         clue: "Painless central / centrocaecal scotoma, colour loss, early disc hyperaemia then temporal pallor.",
+        guide_2d: false,
+        guide_o2: false,
+        stages: [
+            "Complex I fails (LHON / toxins): less ATP, more superoxide in ganglion-cell axons.",
+            "The smallest, busiest fibres (papillomacular bundle) fail first — central vision dims.",
+            "Ganglion cells undergo apoptosis; nerve fibre layer thins.",
+            "Ganglion cells and axons lost: central scotoma, optic disc pallor.",
+        ],
     },
     CellStress {
         name: "Retinal detachment",
@@ -262,6 +306,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Subretinal fluid separates photoreceptors from the RPE and choriocapillaris. Diffusion distance grows, so the ellipsoid zone becomes anoxic; the RPE can no longer recycle pigment or phagocytose discs. Outer segments degenerate within hours and photoreceptors undergo apoptosis (peak ~1-3 days); the fovea's prognosis depends on how long it is detached.",
         timescale: "Hours-days: macula-off > ~3 days predicts worse acuity.",
         clue: "Flashes + floaters (traction) then a curtain; urgent surgery — 'macula-on' is an emergency.",
+        guide_2d: true,
+        guide_o2: false,
+        stages: [
+            "Subretinal fluid lifts the neural retina off the RPE.",
+            "Diffusion distance grows: inner segments become anoxic; the RPE can't recycle pigment.",
+            "Outer segments degenerate within hours; apoptosis peaks at ~1-3 days.",
+            "Photoreceptor loss — why 'macula-on' detachment is an emergency.",
+        ],
     },
     CellStress {
         name: "Retinitis pigmentosa",
@@ -270,6 +322,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "A mutation in a rod gene (e.g. rhodopsin, PDE6, RPGR) kills rods by misfolded protein stress or toxic cGMP/Ca2+. With rods gone, O2 consumption falls and outer-retinal pO2 rises → oxidative damage to cones; cones also lose the rod-derived survival factor (RdCVF). RPE pigment migrates around vessels (bone spicules).",
         timescale: "Years-decades: night blindness → tunnel vision → central loss.",
         clue: "Night blindness, ring scotoma, bone-spicule pigment, attenuated arterioles, waxy disc, reduced ERG.",
+        guide_2d: true,
+        guide_o2: false,
+        stages: [
+            "A rod gene mutation stresses rods (misfolded protein / toxic cGMP).",
+            "Rods die across the periphery — night blindness, ring scotoma.",
+            "Fewer rods → outer-retina O₂ rises → oxidative stress on cones; cone outer segments shrink.",
+            "Cones die too; RPE pigment migrates into the retina (bone spicules).",
+        ],
     },
     CellStress {
         name: "Age-related macular degeneration",
@@ -278,6 +338,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Lipid and complement-rich debris (drusen) accumulates between the RPE and a thickened Bruch's membrane, lengthening the diffusion path and starving the RPE. RPE cells die (geographic atrophy) and the photoreceptors that depend on them follow. Hypoxic RPE releases VEGF → choroidal neovessels can break through Bruch's (wet AMD), leaking fluid and blood.",
         timescale: "Dry: years; wet: weeks (treatable with anti-VEGF).",
         clue: "Metamorphopsia on the Amsler grid, drusen, sudden distortion = possible wet conversion (urgent).",
+        guide_2d: true,
+        guide_o2: false,
+        stages: [
+            "Lipid / complement debris (drusen) forms under the RPE on a thickened Bruch's membrane.",
+            "Diffusion is impaired; RPE over drusen becomes stressed and accumulates lipofuscin.",
+            "RPE cells die (geographic atrophy) and the photoreceptors above them follow.",
+            "Hypoxic RPE releases VEGF: new choroidal vessels can breach Bruch's (wet AMD).",
+        ],
     },
     CellStress {
         name: "Diabetic retinopathy",
@@ -286,6 +354,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Chronic hyperglycaemia (polyol, AGE, PKC pathways, mitochondrial superoxide) kills pericytes and endothelium. Capillaries bulge into microaneurysms, leak (oedema, hard exudates) and close (non-perfusion) → inner-retinal hypoxia → VEGF → new vessels. Neurons (ganglion, amacrine) also degenerate early.",
         timescale: "Years; proliferative change and macular oedema threaten sight.",
         clue: "Microaneurysms, dot-blot haemorrhages, cotton-wool spots, exudates; screen yearly.",
+        guide_2d: false,
+        guide_o2: true,
+        stages: [
+            "Chronic hyperglycaemia injures pericytes and endothelium.",
+            "Microaneurysms bulge from capillaries; leakage begins.",
+            "Capillaries close (non-perfusion) → inner-retinal hypoxia (O₂ map).",
+            "Neurons degenerate; VEGF drives new vessels and oedema.",
+        ],
     },
     CellStress {
         name: "Glaucoma",
@@ -294,6 +370,14 @@ pub const CELL_STRESSES: &[CellStress] = &[
         mechanism: "Pressure-related strain and poor perfusion at the lamina cribrosa block axoplasmic transport of neurotrophins (BDNF) and stress axonal mitochondria → retrograde ganglion-cell apoptosis. Loss follows nerve-fibre bundles, so field defects are arcuate and respect the horizontal raphe.",
         timescale: "Years (acute angle closure: hours-days).",
         clue: "Asymptomatic until late; cupping, RNFL thinning on OCT, arcuate/nasal-step defects.",
+        guide_2d: true,
+        guide_o2: false,
+        stages: [
+            "Strain at the lamina cribrosa blocks axonal transport (neurotrophins, mitochondria).",
+            "Axons in the nerve fibre layer begin to drop out (arcuate pattern).",
+            "Ganglion cells undergo retrograde apoptosis.",
+            "Thinned nerve fibre layer, cupped disc, arcuate field loss.",
+        ],
     },
 ];
 
@@ -364,7 +448,7 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
     let cfg = cell_cfg(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let (half, qoff) = histo_fit(state);
-    let floats: [f32; 18] = [
+    let floats: [f32; 19] = [
         aspect.max(0.2),
         state.shader_time,
         cfg.yaw,
@@ -383,6 +467,8 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
         state.cell_hovered.map_or(-1.0, |k| k as f32),
         qoff,
         state.pan[1],
+        // 18: 2D style (0 cell illustration, 1 H&E histology).
+        if state.cell_histo { 1.0 } else { 0.0 },
     ];
     let mut u = ShaderUniforms::new();
     for v in floats {

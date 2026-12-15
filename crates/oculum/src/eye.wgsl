@@ -30,6 +30,9 @@ fn u(i: u32) -> f32 { return rune_param(i); }
 // Render style (slot 30): 0 realistic, 1 engraving, 2 textbook.
 fn oc_style() -> i32 { return i32(u(30u) + 0.5); }
 
+// Lite draft (slider / click refine pending): skip expensive procedural texture detail.
+fn oc_lite() -> bool { return u(18u) < -1.5; }
+
 // Runtime zero (aspect is always > 0). Used as a loop start so GPU compilers cannot fully unroll
 // loops around the SDF / renderer — keeps pipeline compile time down.
 fn oc_zero() -> i32 { return i32(min(u(0u), 0.0)); }
@@ -249,6 +252,7 @@ fn oc_map(p: vec3<f32>) -> OcHit {
         let d = length(vec2<f32>(rho - 5.90, p.z - 10.08)) - 0.17;
         if (d < res.d) { res = OcHit(d, 3); }
     }
+    if (r <= 10.6 && oc_vis(23)) { res.d = min(res.d, 11.5 - r); }
     if (r > 10.6 && oc_vis(23)) {
         // Vortex veins: one per oblique quadrant, leaving the sclera through an oblique canal just
         // behind the equator and running back to the superior / inferior ophthalmic veins.
@@ -310,7 +314,9 @@ fn oc_map(p: vec3<f32>) -> OcHit {
         }
         if (d < res.d) { res = OcHit(d, 22); }
     }
-    if (oc_vis(25)) {
+    // Muscles hug the outside of the globe: inside r < 10.8 they are at least (10.8 - r) away.
+    if (r < 10.8 && oc_vis(25)) { res.d = min(res.d, 11.6 - r); }
+    if (r >= 10.8 && oc_vis(25)) {
         // Right eye: +X temporal (lateral rectus), -X nasal (medial rectus), +Y superior, -Y inferior.
         // Insertions sit progressively closer to the limbus medially (5.5 mm) than laterally (6.9 mm).
         // Spiral of Tillaux: insertions 5.5 (medial), 6.5 (inferior), 6.9 (lateral) and 7.7 mm
@@ -779,6 +785,7 @@ fn oc_retina_color(q: vec2<f32>, time: f32, scen: i32, tenv: f32) -> vec3<f32> {
 // the limbal arcades/palisades. Returns (fine arterioles, larger episcleral veins). Stylised —
 // not a patient-specific angiogram.
 fn oc_sclera_vessels(p: vec3<f32>) -> vec2<f32> {
+    if (oc_lite()) { return vec2<f32>(0.0); }
     let z = p.z;
     // Conjunctival / episcleral vessels end at the fornix (~8-10 mm behind the limbus).
     let front = smoothstep(9.95, 8.75, z) * smoothstep(-0.5, 4.0, z);
@@ -847,7 +854,7 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
         // Sclera: dense collagen (white, slightly translucent) under a wet conjunctiva. Thin
         // anterior sclera lets the uvea show as a faint blue-grey; posterior sclera is creamier.
         let rho = length(p.xy);
-        let mott = oc_fbm3(p * 0.55);
+        let mott = select(oc_fbm3(p * 0.55), 0.0, oc_lite());
         var alb = vec3<f32>(0.80, 0.758, 0.705) * (1.0 + 0.12 * mott + 0.035 * oc_noise3(p * 3.3));
         let thin = smoothstep(4.0, 8.8, p.z) * smoothstep(3.6, 6.2, rho);
         alb = mix(alb, vec3<f32>(0.62, 0.64, 0.68), thin * 0.18);
@@ -1402,7 +1409,13 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
     // Outlines: dark ink at every material boundary (|d| ~ 0) and around the cornea.
     let ink = 1.0 - smoothstep(0.35, 1.25, abs(d) / max(pxmm, 1e-4));
     // Realistic: soft dark tissue boundaries instead of ink lines.
-    col = mix(col, select(vec3<f32>(0.30, 0.30, 0.34), col * 0.72, oc_style() == 0), ink * select(0.80, 0.55, oc_style() == 0));
+    // Realistic: crisp, thin anti-aliased tissue boundaries (darker shade of the tissue itself).
+    let ink_r = 1.0 - smoothstep(0.45, 1.0, abs(d) / max(pxmm, 1e-4));
+    if (oc_style() == 0) {
+        col = mix(col, col * 0.55, ink_r * 0.85);
+    } else {
+        col = mix(col, vec3<f32>(0.30, 0.30, 0.34), ink * 0.80);
+    }
     let cink = 1.0 - smoothstep(0.35, 1.25, min(abs(dc - 7.25), abs(dc - 7.80)) / max(pxmm, 1e-4));
     if (p.z > 9.6 && length(p.xy) < 6.2 && oc_vis(1)) { col = mix(col, vec3<f32>(0.16, 0.18, 0.22), cink * 0.85); }
     return col;
@@ -1729,7 +1742,7 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
     }
 
     var max_steps: i32 = 46;
-    if (draft) { max_steps = 38; } else if (quality > 1.5) { max_steps = 80; } else if (quality > 0.5) { max_steps = 62; }
+    if (draft) { max_steps = 30; } else if (quality > 1.5) { max_steps = 80; } else if (quality > 0.5) { max_steps = 62; }
     if (ray_mode) { max_steps += 24; }
     let far_t = dist + 160.0;
     let do_ao = (quality > 1.5 || ray_mode) && !slice;
@@ -1938,7 +1951,9 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let ray_mode = u(17u) > 0.5 && !draft;
     var n_s = 1;
     if (!draft) {
-        if (ray_mode || quality > 1.5) { n_s = 4; } else if (quality > 0.5) { n_s = 2; }
+        // Balanced = 1 sample (fast refine); Cinematic / ray-traced = 4-sample supersampling.
+        // The 2D section is cheap (one SDF sample per pixel), so it is always supersampled.
+        if (ray_mode || quality > 1.5 || i32(u(9u) + 0.5) == 3) { n_s = 4; }
     }
     var acc = vec3<f32>(0.0);
     for (var i = oc_zero(); i < n_s; i = i + 1) {
