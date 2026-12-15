@@ -822,7 +822,8 @@ fn render_scene_base(scene: VisionScene) -> Pixels {
 pub fn render_optics_diagram(pixels: &Pixels, trace: &RayTraceResult) {
     let w = DIAG_W as f32;
     let h = DIAG_H as f32;
-    let mut cv = Canvas::new(DIAG_W, DIAG_H, [6, 10, 17]);
+    // 2x supersampled so the ray diagram stays sharp at full panel width.
+    let mut cv = Canvas::new_scaled(DIAG_W, DIAG_H, [6, 10, 17], 2);
     cv.vgrad(0, 0, DIAG_W as i32, DIAG_H as i32, Rgb::new(8.0, 13.0, 22.0), Rgb::new(5.0, 8.0, 14.0));
 
     let z_min = -2.5_f64;
@@ -949,13 +950,15 @@ pub fn render_optics_diagram(pixels: &Pixels, trace: &RayTraceResult) {
     cv.text(verdict, 20, 16, 2, col, 1.0, 0);
 
     // vignette
-    for y in 0..DIAG_H as i32 {
-        for x in 0..DIAG_W as i32 {
-            let dx = (x as f32 - w / 2.0) / (w * 0.72);
-            let dy = (y as f32 - h / 2.0) / (h * 0.78);
+    let (dw, dh) = (cv.w, cv.h);
+    let k = cv.s as f32;
+    for y in 0..dh {
+        for x in 0..dw {
+            let dx = (x as f32 / k - w / 2.0) / (w * 0.72);
+            let dy = (y as f32 / k - h / 2.0) / (h * 0.78);
             let d = (dx * dx + dy * dy).sqrt();
             let v = 1.0 - 0.34 * ((d - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
-            let i = ((y * DIAG_W as i32 + x) * 4) as usize;
+            let i = ((y * dw + x) * 4) as usize;
             cv.px[i] = (f32::from(cv.px[i]) * v) as u8;
             cv.px[i + 1] = (f32::from(cv.px[i + 1]) * v) as u8;
             cv.px[i + 2] = (f32::from(cv.px[i + 2]) * v) as u8;
@@ -965,7 +968,7 @@ pub fn render_optics_diagram(pixels: &Pixels, trace: &RayTraceResult) {
 }
 
 pub fn make_snellen_base() -> Vec<u8> {
-    let mut cv = Canvas::new(BLUR_W, BLUR_H, [244, 239, 226]);
+    let mut cv = Canvas::new_scaled(BLUR_W, BLUR_H, [244, 239, 226], 2);
     cv.fill_rect(0, 0, BLUR_W as i32, BLUR_H as i32, Rgb::new(244.0, 239.0, 226.0), 1.0);
     cv.text("DISTANCE ACUITY TARGET", BLUR_W as i32 / 2, 12, 2, Rgb::new(19.0, 22.0, 28.0), 0.98, 1);
     let rows: [(&str, i32); 7] = [
@@ -1036,29 +1039,31 @@ fn box_blur(src: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
 }
 
 pub fn render_blur_preview(pixels: &Pixels, base_snellen: &[u8], ev: &OpticsEvaluation) {
-    let sigma = (ev.blur_arcmin * 0.42).clamp(0.0, 22.0);
+    // Base chart is rasterised at 2x (see make_snellen_base); blur radii scale with it.
+    let (bw, bh) = (BLUR_W * 2, BLUR_H * 2);
+    let sigma = (ev.blur_arcmin * 0.42).clamp(0.0, 22.0) * 2.0;
     let r = (sigma * 1.15).round() as usize;
     let blurred = if r >= 1 {
-        let once = box_blur(base_snellen, BLUR_W, BLUR_H, r);
-        box_blur(&once, BLUR_W, BLUR_H, (r * 3) / 4)
+        let once = box_blur(base_snellen, bw, bh, r);
+        box_blur(&once, bw, bh, (r * 3) / 4)
     } else {
         base_snellen.to_vec()
     };
     let mut out = blurred;
     // subtle vignette + border
-    for y in 0..BLUR_H as i32 {
-        for x in 0..BLUR_W as i32 {
-            let dx = (x as f32 - BLUR_W as f32 / 2.0) / (BLUR_W as f32 / 2.0);
-            let dy = (y as f32 - BLUR_H as f32 / 2.0) / (BLUR_H as f32 / 2.0);
+    for y in 0..bh as i32 {
+        for x in 0..bw as i32 {
+            let dx = (x as f32 - bw as f32 / 2.0) / (bw as f32 / 2.0);
+            let dy = (y as f32 - bh as f32 / 2.0) / (bh as f32 / 2.0);
             let d = (dx * dx + dy * dy).sqrt();
             let v = 1.0 - 0.16 * ((d - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
-            let i = ((y * BLUR_W as i32 + x) * 4) as usize;
+            let i = ((y * bw as i32 + x) * 4) as usize;
             out[i] = (f32::from(out[i]) * v) as u8;
             out[i + 1] = (f32::from(out[i + 1]) * v) as u8;
             out[i + 2] = (f32::from(out[i + 2]) * v) as u8;
         }
     }
-    pixels.set(BLUR_W as u32, BLUR_H as u32, out);
+    pixels.set(bw as u32, bh as u32, out);
 }
 
 /// Helper used by tests: evaluate a single field sample in the same coordinates as the scene map.

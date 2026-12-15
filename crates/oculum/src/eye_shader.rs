@@ -343,7 +343,25 @@ pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> 
 /// Projection with an explicit camera mirror (the eye renderer mirrors, the cell renderer not).
 pub fn project_point_m(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32, mirror: bool) -> Option<(f32, f32)> {
     if (cfg.view_mode - 1.0).abs() < 0.5 {
-        return None;
+        // Fundus camera (inverse of eye.wgsl): eye at (0, 0, 3) inside the vitreous looking -Z,
+        // right vector mirrored so the optic disc (nasal, -X) is on screen right.
+        let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
+        let fwd = norm([cfg.yaw.sin() * cfg.pitch.cos(), cfg.pitch.sin(), -cfg.yaw.cos() * cfg.pitch.cos()]);
+        let right = scale(norm(cross(fwd, [0.0, 1.0, 0.0])), -1.0);
+        let up = [0.0, 1.0, 0.0];
+        let d = norm(sub(p, [0.0, 0.0, 3.0]));
+        let z = dot(d, fwd);
+        if z <= 0.05 {
+            return None;
+        }
+        let qx = fovs * dot(d, right) / z;
+        let qy = fovs * dot(d, up) / z;
+        let u = (qx / aspect + 1.0) * 0.5;
+        let vv = (1.0 - qy) * 0.5;
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&vv) {
+            return None;
+        }
+        return Some((u * w, vv * h));
     }
     if cfg.view_mode > 2.5 {
         // Inverse of the section mapping in eye.wgsl:
@@ -530,8 +548,30 @@ pub fn section_anchor(id: &str, cfg: &CamCfg) -> Option<[f32; 3]> {
     }
 }
 
+/// Anchor on the retina for the fundus camera (fundus coordinates in mm, fovea at the origin,
+/// disc at (-4.10, 0.20), temporal = +X), lifted onto the retinal sphere.
+pub fn fundus_anchor(id: &str) -> Option<[f32; 3]> {
+    let (x, y): (f32, f32) = match id {
+        "fovea" => (0.0, 0.0),
+        "macula" => (1.7, 1.2),
+        "optic-disc" => (-4.10, 0.95),
+        "central-retinal-vessels" => (-4.15, 0.25),
+        "retinal-arteries" => (3.0, -2.95),
+        "retinal-veins" => (5.0, 3.30),
+        "retina" => (6.4, -5.2),
+        "choroid" => (-7.2, -5.6),
+        "rpe" => (-6.6, 4.8),
+        _ => return None,
+    };
+    let r = 10.94_f32;
+    Some([x, y, -(r * r - x * x - y * y).max(0.0).sqrt()])
+}
+
 /// Anchor for labels / picking in the current view (3D anchor or 2D slice anchor).
 pub fn view_anchor(id: &str, cfg: &CamCfg, explode: f32) -> Option<[f32; 3]> {
+    if (cfg.view_mode - 1.0).abs() < 0.5 {
+        return fundus_anchor(id);
+    }
     if cfg.view_mode > 2.5 {
         section_anchor(id, cfg)
     } else {
@@ -567,9 +607,6 @@ pub fn section_color(id: &str) -> Option<u32> {
 /// Pick the visible structure whose projected anchor is closest to the click.
 pub fn pick_structure(state: &AppState, aspect: f32, w: f32, h: f32, x: f32, y: f32) -> Option<&'static str> {
     let cfg = camera_cfg_for(state);
-    if (cfg.view_mode - 1.0).abs() < 0.5 {
-        return None;
-    }
     let mut best: Option<(&'static str, f32)> = None;
     for st in STRUCTURES {
         if !st.pickable || !state.structure_visible(st.id) {

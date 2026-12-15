@@ -1074,9 +1074,10 @@ fn sliders_bar(s: &AppState, center_w: f32) -> El {
 pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     let (w, h) = (m.w, m.main_h);
     let mut layer = el().key("atlas-labels").absolute(0.0, 0.0).w(w).h(h);
-    if !s.labels || s.camera == CameraPreset::Fundus {
+    if !s.labels {
         return layer;
     }
+    let fundus = s.camera == CameraPreset::Fundus;
     let x_min = m.center_x + 4.0;
     let slicing = s.camera == CameraPreset::Section || s.slicer_3d;
     let x_max = m.center_x + m.center_w - if slicing { 32.0 } else { 4.0 };
@@ -1102,10 +1103,10 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
             continue;
         }
         let always = s.selected == Some(st.id) || s.hovered == Some(st.id);
-        if !section && vascular_focus && st.system != SystemId::Vascular && st.id != "optic-nerve" && !always {
+        if !section && !fundus && vascular_focus && st.system != SystemId::Vascular && st.id != "optic-nerve" && !always {
             continue;
         }
-        let wanted = if section {
+        let wanted = if section || fundus {
             true
         } else if pathway_view {
             matches!(st.id, "visual-pathway" | "v1" | "optic-nerve" | "short-ciliary-nerves" | "retina")
@@ -1131,7 +1132,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
                 continue;
             }
         }
-        if !pathway_view && !section && cap_anchor.is_none() {
+        if !pathway_view && !section && !fundus && cap_anchor.is_none() {
             let l = (anchor[0] * anchor[0] + anchor[1] * anchor[1] + anchor[2] * anchor[2]).sqrt().max(1e-3);
             let facing = (anchor[0] * cam_dir[0] + anchor[1] * cam_dir[1] + anchor[2] * cam_dir[2]) / l;
             let facing_min = if vascular_focus && st.system == SystemId::Vascular { -1.0 } else { 0.16 };
