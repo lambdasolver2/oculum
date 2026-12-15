@@ -31,7 +31,7 @@ fn focus_preset_for(id: &str) -> CameraPreset {
 }
 
 /// Compact dark-viewport toolbar button (smaller than the light-panel buttons).
-fn stage_btn(
+pub(crate) fn stage_btn(
     label: impl Into<String>,
     active: bool,
     on_press: impl Fn(&mut AppState) + 'static,
@@ -56,7 +56,7 @@ fn stage_btn(
         .on_press(move |s: &mut AppState| on_press(s))
 }
 
-fn flat_bar(content: El) -> El {
+pub(crate) fn flat_bar(content: El) -> El {
     row()
         .gap(3.0)
         .center_y()
@@ -658,7 +658,7 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
 /* -------------------------------------------------------------------------- */
 
 /// Segmented 2D / 3D switch (first control in the camera bar).
-fn dim_switch(s: &AppState) -> El {
+pub(crate) fn dim_switch(s: &AppState) -> El {
     let two_d = s.camera == CameraPreset::Section;
     let seg = |label: &'static str, active: bool, to_2d: bool| -> El {
         el()
@@ -687,7 +687,7 @@ fn camera_bar(s: &AppState, center_w: f32) -> El {
         stage_btn(preset.label(), active, move |s: &mut AppState| s.set_camera(preset))
     };
     if two_rows {
-        let mut r1 = row().gap(3.0).center_y().child(dim_switch(s));
+        let mut r1 = row().gap(3.0).center_y().child(dim_switch(s)).child(scale_switch(s));
         let mut r2 = row().gap(3.0).center_y();
         for (i, preset) in CameraPreset::ALL.into_iter().enumerate() {
             let b = btn(preset, s.camera == preset);
@@ -699,7 +699,7 @@ fn camera_bar(s: &AppState, center_w: f32) -> El {
         }
         flat_bar(col().gap(3.0).child(r1).child(r2))
     } else {
-        let mut r = row().gap(3.0).center_y().child(dim_switch(s)).child(el().size(1.0, 13.0).fill(BORDER));
+        let mut r = row().gap(3.0).center_y().child(dim_switch(s)).child(scale_switch(s)).child(el().size(1.0, 13.0).fill(BORDER));
         for preset in CameraPreset::ALL {
             r = r.child(btn(preset, s.camera == preset));
         }
@@ -766,7 +766,7 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
 /// Vertical slice scroll bar on the right edge of the 2D image (MRI viewer style): top = maximum
 /// offset (superior / temporal / anterior), bottom = minimum. Drag or click the track; the mouse
 /// wheel over the bar steps through slices.
-fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
+pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
     let (lo, hi) = s.slice_plane.range();
     let h = h.max(60.0);
     let track_h = h - 24.0;
@@ -1005,7 +1005,7 @@ fn sliders_bar(s: &AppState, center_w: f32) -> El {
     flat_bar(col().gap(0.0).child(content))
 }
 
-fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
+pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     let (w, h) = (m.w, m.main_h);
     let mut layer = el().key("atlas-labels").absolute(0.0, 0.0).w(w).h(h);
     if !s.labels || s.camera == CameraPreset::Fundus {
@@ -1404,5 +1404,27 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
 }
 
 pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) {
+    if s.micro {
+        return crate::cells_ui::panels(s, cx, m);
+    }
     (atlas_left(s, m), atlas_stage(s, cx, m), atlas_right(s, m))
+}
+
+/// Eye / Cells scale switch (next to the 2D / 3D switch).
+pub(crate) fn scale_switch(s: &AppState) -> El {
+    let seg = |label: &'static str, active: bool, micro: bool| -> El {
+        el()
+            .role("button")
+            .label(if micro { "Cellular scale: rods, cones, mitochondria, capillaries" } else { "Whole-eye scale" })
+            .focusable(true)
+            .h(21.0)
+            .px(7.0)
+            .center()
+            .fill(if active { ACCENT } else { CARD })
+            .hover_fill(if active { ACCENT } else { CARD_HI })
+            .press_fill(INSET)
+            .child(txt(label, 9.2, 700.0, if active { Color::WHITE } else { PANEL_TEXT }))
+            .on_press(move |s: &mut AppState| s.set_micro(micro))
+    };
+    row().radius(2.0).border(1.0, ACCENT).child(seg("Eye", !s.micro, false)).child(seg("Cells", s.micro, true))
 }

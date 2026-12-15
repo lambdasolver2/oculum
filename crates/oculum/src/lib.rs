@@ -112,6 +112,8 @@ pub(crate) fn publish_shader_state(ready: bool, failed: bool) {
 }
 
 mod atlas_ui;
+mod cells;
+mod cells_ui;
 mod case_ui;
 mod ddx_ui;
 mod eye_shader;
@@ -743,6 +745,13 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
             let wait = ((s.interact_until - t) * 1000.0).ceil().max(1.0) as u64;
             tx.wake_after(Duration::from_millis(wait));
         }
+    }
+    if s.cell_playing && s.mode == Mode::Atlas && s.micro {
+        // Disease progression playback (~16 s from onset to end stage, then loops).
+        let next = s.cell_sev + dt as f32 / 16.0;
+        s.cell_sev = if next > 1.0 { 0.0 } else { next };
+        changed = true;
+        tx.wake_after(Duration::from_millis(80));
     }
     if s.auto_rotate && s.mode == Mode::Atlas {
         s.orbit_yaw = (s.orbit_yaw + dt as f32 * 0.35).rem_euclid(std::f32::consts::TAU);

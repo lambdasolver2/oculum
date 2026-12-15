@@ -491,6 +491,16 @@ pub struct AppState {
     /// 2D section: cutting plane and its position (mm along the plane normal, world axis).
     pub slice_plane: SlicePlane,
     pub slice_offset: f32,
+    /// Cellular scale (rods/cones, mitochondria, capillaries) instead of the whole eye.
+    pub micro: bool,
+    /// Cellular view: index into `cells::CELL_STRESSES`, its severity / progression (0..1),
+    /// O2 + ROS overlay, progression playback and selected / hovered cell type.
+    pub cell_stress: usize,
+    pub cell_sev: f32,
+    pub cell_o2: bool,
+    pub cell_playing: bool,
+    pub cell_selected: Option<i32>,
+    pub cell_hovered: Option<i32>,
     /// 3D slicer: clip the 3D scene at the same plane / offset as the 2D section.
     pub slicer_3d: bool,
     /// Keep the other half (superior / temporal / anterior) instead.
@@ -575,6 +585,13 @@ impl AppState {
             last_camera_3d: CameraPreset::Home,
             slice_plane: SlicePlane::Axial,
             slice_offset: SlicePlane::Axial.default_offset(),
+            micro: false,
+            cell_stress: 0,
+            cell_sev: 0.0,
+            cell_o2: false,
+            cell_playing: false,
+            cell_selected: None,
+            cell_hovered: None,
             slicer_3d: false,
             slicer_flip: false,
             scenario_id: ScenarioId::Healthy,
@@ -773,6 +790,7 @@ impl AppState {
             self.scenario_playing = false;
         }
         if mode != Mode::Atlas {
+            self.cell_playing = false;
             self.pointer_drag = false;
             self.interact_until = 0.0;
             self.auto_rotate = false;
@@ -870,6 +888,29 @@ impl AppState {
         if v.is_finite() {
             let (lo, hi) = self.slice_plane.range();
             self.slice_offset = v.clamp(lo, hi);
+        }
+    }
+
+    /// Eye / Cells scale switch.
+    pub fn set_micro(&mut self, on: bool) {
+        if self.micro == on {
+            return;
+        }
+        self.micro = on;
+        self.orbit_yaw = 0.0;
+        self.orbit_pitch = 0.0;
+        self.zoom = 1.0;
+        self.cell_hovered = None;
+    }
+
+    pub fn set_cell_stress(&mut self, i: usize) {
+        self.cell_stress = i;
+        self.cell_sev = if i == 0 { 0.0 } else { 0.6 };
+    }
+
+    pub fn set_cell_sev(&mut self, v: f32) {
+        if v.is_finite() {
+            self.cell_sev = v.clamp(0.0, 1.0);
         }
     }
 

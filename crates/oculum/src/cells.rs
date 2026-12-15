@@ -1,0 +1,384 @@
+//! Cellular retina: data (cell types, photoreceptor killers) and uniform packing for cells.wgsl.
+//! Educational, illustrative model — dimensions and oxygen values are typical literature values.
+
+use rune::{ElementShader, ShaderUniforms};
+
+use crate::eye_shader::CamCfg;
+use crate::state::{AppState, CameraPreset};
+
+pub const CELLS_WGSL: &str = include_str!("cells.wgsl");
+
+/// A cell type / layer shown in the cellular view (`kind` matches the shader ids).
+pub struct CellType {
+    pub kind: i32,
+    pub name: &'static str,
+    pub layer: &'static str,
+    /// Local anchor: lateral `a` (µm), depth `d` from Bruch's membrane (µm), z (µm).
+    pub anchor: [f32; 3],
+    pub color: u32,
+    pub role: &'static str,
+    pub supply: &'static str,
+    pub vulnerability: &'static str,
+}
+
+pub const CELL_TYPES: &[CellType] = &[
+    CellType {
+        kind: 15,
+        name: "Ganglion cell",
+        layer: "GCL",
+        anchor: [0.0, 205.0, 0.4],
+        color: 0xcc619e,
+        role: "Output neuron: integrates bipolar/amacrine input and fires action potentials down its axon (optic nerve) to the LGN. ~1.2 million per eye; midget cells carry fine detail and colour, parasol cells motion.",
+        supply: "Inner retina: superficial capillary plexus from the central retinal artery (~15-25 mmHg).",
+        vulnerability: "Large energy demand for spiking and long unmyelinated intraocular axons rich in mitochondria → killed by retinal artery occlusion, glaucoma (axon injury at the lamina cribrosa), mitochondrial optic neuropathy (LHON, ethambutol, B12/folate deficiency).",
+    },
+    CellType {
+        kind: 16,
+        name: "Nerve fibre layer",
+        layer: "NFL",
+        anchor: [40.0, 226.0, 0.4],
+        color: 0xebd69e,
+        role: "Unmyelinated ganglion-cell axons running to the optic disc; transparent so light can pass to the photoreceptors.",
+        supply: "Radial peripapillary and superficial capillaries.",
+        vulnerability: "Thins in glaucoma and after any RGC loss; cotton-wool spots = blocked axoplasmic flow from focal ischaemia.",
+    },
+    CellType {
+        kind: 14,
+        name: "Amacrine cell",
+        layer: "INL (inner)",
+        anchor: [10.0, 161.0, -4.0],
+        color: 0xd98cbf,
+        role: "Inhibitory interneurons (GABA/glycine, dopamine) shaping timing, motion and rod-cone switching in the inner plexiform layer.",
+        supply: "Intermediate + deep capillary plexuses.",
+        vulnerability: "Inner-retinal ischaemia (artery occlusion, diabetes).",
+    },
+    CellType {
+        kind: 13,
+        name: "Bipolar cell",
+        layer: "INL",
+        anchor: [7.5, 143.0, 0.4],
+        color: 0x33adb3,
+        role: "Second-order neuron: graded signals from photoreceptor terminals to ganglion cells. ON (mGluR6) and OFF types split the image into brighter / darker channels.",
+        supply: "Deep and intermediate capillary plexuses — the watershed hit in paracentral acute middle maculopathy (PAMM).",
+        vulnerability: "Retinal artery occlusion, PAMM, diabetic capillary dropout; ON-bipolar autoantibodies in melanoma-associated retinopathy.",
+    },
+    CellType {
+        kind: 12,
+        name: "Horizontal cell",
+        layer: "OPL / INL",
+        anchor: [3.0, 126.0, -4.5],
+        color: 0x59b36b,
+        role: "Lateral feedback to photoreceptor terminals → centre-surround antagonism (edge contrast, colour opponency).",
+        supply: "Deep capillary plexus.",
+        vulnerability: "Inner/middle retinal ischaemia.",
+    },
+    CellType {
+        kind: 17,
+        name: "Retinal capillary",
+        layer: "3 plexuses",
+        anchor: [-45.0, 118.0, 0.4],
+        color: 0xe06b66,
+        role: "Superficial (GCL), intermediate (INL/IPL) and deep (OPL/INL) plexuses feed the inner two-thirds of the retina. Blood-retina barrier: tight-junction endothelium + pericytes.",
+        supply: "Central retinal artery (end-artery system, no collaterals).",
+        vulnerability: "Emboli / thrombosis (artery occlusion), diabetes (pericyte loss → microaneurysms, leakage, capillary dropout), hypertension, vasospasm.",
+    },
+    CellType {
+        kind: 18,
+        name: "Müller glia",
+        layer: "full thickness",
+        anchor: [15.0, 182.0, -6.5],
+        color: 0xccdbe6,
+        role: "Radial glia spanning ELM → ILM: recycle glutamate and K+, buffer water, store glycogen, guide light like optical fibres.",
+        supply: "Mixed; very hypoxia-tolerant (glycolytic).",
+        vulnerability: "Become reactive (gliosis) in almost every disease; Müller dysfunction drives macular oedema and cysts.",
+    },
+    CellType {
+        kind: 11,
+        name: "Photoreceptor synapse",
+        layer: "OPL",
+        anchor: [10.0, 112.6, 0.4],
+        color: 0xa89edb,
+        role: "Rod spherules and cone pedicles release glutamate continuously in the dark; light hyperpolarises the cell and reduces release (ribbon synapses).",
+        supply: "Deep capillary plexus.",
+        vulnerability: "Middle-retinal (deep plexus) ischaemia.",
+    },
+    CellType {
+        kind: 10,
+        name: "Photoreceptor nuclei",
+        layer: "ONL",
+        anchor: [-15.0, 66.0, 0.4],
+        color: 0x5242a0,
+        role: "Cell bodies of ~92 million rods and ~5 million cones; rod nuclei have an inverted chromatin pattern that focuses light.",
+        supply: "Diffusion from the choroid (no retinal capillaries in the outer retina).",
+        vulnerability: "Thinning ONL = photoreceptor death (RP, detachment, AMD, AZOOR).",
+    },
+    CellType {
+        kind: 9,
+        name: "Cone inner segment · mitochondria",
+        layer: "IS (ellipsoid zone)",
+        anchor: [15.0, 48.0, 0.4],
+        color: 0xfad166,
+        role: "Densely packed mitochondria generate ATP to run the Na+/K+ pumps that maintain the dark current — photoreceptors have among the highest O2 consumption per gram of any tissue.",
+        supply: "Choriocapillaris via diffusion through RPE and outer segments (pO2 falls to near 0-5 mmHg here in the dark).",
+        vulnerability: "Sits at the oxygen minimum → first to fail in choroidal ischaemia; mitochondrial disease; the 'ellipsoid zone' line on OCT disappears when they are sick.",
+    },
+    CellType {
+        kind: 8,
+        name: "Rod inner segment · mitochondria",
+        layer: "IS (ellipsoid zone)",
+        anchor: [5.0, 48.0, 0.4],
+        color: 0x948ce0,
+        role: "Mitochondria + protein synthesis for the outer segment (~10% of discs renewed daily).",
+        supply: "Choroid by diffusion.",
+        vulnerability: "Hypoxia, mitochondrial dysfunction; oxidative stress.",
+    },
+    CellType {
+        kind: 7,
+        name: "Cone outer segment",
+        layer: "OS",
+        anchor: [0.0, 33.0, 0.4],
+        color: 0xf2b838,
+        role: "Folded membrane with S, M or L opsin — daylight, colour, high acuity (fovea is cones only).",
+        supply: "Choroid; tips engulfed by RPE microvilli.",
+        vulnerability: "Secondary death in RP (rods gone → oxidative stress, loss of rod-derived survival factor), AMD, detachment.",
+    },
+    CellType {
+        kind: 6,
+        name: "Rod outer segment",
+        layer: "OS",
+        anchor: [5.0, 26.0, 0.4],
+        color: 0x736bcc,
+        role: "~1000 stacked discs full of rhodopsin: single-photon sensitivity for night vision. Discs are rich in DHA (polyunsaturated) → highly oxidisable.",
+        supply: "Choroid; tips phagocytosed daily by the RPE.",
+        vulnerability: "Rhodopsin / phototransduction mutations (RP), light damage, detachment (shortening within hours).",
+    },
+    CellType {
+        kind: 5,
+        name: "Retinal pigment epithelium",
+        layer: "RPE",
+        anchor: [-52.0, 5.0, 0.4],
+        color: 0x573320,
+        role: "Recycles visual pigment (visual cycle, RPE65), phagocytoses shed discs, pumps fluid out of the subretinal space, absorbs stray light (melanin), forms the outer blood-retina barrier.",
+        supply: "Choriocapillaris (directly beneath).",
+        vulnerability: "Lipofuscin/A2E accumulation, oxidative damage, drusen (AMD), RPE65 mutations, hydroxychloroquine toxicity.",
+    },
+    CellType {
+        kind: 4,
+        name: "Bruch's membrane",
+        layer: "BM",
+        anchor: [-40.0, -3.5, 0.4],
+        color: 0xebd19e,
+        role: "5-layer basement-membrane complex between RPE and choriocapillaris; the diffusion barrier for O2, nutrients and waste.",
+        supply: "—",
+        vulnerability: "Thickens and accumulates lipid with age → drusen, reduced diffusion, and breaks that admit choroidal neovessels (wet AMD).",
+    },
+    CellType {
+        kind: 2,
+        name: "Choriocapillaris",
+        layer: "choroid",
+        anchor: [12.0, -5.2, 0.4],
+        color: 0xdb7570,
+        role: "Very wide fenestrated capillaries with the highest blood flow per gram in the body; supplies the RPE and photoreceptors (outer third of the retina).",
+        supply: "Short posterior ciliary arteries (ophthalmic artery).",
+        vulnerability: "Giant-cell arteritis, posterior ciliary artery occlusion, shock, choroidal vasospasm, age-related loss under drusen.",
+    },
+    CellType {
+        kind: 3,
+        name: "Red blood cell",
+        layer: "lumen",
+        anchor: [-36.0, -47.0, 0.4],
+        color: 0xcc1412,
+        role: "Haemoglobin delivers O2; the choroid's very high flow keeps venous blood almost arterial (~90% saturated) — oxygen supply exceeds extraction.",
+        supply: "—",
+        vulnerability: "Anaemia, carbon monoxide, hyperviscosity, sickle cell (vaso-occlusion).",
+    },
+    CellType {
+        kind: 1,
+        name: "Choroid (large vessels + melanocytes)",
+        layer: "choroid",
+        anchor: [48.0, -35.0, 0.4],
+        color: 0x9e4d42,
+        role: "Haller's (large) and Sattler's (medium) vessel layers + melanocytes; also cools the retina and absorbs stray light.",
+        supply: "Short and long posterior ciliary arteries; drains via vortex veins.",
+        vulnerability: "Inflammation (choroiditis), central serous chorioretinopathy (hyperpermeable choroid), ischaemia.",
+    },
+];
+
+/// What can kill retinal cells — each driven from first principles in the cellular view.
+pub struct CellStress {
+    pub name: &'static str,
+    pub short: &'static str,
+    pub kills: &'static str,
+    pub mechanism: &'static str,
+    pub timescale: &'static str,
+    pub clue: &'static str,
+}
+
+pub const CELL_STRESSES: &[CellStress] = &[
+    CellStress {
+        name: "Healthy (dark-adapted)",
+        short: "Healthy",
+        kills: "—",
+        mechanism: "Oxygen diffuses from the choriocapillaris (~65-70 mmHg) across Bruch's membrane and the RPE; the inner-segment mitochondria burn almost all of it to power the dark current, so pO2 falls close to zero at the ellipsoid zone. The inner retina lives on its own capillary plexuses. Two separate blood supplies → two separate ways to die.",
+        timescale: "Steady state; outer segments renew ~10% per day.",
+        clue: "Turn on the O₂ / ROS map to see the two supplies and the oxygen trough at the photoreceptor mitochondria.",
+    },
+    CellStress {
+        name: "Choroidal ischaemia",
+        short: "Choroid ischaemia",
+        kills: "Photoreceptors + RPE (outer retina)",
+        mechanism: "If choroidal flow stops (giant-cell arteritis, posterior ciliary artery occlusion, shock, severe vasospasm) the outer retina loses its only O2 source. The ellipsoid mitochondria cannot make ATP → Na+/K+ pumps fail → cells depolarise and swell (can fire = photopsia), outer segments shorten, then apoptosis. The inner retina, fed by retinal capillaries, survives.",
+        timescale: "Dysfunction in seconds-minutes; irreversible photoreceptor loss after ~hours.",
+        clue: "Fundus may look normal early; OCT later shows loss of the ellipsoid zone; ICG shows choroidal non-perfusion.",
+    },
+    CellStress {
+        name: "Retinal artery occlusion",
+        short: "Artery occlusion",
+        kills: "Ganglion, amacrine, bipolar cells (inner retina)",
+        mechanism: "The central retinal artery is an end artery. An embolus or thrombus stops the three capillary plexuses: inner retinal neurons (high-energy spiking ganglion cells first) lose ATP, swell with intracellular oedema — the retina turns opaque white — and die. Photoreceptors still get choroidal O2, which is why the fovea (no inner retina) shows a cherry-red spot.",
+        timescale: "Ganglion cells irreversibly damaged after ~90-240 min of complete ischaemia (animal data).",
+        clue: "Sudden painless monocular loss; whitened retina, cherry-red spot, boxcar segmentation. Stroke-equivalent: urgent stroke work-up.",
+    },
+    CellStress {
+        name: "Light & oxidative damage",
+        short: "Oxidative / light",
+        kills: "Outer segments, RPE",
+        mechanism: "Outer segments combine very high O2, intense light and membranes rich in DHA (6 double bonds) — the perfect recipe for lipid peroxidation. Photosensitisers (all-trans-retinal, lipofuscin / A2E in the RPE) make singlet oxygen and free radicals; mitochondria leak superoxide. When antioxidant capacity (glutathione, SOD, lutein/zeaxanthin) is exceeded, discs and RPE are damaged and lipofuscin accumulates.",
+        timescale: "Acute (solar/laser retinopathy: hours) or chronic (decades, ageing / AMD).",
+        clue: "Solar retinopathy: small foveal outer-retinal hole on OCT. Chronic: autofluorescence changes, drusen.",
+    },
+    CellStress {
+        name: "Mitochondrial failure",
+        short: "Mitochondria",
+        kills: "Ganglion cells (papillomacular bundle first)",
+        mechanism: "Ganglion-cell axons are unmyelinated inside the eye, so conduction is expensive and mitochondria cluster in the nerve fibre layer. Complex I mutations (LHON), ethambutol, linezolid, methanol, B12/folate deficiency reduce ATP and raise ROS → the smallest, most active fibres (papillomacular bundle, central vision) die first.",
+        timescale: "Subacute: weeks to months (LHON second eye within weeks-months).",
+        clue: "Painless central / centrocaecal scotoma, colour loss, early disc hyperaemia then temporal pallor.",
+    },
+    CellStress {
+        name: "Retinal detachment",
+        short: "Detachment",
+        kills: "Photoreceptors",
+        mechanism: "Subretinal fluid separates photoreceptors from the RPE and choriocapillaris. Diffusion distance grows, so the ellipsoid zone becomes anoxic; the RPE can no longer recycle pigment or phagocytose discs. Outer segments degenerate within hours and photoreceptors undergo apoptosis (peak ~1-3 days); the fovea's prognosis depends on how long it is detached.",
+        timescale: "Hours-days: macula-off > ~3 days predicts worse acuity.",
+        clue: "Flashes + floaters (traction) then a curtain; urgent surgery — 'macula-on' is an emergency.",
+    },
+    CellStress {
+        name: "Retinitis pigmentosa",
+        short: "RP (genetic)",
+        kills: "Rods first, then cones",
+        mechanism: "A mutation in a rod gene (e.g. rhodopsin, PDE6, RPGR) kills rods by misfolded protein stress or toxic cGMP/Ca2+. With rods gone, O2 consumption falls and outer-retinal pO2 rises → oxidative damage to cones; cones also lose the rod-derived survival factor (RdCVF). RPE pigment migrates around vessels (bone spicules).",
+        timescale: "Years-decades: night blindness → tunnel vision → central loss.",
+        clue: "Night blindness, ring scotoma, bone-spicule pigment, attenuated arterioles, waxy disc, reduced ERG.",
+    },
+    CellStress {
+        name: "Age-related macular degeneration",
+        short: "AMD / drusen",
+        kills: "RPE, then photoreceptors above it",
+        mechanism: "Lipid and complement-rich debris (drusen) accumulates between the RPE and a thickened Bruch's membrane, lengthening the diffusion path and starving the RPE. RPE cells die (geographic atrophy) and the photoreceptors that depend on them follow. Hypoxic RPE releases VEGF → choroidal neovessels can break through Bruch's (wet AMD), leaking fluid and blood.",
+        timescale: "Dry: years; wet: weeks (treatable with anti-VEGF).",
+        clue: "Metamorphopsia on the Amsler grid, drusen, sudden distortion = possible wet conversion (urgent).",
+    },
+    CellStress {
+        name: "Diabetic retinopathy",
+        short: "Diabetes",
+        kills: "Capillaries → inner retinal neurons",
+        mechanism: "Chronic hyperglycaemia (polyol, AGE, PKC pathways, mitochondrial superoxide) kills pericytes and endothelium. Capillaries bulge into microaneurysms, leak (oedema, hard exudates) and close (non-perfusion) → inner-retinal hypoxia → VEGF → new vessels. Neurons (ganglion, amacrine) also degenerate early.",
+        timescale: "Years; proliferative change and macular oedema threaten sight.",
+        clue: "Microaneurysms, dot-blot haemorrhages, cotton-wool spots, exudates; screen yearly.",
+    },
+    CellStress {
+        name: "Glaucoma",
+        short: "Glaucoma",
+        kills: "Ganglion cells (axons at the lamina cribrosa)",
+        mechanism: "Pressure-related strain and poor perfusion at the lamina cribrosa block axoplasmic transport of neurotrophins (BDNF) and stress axonal mitochondria → retrograde ganglion-cell apoptosis. Loss follows nerve-fibre bundles, so field defects are arcuate and respect the horizontal raphe.",
+        timescale: "Years (acute angle closure: hours-days).",
+        clue: "Asymptomatic until late; cupping, RNFL thinning on OCT, arcuate/nasal-step defects.",
+    },
+];
+
+pub fn stress(i: usize) -> &'static CellStress {
+    &CELL_STRESSES[i.min(CELL_STRESSES.len() - 1)]
+}
+
+pub fn cell_type(kind: i32) -> Option<&'static CellType> {
+    CELL_TYPES.iter().find(|c| c.kind == kind)
+}
+
+/// World point of a cell-type anchor (world x = 85 - d, y = a).
+pub fn anchor_world(c: &CellType, state: &AppState) -> [f32; 3] {
+    let gap = if state.cell_stress == 5 { 28.0 * state.cell_sev } else { 0.0 };
+    let d = if c.anchor[1] > 12.0 { c.anchor[1] + gap } else { c.anchor[1] };
+    [85.0 - d, c.anchor[0], c.anchor[2]]
+}
+
+pub fn two_d(state: &AppState) -> bool {
+    state.camera == CameraPreset::Section
+}
+
+/// 3D camera of the cellular diorama.
+pub fn cell_cfg(state: &AppState) -> CamCfg {
+    CamCfg {
+        yaw: 0.42 + state.orbit_yaw,
+        pitch: (0.16 + state.orbit_pitch).clamp(-1.2, 1.2),
+        dist: 390.0 / state.zoom.clamp(0.45, 4.0),
+        target: [0.0, 0.0, -6.0],
+        view_mode: 0.0,
+        fov_deg: 34.0,
+    }
+}
+
+/// 2D histology framing: (half-height µm, x offset in q units).
+pub fn histo_fit(state: &AppState) -> (f32, f32) {
+    let [aspect, cfrac, wfrac] = crate::eye_shader::stage_fit();
+    let usable = (wfrac * 0.62).clamp(0.12, 1.0);
+    let half = (330.0 / (2.0 * aspect.max(0.2) * usable)).clamp(70.0, 600.0) / state.zoom.clamp(0.45, 4.0);
+    (half, (cfrac * 2.0 - 1.0) * aspect)
+}
+
+/// Screen position of a world point in the current cellular view.
+pub fn project(state: &AppState, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Option<(f32, f32)> {
+    if two_d(state) {
+        let (half, qoff) = histo_fit(state);
+        let qx = p[0] / half + qoff;
+        let qy = p[1] / half;
+        let u = (qx / aspect + 1.0) * 0.5;
+        let v = (1.0 - qy) * 0.5;
+        if !(-0.02..=1.02).contains(&u) || !(-0.02..=1.02).contains(&v) {
+            return None;
+        }
+        Some((u * w, v * h))
+    } else {
+        crate::eye_shader::project_point(&cell_cfg(state), aspect, p, w, h)
+    }
+}
+
+pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
+    let cfg = cell_cfg(state);
+    let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
+    let (half, qoff) = histo_fit(state);
+    let floats: [f32; 17] = [
+        aspect.max(0.2),
+        state.shader_time,
+        cfg.yaw,
+        cfg.pitch,
+        if two_d(state) { half } else { cfg.dist },
+        cfg.target[0],
+        cfg.target[1],
+        cfg.target[2],
+        fovs,
+        if two_d(state) { 1.0 } else { 0.0 },
+        state.cell_stress as f32,
+        state.cell_sev,
+        if state.cell_o2 { 1.0 } else { 0.0 },
+        if draft && !two_d(state) { -1.0 } else { state.quality.value() },
+        state.cell_selected.map_or(-1.0, |k| k as f32),
+        state.cell_hovered.map_or(-1.0, |k| k as f32),
+        qoff,
+    ];
+    let mut u = ShaderUniforms::new();
+    for v in floats {
+        u = u.f32(v);
+    }
+    ElementShader::new(CELLS_WGSL).uniforms(u)
+}

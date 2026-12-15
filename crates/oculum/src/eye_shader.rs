@@ -17,9 +17,19 @@ thread_local! {
     static SECTION_FIT: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new([SECTION_HALF_MM, 0.0]) };
 }
 
+thread_local! {
+    static STAGE_FIT: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([1.6, 0.5, 0.6]) };
+}
+
+/// [aspect, centre-column centre fraction, centre-column width fraction] of the stage.
+pub fn stage_fit() -> [f32; 3] {
+    STAGE_FIT.with(|f| f.get())
+}
+
 /// Fit the section (anterior cornea to ~8 mm of orbital optic nerve, ~36 mm) into the centre
 /// column, leaving room for the label columns on both sides.
 pub fn set_section_fit(aspect: f32, col_center_frac: f32, col_width_frac: f32) {
+    STAGE_FIT.with(|f| f.set([aspect, col_center_frac, col_width_frac]));
     let usable = (col_width_frac * 0.60).clamp(0.12, 1.0);
     let half = (36.0 / (2.0 * aspect.max(0.2) * usable)).clamp(14.0, 60.0);
     let qoff = (col_center_frac * 2.0 - 1.0) * aspect;
