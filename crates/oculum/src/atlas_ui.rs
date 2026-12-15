@@ -711,10 +711,13 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .padding(10.0)
-        .gap(10.0)
-        .child(structure_card(s))
-        .child(rule_line())
-        .child(scenario_card(s));
+        .gap(10.0);
+    // Like the Cells inspector: the active pathophysiology leads; a selected structure comes first.
+    let body = if s.selected.is_some() {
+        body.child(structure_card(s)).child(rule_line()).child(scenario_card(s))
+    } else {
+        body.child(scenario_card(s)).child(rule_line()).child(structure_card(s))
+    };
     let badge_el = if let Some(id) = s.selected {
         structure(id)
             .map(|st| badge(st.system.short(), ACCENT))
