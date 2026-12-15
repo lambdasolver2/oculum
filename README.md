@@ -5,8 +5,8 @@
 > Nothing here replaces an ophthalmologist, neuro-ophthalmologist, formal perimetry, OCT/OCT-A,
 > MRI, ERG or genetic testing. See [docs/03-plan/02-limitations.md](docs/03-plan/02-limitations.md).
 
-**Live site (GitHub Pages):** <https://suse-coder.github.io/lambda-solver2/>  
-**Repository:** <https://github.com/suse-coder/lambda-solver2>
+**Live site (GitHub Pages):** <https://lambdasolver2.github.io/lambda-solver2/>  
+**Repository:** <https://github.com/lambdasolver2/lambda-solver2>
 
 OCULUM is a **fully Rust** browser app built with **[Rune](https://github.com/anomalyco/rune)** — the
 GPU-rendered Rust UI framework used by

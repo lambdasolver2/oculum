@@ -115,4 +115,4 @@ are labelled accordingly.
 - Git repository hygiene verified: no `*.ts`/`*.tsx`/`package.json` source; no patient name in code,
   docs, or built bundle; `target/`, `dist/`, `.ajika-cache/`, logs gitignored.
 - GitHub Pages: workflow `.github/workflows/pages.yml`; live check after deploy at
-  <https://suse-coder.github.io/lambda-solver2/>.
+  <https://lambdasolver2.github.io/lambda-solver2/>.

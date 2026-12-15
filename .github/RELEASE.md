@@ -6,8 +6,8 @@ deployment is approved for this snapshot as a teaching/portfolio demo with the d
 
 ## Site
 
-- Repository: <https://github.com/suse-coder/lambda-solver2> (public)
-- Pages site: <https://suse-coder.github.io/lambda-solver2/>
+- Repository: <https://github.com/lambdasolver2/lambda-solver2> (public)
+- Pages site: <https://lambdasolver2.github.io/lambda-solver2/>
 - Workflow: `.github/workflows/pages.yml` on every push to `main` (and manual dispatch)
 
 ## Deploy pipeline
