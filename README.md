@@ -5,8 +5,8 @@
 > Nothing here replaces an ophthalmologist, neuro-ophthalmologist, formal perimetry, OCT/OCT-A,
 > MRI, ERG or genetic testing. See [docs/03-plan/02-limitations.md](docs/03-plan/02-limitations.md).
 
-**Live site (GitHub Pages):** <https://lambdasolver2.github.io/lambda-solver2/>  
-**Repository:** <https://github.com/lambdasolver2/lambda-solver2>
+**Live site (GitHub Pages):** <https://lambdasolver2.github.io/oculum/>  
+**Repository:** <https://github.com/lambdasolver2/oculum>
 
 OCULUM is a **fully Rust** browser app built with **[Rune](https://github.com/anomalyco/rune)** — the
 GPU-rendered Rust UI framework used by
@@ -134,7 +134,7 @@ default page is replaced by `apps/web/index.html`, the custom boot shell.
 5. upload the static folder with `actions/upload-pages-artifact@v3` and deploy with
    `actions/deploy-pages@v4`
 
-All URLs in the built bundle are relative, so it works under `https://<user>.github.io/lambda-solver2/`.
+All URLs in the built bundle are relative, so it works under `https://<user>.github.io/oculum/`.
 
 ### Ajika incremental cache (fast iteration)
 

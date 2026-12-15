@@ -168,7 +168,7 @@ ADR-011 (deterministic timeline/seeded baseline) still hold in spirit and were c
   flash pathophysiology get dedicated modes (`Decision`, `Flashes`) backed by pure-Rust teaching
   data and a CPU-rasterized animated circuit/field; neither replaces the deterministic field engine
   in Vision Lab, they explain mechanisms and route through tests/questions.
-- **ADR-021 — Public GitHub Pages as `lambda-solver2`.** Repository is published publicly as
-  `lambdasolver2/lambda-solver2` with GitHub Actions Pages build (native tests → wasm size build →
+- **ADR-021 — Public GitHub Pages as `oculum`.** Repository is published publicly as
+  `lambdasolver2/oculum` with GitHub Actions Pages build (native tests → wasm size build →
   artifact upload → deploy). Boot shell retries aborted module/wasm fetches; in-app 3D loading uses
   `cx.shader_status` with an animated indeterminate bar. Patient name is removed repo-wide.

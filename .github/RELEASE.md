@@ -6,8 +6,8 @@ deployment is approved for this snapshot as a teaching/portfolio demo with the d
 
 ## Site
 
-- Repository: <https://github.com/lambdasolver2/lambda-solver2> (public)
-- Pages site: <https://lambdasolver2.github.io/lambda-solver2/>
+- Repository: <https://github.com/lambdasolver2/oculum> (public)
+- Pages site: <https://lambdasolver2.github.io/oculum/>
 - Workflow: `.github/workflows/pages.yml` on every push to `main` (and manual dispatch)
 
 ## Deploy pipeline
@@ -19,7 +19,7 @@ deployment is approved for this snapshot as a teaching/portfolio demo with the d
 5. `scripts/web.sh build` → size-optimized release bundle into `apps/web/dist`
 6. `actions/configure-pages@v5` → `actions/upload-pages-artifact@v3` → `actions/deploy-pages@v4`
 
-The static bundle uses relative URLs, so it works from the `/lambda-solver2/` project subpath.
+The static bundle uses relative URLs, so it works from the `/oculum/` project subpath.
 `target/`, `.ajika-cache/`, `*.log` and `apps/web/dist/` are built locally and gitignored; Pages
 always rebuilds from source.
 
