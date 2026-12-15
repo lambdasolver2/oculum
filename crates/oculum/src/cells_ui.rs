@@ -16,7 +16,7 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
     (left(s, m), stage(s, cx, m), right(s, m))
 }
 
-fn list_row(label: &'static str, sub: &'static str, swatch: Color, active: bool, on: impl Fn(&mut AppState) + 'static) -> El {
+pub(crate) fn list_row(label: &'static str, sub: &'static str, swatch: Color, active: bool, on: impl Fn(&mut AppState) + 'static) -> El {
     row()
         .w_full()
         .gap(7.0)

@@ -540,6 +540,9 @@ pub struct AppState {
     pub cell_o2: bool,
     /// Cells 2D: H&E histology instead of the (default) cell illustration.
     pub cell_histo: bool,
+    /// Eye view: show the anatomy sliders (cutaway, explode, light, ...) instead of the
+    /// guided progression bar.
+    pub show_adjust: bool,
     pub cell_playing: bool,
     pub cell_selected: Option<i32>,
     pub cell_hovered: Option<i32>,
@@ -637,6 +640,7 @@ impl AppState {
             cell_sev: 0.0,
             cell_o2: false,
             cell_histo: false,
+            show_adjust: false,
             cell_playing: false,
             cell_selected: None,
             cell_hovered: None,

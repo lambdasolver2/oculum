@@ -308,6 +308,85 @@ fn focus_modes(s: &AppState) -> El {
         )
 }
 
+/// "What goes wrong?" — guided pathophysiology list (same pattern as the Cells view): a click
+/// jumps to the view where it is visible and plays the episode with narration.
+fn guided_list(s: &AppState) -> El {
+    let mut list = col().w_full().gap(2.0);
+    for sc in SCENARIOS.iter() {
+        let id = sc.id;
+        list = list.child(crate::cells_ui::list_row(
+            sc.short_title,
+            sc.tier.label(),
+            evidence_color(sc.tier),
+            s.scenario_id == id,
+            move |s: &mut AppState| s.set_scenario(id),
+        ));
+    }
+    col().w_full().gap(4.0).child(block_title("WHAT GOES WRONG? · CLICK TO WATCH IT HAPPEN")).child(list)
+}
+
+/// Guided progression bar for the eye view (mirrors the Cells view): scenario, narration of the
+/// current moment, Play / Pause / Replay and the episode timeline. "Adjust" swaps in the
+/// anatomy sliders.
+fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
+    let sc = *s.scenario();
+    let inner = (center_w - 16.0 - 2.0).max(160.0);
+    let frame = oculum_vision::frame_for_scenario(
+        s.scenario_id,
+        s.scenario_t,
+        &oculum_vision::ScenarioFrameOptions { aura_mode: s.aura_mode, side: s.aura_side, eye: Some(s.scenario_eye) },
+    );
+    let at_end = s.scenario_t >= sc.time.max - 1e-6;
+    let playable = sc.time.play_speed > 0.0;
+    let play = stage_btn(
+        if s.scenario_playing { "❚❚ Pause" } else if at_end && playable { "↺ Replay" } else { "▶ Play" },
+        s.scenario_playing,
+        |s: &mut AppState| {
+            let sc = *s.scenario();
+            if s.scenario_t >= sc.time.max - 1e-6 {
+                s.set_scenario_t(sc.time.min);
+            }
+            s.toggle_play();
+        },
+    );
+    let adjust = stage_btn("Adjust", s.show_adjust, |s: &mut AppState| s.show_adjust = !s.show_adjust);
+    let mut c = col()
+        .w(center_w)
+        .gap(4.0)
+        .padding(8.0)
+        .radius(3.0)
+        .fill(glass())
+        .border(1.0, glass_border())
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(txt(sc.title, 10.0, 650.0, TEXT))
+                .child(txt(sc.tier.label(), 8.6, 600.0, evidence_color(sc.tier)))
+                .child(el().grow(1.0))
+                .child(txt(s.time_label(), 8.8, 600.0, MUTED))
+                .child(play)
+                .child(adjust),
+        )
+        .child(txt(if frame.caption.is_empty() { sc.summary.to_string() } else { frame.caption.clone() }, 10.0, 600.0, ACCENT_INK).w_full().wrap());
+    if playable {
+        let (lo, hi) = (sc.time.min as f32, sc.time.max as f32);
+        c = c.child(slider(
+            "sl-episode",
+            "Episode timeline",
+            s.scenario_t as f32,
+            lo,
+            hi,
+            s.time_label(),
+            inner,
+            |s| s.scenario_t as f32,
+            |s, v| s.set_scenario_t(f64::from(v)),
+        ));
+    }
+    c
+}
+
 fn atlas_left(s: &AppState, m: &Metrics) -> El {
     if !m.left_open {
         return panel_rail(m.left_rail_x(), 8.0, "Open anatomy browser", true);
@@ -319,6 +398,8 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .padding(8.0)
         .gap(8.0)
+        .child(guided_list(s))
+        .child(rule_line())
         .child(search_box(s))
         .child(focus_modes(s))
         .child(rule_line())
@@ -1422,7 +1503,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let view_y = 8.0 + if two_cam_rows { 55.0 } else { 29.0 };
     let bar_rows = if m.center_w >= 640.0 { 1.0 } else { 2.0 };
     let slicing_bar = s.camera == CameraPreset::Section || s.slicer_3d;
-    let bar_h = if slicing_bar { 112.0 } else if bar_rows == 1.0 { 68.0 } else { 106.0 };
+    let bar_h = if slicing_bar { 112.0 } else if s.show_adjust { if bar_rows == 1.0 { 96.0 } else { 134.0 } } else { 96.0 };
     let bar_y = (m.main_h - 10.0 - bar_h).max(view_y + 34.0);
     // Small technical status chip (top-left of the centre column, below the view bar).
     let status = row()
@@ -1453,7 +1534,15 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let instruments = col()
         .absolute(m.center_x, bar_y)
         .w(m.center_w)
-        .child(if s.camera == CameraPreset::Section || s.slicer_3d { section_bar(s, m.center_w) } else { sliders_bar(s, m.center_w) });
+        .child(if s.camera == CameraPreset::Section || s.slicer_3d {
+            section_bar(s, m.center_w)
+        } else if s.show_adjust {
+            col().w(m.center_w).gap(4.0).child(sliders_bar(s, m.center_w)).child(
+                row().w_full().justify_end().child(stage_btn("Done", false, |s: &mut AppState| s.show_adjust = false)),
+            )
+        } else {
+            eye_progression_bar(s, m.center_w)
+        });
     // `atlas-host` fills the main stack (below the top bar); all overlay coordinates are local to
     // it, so they share the same origin as the side panels and the stage shader.
     host = host
@@ -1509,7 +1598,7 @@ pub(crate) fn scene_sig(s: &AppState, aspect: f32) -> u64 {
     let key = format!(
         "{:?}|{:.3}|{:.4}|{:.4}|{:.4}|{:.3}|{:.3}|{:.3}|{:.3}|{:.3}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:.3}|{}|{:?}|{}|{}|{}|{}|{:?}|{:.3}|{}|{}|{:?}|{:.3}|{}|{:?}|{:?}|{}",
         s.camera, aspect, s.orbit_yaw, s.orbit_pitch, s.zoom, s.cutaway, s.explode, s.light, s.accommodation, s.flow,
-        s.selected, s.hovered, s.system_visible, s.hidden, s.isolate, s.scenario_id, s.scenario_t, s.ray_tracing,
+        s.selected, s.hovered, s.system_visible, s.hidden, s.isolate, s.scenario_id, 0.0, s.ray_tracing,
         s.quality, s.style.code(), s.engraving_2d, s.slicer_3d, s.slicer_flip, s.slice_plane, s.slice_offset, s.micro,
         s.cell_stress, s.cell_selected, s.cell_sev, s.cell_o2, s.cell_hovered, s.scenario_eye, s.labels || s.cell_histo
     );
