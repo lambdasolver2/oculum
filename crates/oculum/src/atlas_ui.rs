@@ -1506,7 +1506,16 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let view_y = 8.0 + if two_cam_rows { 55.0 } else { 29.0 };
     let bar_rows = if m.center_w >= 640.0 { 1.0 } else { 2.0 };
     let slicing_bar = s.camera == CameraPreset::Section || s.slicer_3d;
-    let bar_h = if slicing_bar { 112.0 } else if s.show_adjust { if bar_rows == 1.0 { 96.0 } else { 134.0 } } else { 96.0 };
+    let playable = s.scenario().time.play_speed > 0.0;
+    let bar_h = if slicing_bar {
+        112.0
+    } else if s.show_adjust {
+        if bar_rows == 1.0 { 96.0 } else { 134.0 }
+    } else if playable {
+        96.0
+    } else {
+        58.0
+    };
     let bar_y = (m.main_h - 10.0 - bar_h).max(view_y + 34.0);
     // Small technical status chip (top-left of the centre column, below the view bar).
     let status = row()
