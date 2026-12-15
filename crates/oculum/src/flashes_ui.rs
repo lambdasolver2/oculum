@@ -241,10 +241,16 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
     let cw = m.center_w;
     let (phase_title, phase_desc) = phase_text(s.flash_mech, s.flash_t);
     let active = active_step(s.flash_mech, s.flash_t);
-    let circuit_w = (cw - 20.0).max(160.0);
-    let circuit_h = (circuit_w * (FLASH_H as f32 / FLASH_W as f32)).clamp(120.0, 360.0);
-    let view_w = (cw - 20.0).min(520.0).max(160.0);
-    let view_h = (view_w * (FLASH_VIEW_H as f32 / FLASH_VIEW_W as f32)).clamp(100.0, 300.0);
+    // Keep the rendered aspect ratio exactly (no stretching): clamp the height, then derive the
+    // width from it and centre the image.
+    let circuit_aspect = FLASH_W as f32 / FLASH_H as f32;
+    let circuit_h = ((cw - 20.0).max(160.0) / circuit_aspect).clamp(120.0, 380.0);
+    let circuit_w = (circuit_h * circuit_aspect).min((cw - 20.0).max(160.0));
+    let circuit_h = circuit_w / circuit_aspect;
+    let view_aspect = FLASH_VIEW_W as f32 / FLASH_VIEW_H as f32;
+    let view_w = (cw - 20.0).min(560.0).max(160.0);
+    let view_h = (view_w / view_aspect).clamp(100.0, 340.0);
+    let view_w = view_h * view_aspect;
 
     let circuit_card = section_card(
         "LIVE SIMULATION · CIRCUIT & PATHWAY",
@@ -253,14 +259,16 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
             .w_full()
             .gap(7.0)
             .child(
-                el()
-                    .w_full()
-                    .h(circuit_h)
-                    .radius(2.0)
-                    .clip_rounded(2.0)
-                    .fill(STAGE)
-                    .border(1.0, BORDER)
-                    .pixels(&s.caches.flash_circuit),
+                row().w_full().justify_center().child(
+                    el()
+                        .w(circuit_w)
+                        .h(circuit_h)
+                        .radius(2.0)
+                        .clip_rounded(2.0)
+                        .fill(STAGE)
+                        .border(1.0, BORDER)
+                        .pixels(&s.caches.flash_circuit),
+                ),
             )
             .child(
                 row()

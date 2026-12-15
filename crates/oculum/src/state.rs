@@ -484,6 +484,8 @@ pub struct AppState {
     /// 3D rendering style: false = photoreal PBR, true = anatomical engraving (ink hatching on
     /// paper with red arteries / blue veins, like classic anatomy atlases).
     pub engraving: bool,
+    /// 2D section style: true = atlas engraving (default), false = colour textbook plate.
+    pub engraving_2d: bool,
     /// Last 3D preset, restored by the 2D / 3D switch.
     pub last_camera_3d: CameraPreset,
     /// 2D section: cutting plane and its position (mm along the plane normal, world axis).
@@ -569,6 +571,7 @@ impl AppState {
             quality: Quality::Balanced,
             ray_tracing: false,
             engraving: false,
+            engraving_2d: true,
             last_camera_3d: CameraPreset::Home,
             slice_plane: SlicePlane::Axial,
             slice_offset: SlicePlane::Axial.default_offset(),

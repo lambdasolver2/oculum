@@ -115,9 +115,13 @@ pub fn text_width(s: &str, scale: i32) -> i32 {
 
 #[derive(Clone)]
 pub struct Canvas {
+    /// Device-pixel size (logical size × `s`).
     pub w: i32,
     pub h: i32,
     pub px: Vec<u8>,
+    /// Supersampling factor: drawing calls take logical coordinates and are rasterised at `s`×
+    /// so diagrams stay crisp on HiDPI screens (`set`/`blend`/`add` stay in device pixels).
+    pub s: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +142,13 @@ impl Rgb {
 
 impl Canvas {
     pub fn new(w: usize, h: usize, bg: [u8; 3]) -> Self {
+        Self::new_scaled(w, h, bg, 1)
+    }
+
+    /// Logical `w`×`h` canvas rasterised at `s`× resolution.
+    pub fn new_scaled(w: usize, h: usize, bg: [u8; 3], s: i32) -> Self {
+        let s = s.max(1);
+        let (w, h) = (w * s as usize, h * s as usize);
         let mut px = vec![0_u8; w * h * 4];
         for i in 0..w * h {
             px[i * 4] = bg[0];
@@ -145,7 +156,16 @@ impl Canvas {
             px[i * 4 + 2] = bg[2];
             px[i * 4 + 3] = 255;
         }
-        Self { w: w as i32, h: h as i32, px }
+        Self { w: w as i32, h: h as i32, px, s }
+    }
+
+    /// Blend one *logical* pixel (an s×s block of device pixels).
+    pub fn blend_l(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
+        for dy in 0..self.s {
+            for dx in 0..self.s {
+                self.blend(x * self.s + dx, y * self.s + dy, c, a);
+            }
+        }
     }
 
     #[inline]
@@ -187,6 +207,8 @@ impl Canvas {
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgb, a: f32) {
+        let k = self.s;
+        let (x, y, w, h) = (x * k, y * k, w * k, h * k);
         let x0 = x.max(0);
         let y0 = y.max(0);
         let x1 = (x + w).min(self.w);
@@ -199,20 +221,22 @@ impl Canvas {
     }
 
     pub fn vgrad(&mut self, x: i32, y: i32, w: i32, h: i32, top: Rgb, bottom: Rgb) {
-        for yy in y.max(0)..(y + h).min(self.h) {
+        for yy in y.max(0)..(y + h).min(self.h / self.s) {
             let t = (yy - y) as f32 / (h - 1).max(1) as f32;
             self.fill_rect(x, yy, w, 1, top.lerp(bottom, t), 1.0);
         }
     }
 
     pub fn vgrad_alpha(&mut self, x: i32, y: i32, w: i32, h: i32, top: Rgb, bottom: Rgb, a0: f32, a1: f32) {
-        for yy in y.max(0)..(y + h).min(self.h) {
+        for yy in y.max(0)..(y + h).min(self.h / self.s) {
             let t = (yy - y) as f32 / (h - 1).max(1) as f32;
             self.fill_rect(x, yy, w, 1, top.lerp(bottom, t), a0 + (a1 - a0) * t);
         }
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, a: f32) {
+        let k = self.s as f32;
+        let (cx, cy, r) = (cx * k, cy * k, r * k);
         let x0 = (cx - r).floor() as i32;
         let x1 = (cx + r).ceil() as i32;
         let y0 = (cy - r).floor() as i32;
@@ -229,6 +253,8 @@ impl Canvas {
     }
 
     pub fn glow(&mut self, cx: f32, cy: f32, r: f32, c: Rgb, power: f32, strength: f32) {
+        let k = self.s as f32;
+        let (cx, cy, r) = (cx * k, cy * k, r * k);
         let x0 = (cx - r).floor() as i32;
         let x1 = (cx + r).ceil() as i32;
         let y0 = (cy - r).floor() as i32;
@@ -248,7 +274,7 @@ impl Canvas {
         let dx = x1 - x0;
         let dy = y1 - y0;
         let len = dx.hypot(dy);
-        let steps = (len * 1.35).ceil().max(1.0) as i32;
+        let steps = (len * 1.35 * self.s as f32).ceil().max(1.0) as i32;
         let r = (width / 2.0).max(0.45);
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
@@ -277,8 +303,9 @@ impl Canvas {
             1 => x - w / 2,
             2 => x - w,
             _ => x,
-        };
-        let scale = scale.max(1);
+        } * self.s;
+        let y = y * self.s;
+        let scale = scale.max(1) * self.s;
         for ch in s.chars() {
             let rows = glyph_for(ch);
             for (ry, bits) in rows.iter().enumerate() {
@@ -599,7 +626,7 @@ fn draw_amsler(cv: &mut Canvas) {
             let n = hash2(x as u32, y as u32);
             if n > 0.86 {
                 let a = 0.03 + (n - 0.86) * 0.25;
-                cv.blend(x, y, Rgb::new(120.0, 108.0, 88.0), a);
+                cv.blend_l(x, y, Rgb::new(120.0, 108.0, 88.0), a);
             }
         }
     }
@@ -628,7 +655,7 @@ fn draw_reading(cv: &mut Canvas) {
         for x in 0..s {
             let n = hash2(x as u32 * 3 + 7, y as u32 + 11);
             if n > 0.9 {
-                cv.blend(x, y, Rgb::new(120.0, 106.0, 84.0), 0.035);
+                cv.blend_l(x, y, Rgb::new(120.0, 106.0, 84.0), 0.035);
             }
         }
     }
@@ -657,7 +684,7 @@ fn draw_night(cv: &mut Canvas) {
         let x = (hash2(i, 1) * s as f32) as i32;
         let y = (hash2(i, 2) * s as f32 * 0.35) as i32;
         let a = 0.12 + hash2(i, 3) * 0.4;
-        cv.blend(x, y, Rgb::new(220.0, 232.0, 255.0), a);
+        cv.blend_l(x, y, Rgb::new(220.0, 232.0, 255.0), a);
     }
     let buildings: [(f32, f32, f32, f32); 7] = [
         (0.02, 0.38, 0.13, 0.34),
@@ -774,7 +801,8 @@ fn draw_snellen_scene(cv: &mut Canvas) {
 }
 
 fn render_scene_base(scene: VisionScene) -> Pixels {
-    let mut cv = Canvas::new(SCENE_W, SCENE_H, [8, 10, 16]);
+    // Rasterised at 2x so the first-person scene stays sharp when composited full-size.
+    let mut cv = Canvas::new_scaled(SCENE_W, SCENE_H, [8, 10, 16], 2);
     match scene {
         VisionScene::Amsler => draw_amsler(&mut cv),
         VisionScene::Reading => draw_reading(&mut cv),
@@ -782,7 +810,7 @@ fn render_scene_base(scene: VisionScene) -> Pixels {
         VisionScene::Snellen => draw_snellen_scene(&mut cv),
     }
     let px = Pixels::new();
-    px.set(SCENE_W as u32, SCENE_H as u32, cv.px);
+    px.set(cv.w as u32, cv.h as u32, cv.px);
     px
 }
 
@@ -1064,7 +1092,7 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
     let h = FLASH_H as i32;
     let bg_top = c8(13, 20, 29);
     let bg_bot = c8(9, 14, 21);
-    let mut cv = Canvas::new(FLASH_W, FLASH_H, [11, 16, 24]);
+    let mut cv = Canvas::new_scaled(FLASH_W, FLASH_H, [11, 16, 24], 2);
     cv.vgrad(0, 0, w, h, bg_top, bg_bot);
     let t = t.clamp(0.0, 1.0);
     let info = oculum_core::flash_mechanism(mech);
@@ -1235,7 +1263,7 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
                 for y in -40..=40 {
                     for x in -40..=40 {
                         if (x * x + y * y) < 38 * 38 && x > -5 {
-                            cv.blend((cx as i32) + x, (cy as i32) + y, c8(24, 15, 21), 0.74 * inten);
+                            cv.blend_l((cx as i32) + x, (cy as i32) + y, c8(24, 15, 21), 0.74 * inten);
                         }
                     }
                 }
@@ -1247,7 +1275,7 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
                     for x in -41..=41 {
                         let d = ((x * x + y * y) as f32).sqrt();
                         if d < wr && d < 39.0 {
-                            cv.blend((cx as i32) + x, (cy as i32) + y, c8(24, 16, 30), 0.56 * inten);
+                            cv.blend_l((cx as i32) + x, (cy as i32) + y, c8(24, 16, 30), 0.56 * inten);
                         }
                     }
                 }
@@ -1294,7 +1322,7 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
 pub fn render_flash_view(pixels: &Pixels, mech: usize, t: f32) {
     let w = FLASH_VIEW_W as i32;
     let h = FLASH_VIEW_H as i32;
-    let mut cv = Canvas::new(FLASH_VIEW_W, FLASH_VIEW_H, [11, 16, 23]);
+    let mut cv = Canvas::new_scaled(FLASH_VIEW_W, FLASH_VIEW_H, [11, 16, 23], 2);
     cv.vgrad(0, 0, w, h, c8(15, 22, 31), c8(9, 14, 21));
     let info = oculum_core::flash_mechanism(mech);
     let t = t.clamp(0.0, 1.0);

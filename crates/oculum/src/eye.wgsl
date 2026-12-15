@@ -1190,12 +1190,85 @@ fn oc_slice_fill(id: i32) -> vec3<f32> {
     }
 }
 
+// One engraved hatch line family: coverage of lines spaced `sp` with half-width fraction `w`.
+fn oc_hatch(c: f32, sp: f32, w: f32) -> f32 {
+    let h = abs(fract(c / sp) - 0.5) * 2.0;
+    return 1.0 - smoothstep(w - 0.28, w + 0.28, h);
+}
+
+// 2D section in the style of early-20th-century anatomical engravings (e.g. Testut's atlas):
+// black ink on paper, each tissue with its own engraved texture — bone cross-hatched and
+// stippled, fat as outlined lobules, muscle as lines along the fibres, sclera / cornea / lens in
+// fine concentric lines, pigmented uvea densely cross-hatched — and blood vessels printed as
+// solid scarlet (arteries) and blue (veins) with ink outlines.
+fn oc_slice_engrave(kind: i32, p: vec3<f32>, d: f32, pxmm: f32, lat: f32, lob: f32, dc: f32, skin_c: f32, sel: bool, hov: bool) -> vec3<f32> {
+    let paper = vec3<f32>(0.962, 0.946, 0.900);
+    let ink_c = vec3<f32>(0.10, 0.09, 0.08);
+    let sp = 3.3 * max(pxmm, 1e-4);
+    let r = length(p);
+    let d1 = (lat + p.z) * 0.7071;
+    let d2 = (lat - p.z) * 0.7071;
+    var base = paper;
+    var ink = 0.0;
+    switch (kind) {
+        case 101: {
+            ink = max(oc_hatch(d1, sp, 0.42), oc_hatch(d2, sp * 1.2, 0.30));
+            ink = max(ink, step(0.55, oc_noise2(vec2<f32>(lat, p.z) / (sp * 0.9))) * 0.8);
+        }
+        case 100: {
+            // Orbital fat: thin lobule septa + sparse stipple (engraved, not cartoon cells).
+            let lob2 = oc_noise2(vec2<f32>(lat, p.z) * 1.1 + vec2<f32>(4.0, 1.0));
+            let septa = 1.0 - smoothstep(0.0, 0.010 + 0.6 * pxmm * 0.55, abs(lob2));
+            ink = septa * 0.55;
+            ink = max(ink, step(0.70, oc_noise2(vec2<f32>(lat, p.z) / (sp * 0.8))) * 0.45);
+        }
+        case 102: { ink = oc_hatch(skin_c, sp * 1.1, 0.22); }
+        case 103, 105: { ink = 0.0; }
+        case 104: { ink = step(0.74, oc_noise2(vec2<f32>(lat, p.z) / (sp * 2.2))) * 0.35; }
+        case 0: { ink = oc_hatch(r, sp, 0.20); }
+        case 1: { ink = oc_hatch(dc, sp * 0.9, 0.14); }
+        case 3: { ink = oc_hatch(r, sp, 0.36); }
+        case 5: { ink = max(oc_hatch(lat, sp * 0.8, 0.62), oc_hatch(p.z, sp, 0.4)); }
+        case 7: {
+            let e = length((p - vec3<f32>(0.0, 0.0, 6.45)) / vec3<f32>(4.65, 4.65, 1.82));
+            ink = oc_hatch(e * 4.0, sp * 0.9, 0.16);
+        }
+        case 8: { ink = max(oc_hatch(d1, sp * 0.8, 0.58), oc_hatch(d2, sp * 0.9, 0.48)); }
+        case 9: { ink = oc_hatch(d1, sp * 0.7, 0.25); }
+        case 12: { ink = oc_hatch(r, sp * 0.8, 0.38); }
+        case 13, 14: { ink = max(oc_hatch(r, sp * 0.8, 0.46), oc_hatch(lat, sp, 0.25)); }
+        case 15: { ink = 0.88; }
+        case 16: { ink = max(oc_hatch(d1, sp * 0.75, 0.55), oc_hatch(d2, sp * 0.85, 0.42)); }
+        case 18: { ink = oc_hatch(lat - p.z * 0.06, sp, 0.30); }
+        case 25: { ink = max(oc_hatch(r, sp * 0.75, 0.40), oc_hatch(d1, sp * 2.2, 0.12)); }
+        case 28: { ink = oc_hatch(lat, sp * 0.8, 0.35); }
+        case 21, 22, 200: { base = vec3<f32>(0.78, 0.13, 0.10); ink = oc_hatch(d1, sp * 0.8, 0.12) * 0.6; }
+        case 23, 201: { base = vec3<f32>(0.20, 0.32, 0.68); ink = oc_hatch(d1, sp * 0.8, 0.12) * 0.6; }
+        default: { ink = oc_hatch(r, sp, 0.30); }
+    }
+    var col = mix(base, ink_c, clamp(ink, 0.0, 1.0) * 0.88);
+    // Ink contour at every tissue boundary (slightly heavier than the hatching) + the cornea.
+    let edge = 1.0 - smoothstep(0.55, 1.5, abs(d) / max(pxmm, 1e-4));
+    col = mix(col, ink_c, edge * 0.95);
+    if (p.z > 9.6 && length(p.xy) < 6.2 && oc_vis(1)) {
+        let ce = 1.0 - smoothstep(0.55, 1.5, min(abs(dc - 7.25), abs(dc - 7.80)) / max(pxmm, 1e-4));
+        col = mix(col, ink_c, ce * 0.95);
+    }
+    if (sel) { col = mix(col, vec3<f32>(0.18, 0.62, 0.60), 0.30); }
+    if (hov && !sel) { col = mix(col, vec3<f32>(0.95, 0.62, 0.25), 0.25); }
+    return col;
+}
+
 fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
     let r = length(p);
     let coronal = u(3u) > 0.5;
     let lat = dot(p.xy, vec2<f32>(cos(u(2u)), sin(u(2u))));
     // Context: orbital fat lobules filling the orbit, bony walls beyond, skin of the lids in front.
     let lob = oc_noise2(vec2<f32>(lat, p.z) * 0.55);
+    // kind: tissue id, or context 100 fat, 101 bone, 102 skin, 103 air, 104 vitreous, 105 aqueous,
+    // 200 artery / 201 vein lumen (used by the engraving style).
+    var kind = 100;
+    var skin_c = 0.0;
     var col = mix(vec3<f32>(0.97, 0.84, 0.52), vec3<f32>(0.99, 0.89, 0.62), smoothstep(-0.05, 0.25, lob));
     col = mix(col, vec3<f32>(0.93, 0.72, 0.36), (1.0 - smoothstep(0.0, 0.05, abs(lob - 0.1))) * 0.6);
     var wall = abs(lat) - (16.5 + 0.10 * (p.z + 5.0));
@@ -1203,22 +1276,24 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
         // Orbit outline narrows toward the apex (pyramid); roughly 35 x 35 mm at the rim.
         wall = length((p.xy - vec2<f32>(-1.0, 0.0)) * vec2<f32>(0.95, 1.05)) - clamp(17.5 + 0.22 * min(p.z, 4.0), 8.0, 18.5);
     }
-    if (wall > 0.0) { col = vec3<f32>(0.93, 0.91, 0.86) * (0.92 + 0.08 * oc_noise2(p.xy * 2.5 + vec2<f32>(p.z))); }
+    if (wall > 0.0) { col = vec3<f32>(0.93, 0.91, 0.86) * (0.92 + 0.08 * oc_noise2(p.xy * 2.5 + vec2<f32>(p.z))); kind = 101; }
     if (!coronal) {
         // Lids / periocular skin: the palpebral fissure is open in front of the cornea, the skin
         // surface curves back toward the orbital rims; air in front of it.
         let surf_z = 11.2 + 0.030 * lat * lat;
         let in_fissure = abs(lat) < 6.6;
-        if (p.z > surf_z - 2.4 && !in_fissure) { col = vec3<f32>(0.97, 0.80, 0.68); }
+        skin_c = p.z - surf_z;
+        if (p.z > surf_z - 2.4 && !in_fissure) { col = vec3<f32>(0.97, 0.80, 0.68); kind = 102; }
         if (p.z > surf_z - 0.9 && !in_fissure) { col = vec3<f32>(0.98, 0.87, 0.78); }
-        if (p.z > surf_z || (in_fissure && p.z > 12.2)) { col = vec3<f32>(0.955, 0.962, 0.972); }
+        if (p.z > surf_z || (in_fissure && p.z > 12.2)) { col = vec3<f32>(0.955, 0.962, 0.972); kind = 103; }
     } else if (p.z > 13.0) {
         col = vec3<f32>(0.98, 0.86, 0.76);
+        kind = 102;
     }
     // Fluids (no SDF of their own): vitreous body and aqueous humour.
-    if (r < 11.02 && p.z < 8.2) { col = vec3<f32>(0.995, 0.975, 0.945); }
+    if (r < 11.02 && p.z < 8.2) { col = vec3<f32>(0.995, 0.975, 0.945); kind = 104; }
     let dc = length(p - vec3<f32>(0.0, 0.0, 5.03));
-    if (dc < 7.25 && p.z > 8.2 && r < 13.0) { col = vec3<f32>(0.80, 0.91, 0.98); }
+    if (dc < 7.25 && p.z > 8.2 && r < 13.0) { col = vec3<f32>(0.80, 0.91, 0.98); kind = 105; }
     var id = id_in;
     var inside = d < 0.0;
     // Optic canal: the nerve passes through retina, choroid and sclera (lamina cribrosa).
@@ -1227,6 +1302,7 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
     if (inside) {
         id = oc_classify(id, p);
         col = oc_slice_fill(id);
+        kind = id;
         if (id == 25) {
             // Muscle fibres drawn as fine darker lines along the strap.
             let fl = 0.5 + 0.5 * sin(atan2(p.y, p.x) * 260.0 + oc_noise2(vec2<f32>(lat, p.z) * 1.5) * 2.0);
@@ -1239,13 +1315,13 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
             let off = dot(p.xy - ax, vec2<f32>(cos(u(2u)), sin(u(2u))));
             let in_axis = p.z > -21.0;
             if (coronal) {
-                if (in_axis && length(p.xy - ax - vec2<f32>(0.14, 0.0)) < 0.11) { col = vec3<f32>(0.82, 0.16, 0.14); }
-                if (in_axis && length(p.xy - ax + vec2<f32>(0.14, 0.0)) < 0.13) { col = vec3<f32>(0.25, 0.38, 0.72); }
+                if (in_axis && length(p.xy - ax - vec2<f32>(0.14, 0.0)) < 0.11) { col = vec3<f32>(0.82, 0.16, 0.14); kind = 200; }
+                if (in_axis && length(p.xy - ax + vec2<f32>(0.14, 0.0)) < 0.13) { col = vec3<f32>(0.25, 0.38, 0.72); kind = 201; }
             } else {
-                if (in_axis && abs(off - 0.13) < 0.11) { col = vec3<f32>(0.82, 0.16, 0.14); }
-                if (in_axis && abs(off + 0.13) < 0.12) { col = vec3<f32>(0.25, 0.38, 0.72); }
+                if (in_axis && abs(off - 0.13) < 0.11) { col = vec3<f32>(0.82, 0.16, 0.14); kind = 200; }
+                if (in_axis && abs(off + 0.13) < 0.12) { col = vec3<f32>(0.25, 0.38, 0.72); kind = 201; }
             }
-            if (length(p.xy - ax) > 1.32 && r > 11.9) { col = vec3<f32>(0.86, 0.92, 0.96); }
+            if (length(p.xy - ax) > 1.32 && r > 11.9) { col = vec3<f32>(0.86, 0.92, 0.96); kind = 0; }
         }
     }
     // Cornea (analytic dome) — transparent, light blue-grey.
@@ -1253,6 +1329,10 @@ fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
         col = vec3<f32>(0.70, 0.83, 0.90);
         id = 1;
         inside = true;
+        kind = 1;
+    }
+    if (u(30u) > 0.5) {
+        return oc_slice_engrave(kind, p, d, pxmm, lat, lob, dc, skin_c, inside && id == i32(u(15u)), inside && id == i32(u(16u)));
     }
     let sel = i32(u(15u));
     let hov = i32(u(16u));

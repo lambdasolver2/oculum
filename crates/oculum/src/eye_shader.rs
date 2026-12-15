@@ -248,7 +248,7 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
         // 29: visibility bits for structures 28+ (short ciliary nerves).
         (extra & 0x3fff) as f32,
         // 30: render style (0 photoreal, 1 engraving).
-        if state.engraving { 1.0 } else { 0.0 },
+        if (section && state.engraving_2d) || (!section && state.engraving) { 1.0 } else { 0.0 },
         // 31..33: 3D slicer (mode, plane, world offset) — same plane as the 2D section.
         if slicer_on { if state.slicer_flip { -1.0 } else { 1.0 } } else { 0.0 },
         match state.slice_plane {

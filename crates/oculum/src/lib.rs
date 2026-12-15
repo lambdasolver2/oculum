@@ -210,34 +210,37 @@ fn topbar(s: &AppState, w: f32) -> El {
         .border(1.0, if ray_on { GOLD.alpha(0.65) } else { BORDER })
         .hover_fill(if ray_on { GOLD_BG } else { CARD_HI })
         .child(el().size(6.0, 6.0).radius(1.5).fill(if ray_on { GOLD } else { DIM }))
-        .child(txt("Ray-traced", 9.6, 600.0, if ray_on { GOLD } else { PANEL_TEXT }))
-        .child(txt(if ray_on { "ON" } else { "off" }, 7.8, 700.0, if ray_on { GOLD } else { DIM }))
+        .child(txt(if ray_on { "Ray-traced · on" } else { "Ray-traced · off" }, 9.0, 600.0, if ray_on { GOLD } else { PANEL_TEXT }))
         .on_press(|s: &mut AppState| {
             let on = !s.ray_tracing;
             s.set_ray_tracing(on);
         });
-    let quality_btn = el()
-        .key("quality-cycle")
-        .role("button")
-        .focusable(true)
+    // Quality: fixed-width segmented control (all options visible, one font size, centred text).
+    let q_seg = |label: &'static str, q: Quality, w: f32| -> El {
+        let active = s.quality == q;
+        el()
+            .role("button")
+            .label(format!("Render quality: {}", q.label()))
+            .focusable(true)
+            .h(22.0)
+            .w(w)
+            .center()
+            .fill(if active { ACCENT } else { CARD })
+            .hover_fill(if active { ACCENT } else { CARD_HI })
+            .child(txt(label, 9.0, 600.0, if active { rune::Color::WHITE } else { PANEL_TEXT }).align(rune::Align::Center))
+            .on_press(move |s: &mut AppState| s.set_quality(q))
+    };
+    let quality_btn = row()
+        .key("quality-seg")
         .h(24.0)
-        .px(7.0)
         .center_y()
-        .gap(5.0)
         .radius(3.0)
-        .fill(CARD)
         .border(1.0, BORDER)
-        .hover_fill(CARD_HI)
-        .child(txt("Quality", 8.8, 550.0, MUTED))
-        .child(txt(s.quality.label(), 9.6, 600.0, PANEL_TEXT))
-        .on_press(|s: &mut AppState| {
-            let next = match s.quality {
-                Quality::Performance => Quality::Balanced,
-                Quality::Balanced => Quality::Cinematic,
-                Quality::Cinematic => Quality::Performance,
-            };
-            s.set_quality(next);
-        });
+        .fill(CARD)
+        .child(txt("Quality", 9.0, 600.0, MUTED).px(7.0))
+        .child(q_seg("Fast", Quality::Performance, 40.0))
+        .child(q_seg("Balanced", Quality::Balanced, 58.0))
+        .child(q_seg(if narrow { "Max" } else { "Cinematic" }, Quality::Cinematic, if narrow { 38.0 } else { 62.0 }));
     let disclaimer = el()
         .role("button")
         .focusable(true)
@@ -597,7 +600,7 @@ fn help_modal(s: &AppState, root_w: f32, root_h: f32) -> Option<El> {
         .child(txt("Help, shortcuts & safety", 19.0, 650.0, TEXT))
         .child(lead("A browser-native 3D eye atlas, pathology scenario explorer, case dossier, visual-field lab and optics lab — written entirely in Rust with Rune and compiled to WebAssembly/WebGPU. No Blender, no external models, no TypeScript."))
         .child(section("MODES"))
-        .child(bullet("Atlas — navigate the procedural 24 mm right eye; focus presets expose the internal 'guts' (cutaway), the five blood supplies and the neural pathway (including short ciliary nerves and V1). Drag to orbit, scroll to zoom, click-to-inspect, fundus camera; optional heavier ray-traced mode.", ACCENT))
+        .child(bullet("Atlas — navigate the procedural 24 mm right eye; focus presets open the eye (Inside · Cutaway), the five blood supplies and the neural pathway (including short ciliary nerves and V1). Drag to orbit, scroll to zoom, click-to-inspect, fundus camera; optional heavier ray-traced mode.", ACCENT))
         .child(bullet("Vision Lab — perimetry-style OD/OS maps + first-person scene composited from the same deterministic field engine, with episode playback and aura/TIA comparators.", ACCENT))
         .child(bullet("Differential — an interactive visual decision tree: three simple questions about one eye vs homonymous, timing and positive vs negative phenomena route to mechanistic areas (autoimmune, blood/vascular, viral, cancer-associated antibody, bacterial, genetic, cortical/mechanical) with examples, questions and discriminating tests.", ACCENT))
         .child(bullet("Flashes — an animated mechanism-level simulation of how the patient's flashes arise: retinal vasospasm, cortical spreading depression (aura comparator), vitreoretinal traction and occipital TIA/stroke; shows the anatomy, pathway and perceived visual field.", ACCENT))

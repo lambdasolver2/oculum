@@ -246,7 +246,7 @@ fn structures_list(s: &AppState) -> El {
     list
 }
 
-/// Focus modes make the internal "guts", the five ocular circulations and the neural pathway
+/// Focus modes make the inside of the eye (cutaway), the five ocular circulations and the neural pathway
 /// one click away instead of hiding them inside a flat toggle list.
 fn focus_modes(s: &AppState) -> El {
     let all_standard = s.system_visible == [true; 6];
@@ -262,7 +262,7 @@ fn focus_modes(s: &AppState) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .child(block_title("FOCUS · GUTS · BLOOD SUPPLY · NERVES"))
+        .child(block_title("FOCUS · INSIDE · BLOOD SUPPLY · NERVES"))
         .child(
             el()
                 .w_full()
@@ -278,7 +278,7 @@ fn focus_modes(s: &AppState) -> El {
                     s.set_camera(CameraPreset::Home);
                     s.selected = None;
                 }))
-                .child(mk("GUTS · CUTAWAY", guts, |s| {
+                .child(mk("INSIDE · CUTAWAY", guts, |s| {
                     s.system_visible = [true; 6];
                     s.hidden.clear();
                     s.isolate = false;
@@ -718,9 +718,17 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
         .child(stage_btn("Isolate", s.isolate, |s: &mut AppState| {
             s.isolate = !s.isolate;
         }))
-        .child(stage_btn("Engraving", s.engraving, |s: &mut AppState| {
-            s.engraving = !s.engraving;
-        }))
+        .child(stage_btn(
+            "Engraving",
+            if s.camera == CameraPreset::Section { s.engraving_2d } else { s.engraving },
+            |s: &mut AppState| {
+                if s.camera == CameraPreset::Section {
+                    s.engraving_2d = !s.engraving_2d;
+                } else {
+                    s.engraving = !s.engraving;
+                }
+            },
+        ))
         .child(stage_btn("Slicer", s.slicer_3d, |s: &mut AppState| {
             let on = !s.slicer_3d;
             s.set_slicer_3d(on);

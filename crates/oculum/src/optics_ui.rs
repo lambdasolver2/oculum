@@ -129,8 +129,15 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
     );
     let cw = m.center_w;
     let inner_w = (cw - 18.0).max(120.0);
-    let diag_h = (inner_w * 0.4222).clamp(140.0, 290.0);
-    let blur_h = (inner_w * 0.6818).clamp(170.0, 340.0);
+    // Exact aspect ratios (no stretching): clamp height, derive width, centre.
+    let diag_aspect = crate::raster::DIAG_W as f32 / crate::raster::DIAG_H as f32;
+    let blur_aspect = crate::raster::BLUR_W as f32 / crate::raster::BLUR_H as f32;
+    let diag_h = (inner_w / diag_aspect).clamp(140.0, 290.0);
+    let diag_w = (diag_h * diag_aspect).min(inner_w);
+    let diag_h = diag_w / diag_aspect;
+    let blur_h = (inner_w / blur_aspect).clamp(170.0, 340.0);
+    let blur_w = (blur_h * blur_aspect).min(inner_w);
+    let blur_h = blur_w / blur_aspect;
     let card1 = section_card(
         "EXACT 2D MERIDIONAL RAY TRACE",
         Some(badge(cls, cls_color)),
@@ -139,15 +146,17 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
             .gap(7.0)
             .child(txt("How the eye focuses light", 16.0, 650.0, TEXT))
             .child(
-                el()
-                    .key("optics-diagram")
-                    .w_full()
-                    .h(diag_h)
-                    .radius(2.0)
-                    .clip_rounded(2.0)
-                    .fill(STAGE)
-                    .border(1.0, BORDER)
-                    .pixels(&s.caches.optics_diagram),
+                row().w_full().justify_center().child(
+                    el()
+                        .key("optics-diagram")
+                        .w(diag_w)
+                        .h(diag_h)
+                        .radius(2.0)
+                        .clip_rounded(2.0)
+                        .fill(STAGE)
+                        .border(1.0, BORDER)
+                        .pixels(&s.caches.optics_diagram),
+                ),
             )
             .child(para(trace_caption, 10.2, PANEL_TEXT)),
     );
@@ -158,15 +167,17 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
             .w_full()
             .gap(7.0)
             .child(
-                el()
-                    .key("optics-blur")
-                    .w_full()
-                    .h(blur_h)
-                    .radius(2.0)
-                    .clip_rounded(2.0)
-                    .fill(STAGE)
-                    .border(1.0, BORDER)
-                    .pixels(&s.caches.optics_blur),
+                row().w_full().justify_center().child(
+                    el()
+                        .key("optics-blur")
+                        .w(blur_w)
+                        .h(blur_h)
+                        .radius(2.0)
+                        .clip_rounded(2.0)
+                        .fill(STAGE)
+                        .border(1.0, BORDER)
+                        .pixels(&s.caches.optics_blur),
+                ),
             )
             .child(para(blur_caption, 10.2, PANEL_TEXT)),
     );
