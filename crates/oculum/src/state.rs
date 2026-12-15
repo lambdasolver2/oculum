@@ -104,9 +104,12 @@ pub enum CameraPreset {
     OpticNerve,
     Orbit,
     Pathway,
+    /// Textbook-style 2D cross-section (horizontal plane through fovea and optic nerve head).
+    Section,
 }
 
 impl CameraPreset {
+    /// 3D view presets shown in the camera bar (the 2D section has its own 2D / 3D switch).
     pub const ALL: [CameraPreset; 8] = [
         CameraPreset::Home,
         CameraPreset::Anterior,
@@ -127,6 +130,54 @@ impl CameraPreset {
             CameraPreset::OpticNerve => "Optic nerve",
             CameraPreset::Orbit => "Orbit",
             CameraPreset::Pathway => "Pathway",
+            CameraPreset::Section => "2D section",
+        }
+    }
+}
+
+/// MRI-style cutting plane of the 2D section view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlicePlane {
+    /// Horizontal (transverse) plane, viewed from above; screen up = temporal.
+    Axial,
+    /// Vertical plane parallel to the optic axis, viewed from the temporal side; up = superior.
+    Sagittal,
+    /// Frontal plane perpendicular to the optic axis, viewed from the front; up = superior.
+    Coronal,
+}
+
+impl SlicePlane {
+    pub const ALL: [SlicePlane; 3] = [SlicePlane::Axial, SlicePlane::Sagittal, SlicePlane::Coronal];
+    pub const fn label(self) -> &'static str {
+        match self {
+            SlicePlane::Axial => "Axial",
+            SlicePlane::Sagittal => "Sagittal",
+            SlicePlane::Coronal => "Coronal",
+        }
+    }
+    /// Default slice: axial through fovea + optic nerve head, sagittal through the pupil,
+    /// coronal through the equator.
+    pub const fn default_offset(self) -> f32 {
+        match self {
+            SlicePlane::Axial => 0.35,
+            SlicePlane::Sagittal => 0.0,
+            SlicePlane::Coronal => 0.0,
+        }
+    }
+    /// Scroll range (mm) along the plane normal (world y / x / z).
+    pub const fn range(self) -> (f32, f32) {
+        match self {
+            SlicePlane::Axial => (-13.0, 13.0),
+            SlicePlane::Sagittal => (-13.0, 13.0),
+            SlicePlane::Coronal => (-26.0, 13.0),
+        }
+    }
+    /// Human-readable position of the current slice.
+    pub fn describe(self, off: f32) -> String {
+        match self {
+            SlicePlane::Axial => format!("{:+.1} mm {}", off, if off >= 0.0 { "superior" } else { "inferior" }),
+            SlicePlane::Sagittal => format!("{:+.1} mm {}", off, if off >= 0.0 { "temporal" } else { "nasal" }),
+            SlicePlane::Coronal => format!("{:+.1} mm {}", off, if off >= 0.0 { "anterior" } else { "posterior" }),
         }
     }
 }
@@ -417,6 +468,12 @@ pub struct AppState {
     pub drag_pitch: f32,
     /// Optical magnification: 1.0 = preset framing, >1 zoomed in; wheel / pinch / buttons.
     pub zoom: f32,
+    /// True while the pointer is held on the 3D stage (draft-resolution orbit).
+    pub pointer_drag: bool,
+    /// Clock deadline (seconds) until which the stage renders an interactive draft; after this
+    /// time the full-quality image is rendered again. `f64::INFINITY` = "input just happened";
+    /// `poll` converts it into `clock + 0.15` (event handlers have no fresh clock).
+    pub interact_until: f64,
     pub isolate: bool,
     pub auto_rotate: bool,
     pub light: f32,
@@ -424,6 +481,18 @@ pub struct AppState {
     pub flow: f32,
     pub quality: Quality,
     pub ray_tracing: bool,
+    /// 3D rendering style: false = photoreal PBR, true = anatomical engraving (ink hatching on
+    /// paper with red arteries / blue veins, like classic anatomy atlases).
+    pub engraving: bool,
+    /// Last 3D preset, restored by the 2D / 3D switch.
+    pub last_camera_3d: CameraPreset,
+    /// 2D section: cutting plane and its position (mm along the plane normal, world axis).
+    pub slice_plane: SlicePlane,
+    pub slice_offset: f32,
+    /// 3D slicer: clip the 3D scene at the same plane / offset as the 2D section.
+    pub slicer_3d: bool,
+    /// Keep the other half (superior / temporal / anterior) instead.
+    pub slicer_flip: bool,
     // Scenario
     pub scenario_id: ScenarioId,
     pub scenario_t: f64,
@@ -490,6 +559,8 @@ impl AppState {
             drag_yaw: 0.0,
             drag_pitch: 0.0,
             zoom: 1.0,
+            pointer_drag: false,
+            interact_until: 0.0,
             isolate: false,
             auto_rotate: false,
             light: 0.68,
@@ -497,6 +568,12 @@ impl AppState {
             flow: 0.7,
             quality: Quality::Balanced,
             ray_tracing: false,
+            engraving: false,
+            last_camera_3d: CameraPreset::Home,
+            slice_plane: SlicePlane::Axial,
+            slice_offset: SlicePlane::Axial.default_offset(),
+            slicer_3d: false,
+            slicer_flip: false,
             scenario_id: ScenarioId::Healthy,
             scenario_t: 0.0,
             scenario_playing: false,
@@ -673,9 +750,10 @@ impl AppState {
         if leaving_atlas {
             self.ray_tracing = false;
         }
+        // Manual navigation pauses an auto-playing tour (tour steps assign `mode` directly).
+        self.tour_playing = false;
         if stop {
             self.scenario_playing = false;
-            self.tour_playing = false;
         }
         if mode == Mode::Vision {
             self.vision_dirty = true;
@@ -690,6 +768,11 @@ impl AppState {
         }
         if mode == Mode::Flashes || mode == Mode::Decision {
             self.scenario_playing = false;
+        }
+        if mode != Mode::Atlas {
+            self.pointer_drag = false;
+            self.interact_until = 0.0;
+            self.auto_rotate = false;
         }
         self.hovered = None;
     }
@@ -718,7 +801,15 @@ impl AppState {
         }
     }
 
+    /// Isolate only applies while a structure is selected (otherwise the viewport would be empty).
+    pub fn isolate_active(&self) -> bool {
+        self.isolate && self.selected.is_some()
+    }
+
     pub fn structure_visible(&self, id: &'static str) -> bool {
+        if self.isolate_active() {
+            return self.selected == Some(id);
+        }
         let st = STRUCTURES.iter().find(|s| s.id == id);
         if let Some(s) = st {
             if self.system_visible[s.system as usize] == false {
@@ -729,11 +820,69 @@ impl AppState {
     }
 
     pub fn set_camera(&mut self, preset: CameraPreset) {
+        if preset != CameraPreset::Section {
+            self.last_camera_3d = preset;
+        }
         self.camera = preset;
         self.orbit_yaw = 0.0;
         self.orbit_pitch = 0.0;
         self.zoom = 1.0;
         self.hovered = None;
+    }
+
+    pub fn set_slice_plane(&mut self, plane: SlicePlane) {
+        self.slice_plane = plane;
+        self.slice_offset = plane.default_offset();
+        self.zoom = 1.0;
+        if self.slicer_3d && self.camera != CameraPreset::Section {
+            self.aim_at_slicer();
+        }
+    }
+
+    /// 3D slicer on/off. Turning it on turns the camera toward the cut face.
+    pub fn set_slicer_3d(&mut self, on: bool) {
+        self.slicer_3d = on;
+        if on {
+            self.aim_at_slicer();
+        }
+    }
+
+    /// Orbit so the cut face of the 3D slicer faces the viewer (relative to the Home preset).
+    pub fn aim_at_slicer(&mut self) {
+        if self.camera == CameraPreset::Section || self.camera == CameraPreset::Fundus || self.camera == CameraPreset::Pathway {
+            self.camera = CameraPreset::Home;
+        }
+        let flip = if self.slicer_flip { -1.0 } else { 1.0 };
+        // Home preset base: yaw 0.35, pitch 0.10.
+        let (yaw, pitch) = match self.slice_plane {
+            SlicePlane::Axial => (0.30, 0.95 * flip),
+            SlicePlane::Sagittal => (1.05 * flip, 0.18),
+            SlicePlane::Coronal => (if flip > 0.0 { 0.10 } else { 2.70 }, 0.25),
+        };
+        self.orbit_yaw = yaw;
+        self.orbit_pitch = pitch;
+    }
+
+    pub fn set_slice_offset(&mut self, v: f32) {
+        if v.is_finite() {
+            let (lo, hi) = self.slice_plane.range();
+            self.slice_offset = v.clamp(lo, hi);
+        }
+    }
+
+    /// 2D / 3D switch: toggles between the textbook cross-section and the last 3D view.
+    pub fn set_dimension_2d(&mut self, two_d: bool) {
+        if two_d {
+            self.set_camera(CameraPreset::Section);
+        } else if self.camera == CameraPreset::Section {
+            let back = self.last_camera_3d;
+            self.set_camera(back);
+        }
+    }
+
+    /// Note camera input: the stage renders a fast draft until input has been still briefly.
+    pub fn mark_interaction(&mut self) {
+        self.interact_until = f64::INFINITY;
     }
 
     /// Multiply the current magnification, clamped to a useful macro-to-context range.
@@ -769,14 +918,21 @@ impl AppState {
     }
 
     pub fn set_cutaway(&mut self, v: f32) {
-        self.cutaway = v.clamp(0.0, 1.0);
+        if v.is_finite() {
+            self.cutaway = v.clamp(0.0, 1.0);
+        }
     }
 
     pub fn set_explode(&mut self, v: f32) {
-        self.explode = v.clamp(0.0, 1.0);
+        if v.is_finite() {
+            self.explode = v.clamp(0.0, 1.0);
+        }
     }
 
     pub fn set_light(&mut self, v: f32) {
+        if !v.is_finite() {
+            return;
+        }
         let v = v.clamp(0.0, 1.0);
         if (v - self.light).abs() > 1e-6 {
             self.light = v;
@@ -794,7 +950,9 @@ impl AppState {
     }
 
     pub fn set_flow(&mut self, v: f32) {
-        self.flow = v.clamp(0.0, 1.0);
+        if v.is_finite() {
+            self.flow = v.clamp(0.0, 1.0);
+        }
     }
 
     pub fn set_axial_length(&mut self, mm: f64) {
@@ -855,7 +1013,9 @@ impl AppState {
         }
         self.ray_tracing = on;
         if on {
-            self.mode = Mode::Atlas;
+            if self.mode != Mode::Atlas {
+                self.set_mode(Mode::Atlas);
+            }
             self.auto_rotate = false;
             self.scenario_playing = false;
             self.tour_playing = false;

@@ -4,9 +4,29 @@ use oculum_core::STRUCTURES;
 use oculum_vision::{AuraMode, ScenarioId, clamp, smoothstep, vasospasm_envelope};
 use rune::{ElementShader, ShaderUniforms};
 
-use crate::state::{AppState, CameraPreset, pupil_radius_for_light};
+use crate::state::{AppState, CameraPreset, SlicePlane, pupil_radius_for_light};
 
 pub const EYE_WGSL: &str = include_str!("eye.wgsl");
+
+/// Half-height (mm) of the 2D section view at zoom 1 (before fitting to the centre column).
+pub const SECTION_HALF_MM: f32 = 17.0;
+
+thread_local! {
+    /// [half-height mm at zoom 1, horizontal offset in q units] so the 2D section fits the
+    /// visible centre column between the floating panels. Set by the Atlas stage every frame.
+    static SECTION_FIT: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new([SECTION_HALF_MM, 0.0]) };
+}
+
+/// Fit the section (anterior cornea to ~8 mm of orbital optic nerve, ~36 mm) into the centre
+/// column, leaving room for the label columns on both sides.
+pub fn set_section_fit(aspect: f32, col_center_frac: f32, col_width_frac: f32) {
+    let usable = (col_width_frac * 0.60).clamp(0.12, 1.0);
+    let half = (36.0 / (2.0 * aspect.max(0.2) * usable)).clamp(14.0, 60.0);
+    let qoff = (col_center_frac * 2.0 - 1.0) * aspect;
+    SECTION_FIT.with(|f| f.set([half, qoff]));
+}
+/// Offset (mm) of the section plane from the optic axis along its normal (matches eye.wgsl).
+pub const SECTION_OFFSET_MM: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CamCfg {
@@ -34,8 +54,23 @@ pub fn camera_cfg(
         CameraPreset::OpticNerve => (2.52, 0.14, 62.0, [0.0, 0.0, -7.0], 0.0, 36.0),
         CameraPreset::Orbit => (0.95, 0.24, 92.0, [0.0, -1.5, -9.0], 0.0, 37.0),
         CameraPreset::Pathway => (0.34, 0.36, 132.0, [0.0, -0.5, -34.0], 2.0, 42.0),
+        CameraPreset::Section => (0.0, 0.0, SECTION_HALF_MM, [0.0, 0.0, -5.0], 3.0, 36.0),
     };
     let zoom = zoom.clamp(0.45, 2.6);
+    if mode > 2.5 {
+        // 2D section: `dist` is the half-height of the view in mm; yaw rotates the cutting plane
+        // about the optic axis (0 = horizontal section viewed from above).
+        let fit = SECTION_FIT.with(|f| f.get());
+        let _ = dist;
+        return CamCfg {
+            yaw: by + orbit_yaw,
+            pitch: 0.0,
+            dist: fit[0] / zoom,
+            target: [fit[1], target[1], target[2]],
+            view_mode: mode,
+            fov_deg: fov,
+        };
+    }
     if mode > 0.5 && mode < 1.5 {
         // Inside the vitreous there is no camera distance to dolly; zoom narrows the fundus FOV.
         CamCfg {
@@ -59,6 +94,35 @@ pub fn camera_cfg(
             fov_deg: fov,
         }
     }
+}
+
+/// Camera for the current state. For the 2D section the plane comes from the slice controls:
+/// yaw = in-plane axis angle (0 axial, pi/2 sagittal), pitch = 1 for coronal, target.y = signed
+/// plane offset along the shader's plane normal.
+pub fn camera_cfg_for(state: &AppState) -> CamCfg {
+    if state.camera == CameraPreset::Section {
+        section_cfg_for(state)
+    } else {
+        camera_cfg(state.camera, state.orbit_yaw, state.orbit_pitch, state.explode, state.zoom)
+    }
+}
+
+/// Section-view camera for the state's slice plane / offset (also used to place labels on the
+/// cut face of the 3D slicer).
+pub fn section_cfg_for(state: &AppState) -> CamCfg {
+    let mut cfg = camera_cfg(CameraPreset::Section, 0.0, 0.0, 0.0, state.zoom);
+    {
+        let (yaw, coronal, off) = match state.slice_plane {
+            SlicePlane::Axial => (0.0, 0.0, state.slice_offset),
+            // Shader normal for yaw = pi/2 is -X, so world x = off  <=>  shader offset = -off.
+            SlicePlane::Sagittal => (std::f32::consts::FRAC_PI_2, 0.0, -state.slice_offset),
+            SlicePlane::Coronal => (0.0, 1.0, state.slice_offset),
+        };
+        cfg.yaw = yaw;
+        cfg.pitch = coronal;
+        cfg.target[1] = off;
+    }
+    cfg
 }
 
 pub fn scenario_env(state: &AppState) -> f32 {
@@ -109,14 +173,8 @@ fn struct_index(id: &str) -> i32 {
         .map_or(-1, |i| i as i32)
 }
 
-pub fn eye_shader(state: &AppState, aspect: f32) -> ElementShader {
-    let cfg = camera_cfg(
-        state.camera,
-        state.orbit_yaw,
-        state.orbit_pitch,
-        state.explode,
-        state.zoom,
-    );
+pub fn eye_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
+    let cfg = camera_cfg_for(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let mut systems_mask: u32 = 0;
     for (i, v) in state.system_visible.iter().enumerate() {
@@ -131,7 +189,7 @@ pub fn eye_shader(state: &AppState, aspect: f32) -> ElementShader {
         let sys_ok = state.system_visible[st.system as usize];
         let hidden = state.hidden.contains(&st.id);
         let mut vis = sys_ok && !hidden;
-        if state.isolate {
+        if state.isolate_active() {
             vis = state.selected == Some(st.id);
         }
         if vis {
@@ -146,7 +204,14 @@ pub fn eye_shader(state: &AppState, aspect: f32) -> ElementShader {
     }
     let selected = state.selected.map_or(-1.0, |id| struct_index(id) as f32);
     let hovered = state.hovered.map_or(-1.0, |id| struct_index(id) as f32);
-    let floats: [f32; 30] = [
+    // Draft mode (while moving): the shader reads quality < 0 as "draft" — fewer march steps,
+    // no soft shadows/AO, no supersampling and no ray-traced pass. When still, the full-quality
+    // (and, at Balanced/Cinematic, supersampled) image is rendered again.
+    let section = state.camera == CameraPreset::Section;
+    let quality_eff = if draft && !section { -1.0 } else { state.quality.value() };
+    let ray_eff = state.ray_tracing && !draft;
+    let slicer_on = state.slicer_3d && !section;
+    let floats: [f32; 34] = [
         aspect.max(0.2),
         state.shader_time,
         cfg.yaw,
@@ -157,19 +222,19 @@ pub fn eye_shader(state: &AppState, aspect: f32) -> ElementShader {
         cfg.target[2],
         fovs,
         cfg.view_mode,
-        state.cutaway,
-        state.explode,
+        if section { 0.0 } else { state.cutaway },
+        if section { 0.0 } else { state.explode },
         pupil_radius_for_light(state.light),
         state.accommodation,
         state.flow,
         selected,
         hovered,
-        if state.ray_tracing { 1.0 } else { 0.0 },
-        state.quality.value(),
+        if ray_eff { 1.0 } else { 0.0 },
+        quality_eff,
         systems_mask as f32,
         (lo & 0x3fff) as f32,
         (hi & 0x3fff) as f32,
-        if state.isolate { 1.0 } else { 0.0 },
+        if state.isolate_active() { 1.0 } else { 0.0 },
         scenario_index(state.scenario_id),
         state.scenario_t as f32,
         match state.scenario_eye {
@@ -182,6 +247,16 @@ pub fn eye_shader(state: &AppState, aspect: f32) -> ElementShader {
         if state.aura_side == oculum_vision::Side::Right { 1.0 } else { -1.0 },
         // 29: visibility bits for structures 28+ (short ciliary nerves).
         (extra & 0x3fff) as f32,
+        // 30: render style (0 photoreal, 1 engraving).
+        if state.engraving { 1.0 } else { 0.0 },
+        // 31..33: 3D slicer (mode, plane, world offset) — same plane as the 2D section.
+        if slicer_on { if state.slicer_flip { -1.0 } else { 1.0 } } else { 0.0 },
+        match state.slice_plane {
+            SlicePlane::Axial => 0.0,
+            SlicePlane::Sagittal => 1.0,
+            SlicePlane::Coronal => 2.0,
+        },
+        state.slice_offset,
     ];
     let mut u = ShaderUniforms::new();
     for v in floats {
@@ -218,6 +293,24 @@ pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> 
     if (cfg.view_mode - 1.0).abs() < 0.5 {
         return None;
     }
+    if cfg.view_mode > 2.5 {
+        // Inverse of the section mapping in eye.wgsl:
+        // p = e * (q.y * half) + (0, 0, target.z - q.x * half) + n * offset.
+        let half = cfg.dist.max(0.5);
+        let (qx, qy) = if cfg.pitch > 0.5 {
+            // Coronal: viewed from the front, so temporal (+x) is on screen left.
+            (-p[0] / half + cfg.target[0], p[1] / half)
+        } else {
+            let along = p[0] * cfg.yaw.cos() + p[1] * cfg.yaw.sin();
+            ((cfg.target[2] - p[2]) / half + cfg.target[0], along / half)
+        };
+        let u = (qx / aspect + 1.0) * 0.5;
+        let vv = (1.0 - qy) * 0.5;
+        if !(-0.02..=1.02).contains(&u) || !(-0.02..=1.02).contains(&vv) {
+            return None;
+        }
+        return Some((u * w, vv * h));
+    }
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let dir = [
         cfg.yaw.sin() * cfg.pitch.cos(),
@@ -233,8 +326,10 @@ pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> 
     if z <= 0.2 {
         return None;
     }
-    let nx = dot(v, right) / (z * fovs * aspect);
-    let ny = dot(v, up) / (z * fovs);
+    // Inverse of the shader ray `rd = fwd * fovs + right * q.x + up * q.y` with
+    // `q.x = nx * aspect`, `q.y = ny`.
+    let nx = dot(v, right) * fovs / (z * aspect);
+    let ny = dot(v, up) * fovs / z;
     let u = (nx + 1.0) * 0.5;
     let vv = (1.0 - ny) * 0.5;
     if !(-0.08..=1.08).contains(&u) || !(-0.08..=1.08).contains(&vv) {
@@ -284,15 +379,139 @@ pub fn anchor_for(id: &str, explode: f32) -> Option<[f32; 3]> {
     Some(p)
 }
 
+/// Optic-nerve axis (x, y) at depth z (matches the SDF in eye.wgsl).
+fn nerve_axis(z: f32) -> [f32; 2] {
+    let t1 = ((-10.6 - z) / 7.9).clamp(0.0, 1.0);
+    let t2 = ((-18.5 - z) / 8.5).clamp(0.0, 1.0);
+    let a = [-4.05 + (-4.55 + 4.05) * t1, 0.25 + (0.85 - 0.25) * t1];
+    [a[0] + (-4.75 - a[0]) * t2, a[1] + (0.45 - a[1]) * t2]
+}
+
+/// Anchor (world point) for a structure in the current 2D slice, or None when the plane does
+/// not cut it. Works for every plane and offset (MRI-style scrolling).
+pub fn section_anchor(id: &str, cfg: &CamCfg) -> Option<[f32; 3]> {
+    let coronal = cfg.pitch > 0.5;
+    let d = cfg.target[1];
+    // Axial / sagittal: in-plane axis e, normal n (shader convention), point(a, z).
+    let (ex, ey) = (cfg.yaw.cos(), cfg.yaw.sin());
+    let (nx, ny) = (-cfg.yaw.sin(), cfg.yaw.cos());
+    let pt = |a: f32, z: f32| -> [f32; 3] { [ex * a + nx * d, ey * a + ny * d, z] };
+    let polar = |r: f32, phi: f32| -> Option<[f32; 3]> {
+        if d.abs() >= r - 0.3 {
+            return None;
+        }
+        let rr = (r * r - d * d).sqrt();
+        Some(pt(rr * phi.sin(), rr * phi.cos()))
+    };
+    let ring = |r: f32, ang: f32| -> [f32; 3] { [r * ang.cos(), r * ang.sin(), d] };
+    let shell_ring = |r: f32, z_max: f32, ang: f32| -> Option<[f32; 3]> {
+        if d > z_max || d.abs() >= r - 0.2 {
+            return None;
+        }
+        Some(ring((r * r - d * d).sqrt(), ang))
+    };
+    let deg = |v: f32| v.to_radians();
+    if coronal {
+        return match id {
+            "sclera" => shell_ring(11.62, 9.6, deg(40.0)),
+            "choroid" => shell_ring(11.26, 7.4, deg(140.0)),
+            "rpe" => shell_ring(11.11, 7.4, deg(205.0)),
+            "retina" => shell_ring(11.02, 7.4, deg(320.0)),
+            "vitreous" => (d < 5.0 && d > -10.0).then(|| ring(2.5, deg(250.0))),
+            "lens" => ((d - 6.45).abs() < 1.7).then(|| {
+                let k = (d - 6.45) / 1.82;
+                ring(4.65 * (1.0 - k * k).max(0.0).sqrt() * 0.55, deg(120.0))
+            }),
+            "ciliary-body" => ((d - 8.15).abs() < 0.6).then(|| ring(5.42, deg(300.0))),
+            "zonules" => ((d - 7.2).abs() < 0.8).then(|| ring(5.0, deg(250.0))),
+            "iris" => ((d - 9.2).abs() < 0.3).then(|| ring(4.6, deg(200.0))),
+            "pupil" => ((d - 9.2).abs() < 0.3).then(|| ring(0.0, 0.0)),
+            "cornea" => (d > 9.7 && d < 12.7).then(|| ring((7.8f32 * 7.8 - (d - 5.03) * (d - 5.03)).max(0.0).sqrt(), deg(60.0))),
+            "aqueous" | "anterior-chamber" => (d > 9.4 && d < 11.8).then(|| ring(1.4, deg(300.0))),
+            "limbus" => ((d - 10.08).abs() < 0.3).then(|| ring(5.9, deg(150.0))),
+            "extraocular-muscles" => (d > -26.0 && d < 9.0).then(|| {
+                let r = if d.abs() < 11.0 { (12.45f32 * 12.45 - d * d).sqrt() } else { 3.6 + (d + 26.0) * 0.32 };
+                [0.0, r.max(3.4), d]
+            }),
+            "optic-nerve" => (d < -11.7 && d > -27.0).then(|| {
+                let c = nerve_axis(d);
+                [c[0] + 1.0, c[1] + 0.6, d]
+            }),
+            "optic-disc" => ((d + 10.9).abs() < 0.4).then(|| [-4.0, 0.25, d]),
+            "macula" => (d < -10.3 && d > -11.0).then(|| [1.4, 0.6, d]),
+            "fovea" => (d < -10.8 && d > -11.05).then(|| [0.0, 0.0, d]),
+            "short-ciliary-nerves" => (d > -22.0 && d < -11.0).then(|| [-7.4, 0.4, d]),
+            _ => None,
+        };
+    }
+    match id {
+        "sclera" => polar(11.62, deg(122.0)),
+        "retina" => polar(11.02, deg(147.0)),
+        "rpe" => polar(11.11, deg(-147.0)),
+        "choroid" => polar(11.26, deg(-125.0)),
+        "macula" => (d.abs() < 1.8).then(|| pt(1.6, -10.85)),
+        "fovea" => (d.abs() < 0.7).then(|| pt(0.0, -11.0)),
+        "vitreous" => (d.abs() < 9.0).then(|| pt(2.5, -1.0)),
+        "lens" => (d.abs() < 4.0).then(|| pt(-0.5 * (4.65f32 * 4.65 - d * d).max(0.0).sqrt(), 6.6)),
+        "pupil" => (d.abs() < 1.0).then(|| pt(0.0, 9.1)),
+        "iris" => (d.abs() < 5.0).then(|| pt(-(4.6f32 * 4.6 - d * d).max(0.0).sqrt(), 9.3)),
+        "ciliary-body" => (d.abs() < 5.2).then(|| pt((5.42f32 * 5.42 - d * d).max(0.0).sqrt(), 8.15)),
+        "zonules" => (d.abs() < 4.8).then(|| pt(-(5.0f32 * 5.0 - d * d).max(0.0).sqrt(), 7.25)),
+        "limbus" => (d.abs() < 5.7).then(|| pt((5.9f32 * 5.9 - d * d).max(0.0).sqrt(), 10.08)),
+        "cornea" => (3.5f32 * 3.5 + d * d < 7.8 * 7.8).then(|| pt(3.5, 5.03 + (7.8f32 * 7.8 - 3.5 * 3.5 - d * d).sqrt())),
+        "tear-film" => (1.6f32 * 1.6 + d * d < 7.8 * 7.8).then(|| pt(1.6, 5.03 + (7.8f32 * 7.8 - 1.6 * 1.6 - d * d).sqrt() + 0.1)),
+        "anterior-chamber" => (d.abs() < 3.5).then(|| pt(-1.6, 10.6)),
+        "aqueous" => (d.abs() < 3.5).then(|| pt(2.4, 10.3)),
+        "extraocular-muscles" => (d.abs() < 4.0).then(|| pt((12.42f32 * 12.42 - d * d).sqrt(), -0.4)),
+        "optic-disc" | "optic-nerve" => {
+            let z = if id == "optic-disc" { -10.4 } else { -20.0 };
+            let c = nerve_axis(z);
+            let dist = c[0] * nx + c[1] * ny - d;
+            let lim = if id == "optic-disc" { 0.8 } else { 1.4 };
+            (dist.abs() < lim).then(|| pt(c[0] * ex + c[1] * ey, z))
+        }
+        "short-ciliary-nerves" => ((0.35 * ny + (-8.1) * nx - d).abs() < 1.2 && cfg.yaw.abs() < 0.1).then(|| pt(-8.1, -17.0)),
+        _ => None,
+    }
+}
+
+/// Anchor for labels / picking in the current view (3D anchor or 2D slice anchor).
+pub fn view_anchor(id: &str, cfg: &CamCfg, explode: f32) -> Option<[f32; 3]> {
+    if cfg.view_mode > 2.5 {
+        section_anchor(id, cfg)
+    } else {
+        anchor_for(id, explode)
+    }
+}
+
+/// Flat fill colour used for a structure in the 2D section (mirrors `oc_slice_fill`).
+pub fn section_color(id: &str) -> Option<u32> {
+    Some(match id {
+        "sclera" => 0xeeebe0,
+        "cornea" | "tear-film" => 0xb3d4e6,
+        "limbus" => 0xa8a8ad,
+        "iris" => 0x784d29,
+        "pupil" => 0x1d2430,
+        "lens" => 0xbdd1f0,
+        "ciliary-body" => 0x8c3833,
+        "zonules" => 0x9ea3b3,
+        "anterior-chamber" | "aqueous" => 0xc7e3f7,
+        "vitreous" => 0xdbebf2,
+        "retina" => 0xed856b,
+        "macula" => 0xf5cc52,
+        "fovea" => 0xe69e26,
+        "rpe" => 0x4d2e1f,
+        "choroid" => 0x9e2426,
+        "optic-disc" | "optic-nerve" => 0xf7db80,
+        "extraocular-muscles" => 0xd6615c,
+        "short-ciliary-nerves" => 0xfae566,
+        _ => return None,
+    })
+}
+
 /// Pick the visible structure whose projected anchor is closest to the click.
 pub fn pick_structure(state: &AppState, aspect: f32, w: f32, h: f32, x: f32, y: f32) -> Option<&'static str> {
-    let cfg = camera_cfg(
-        state.camera,
-        state.orbit_yaw,
-        state.orbit_pitch,
-        state.explode,
-        state.zoom,
-    );
+    let cfg = camera_cfg_for(state);
     if (cfg.view_mode - 1.0).abs() < 0.5 {
         return None;
     }
@@ -301,7 +520,7 @@ pub fn pick_structure(state: &AppState, aspect: f32, w: f32, h: f32, x: f32, y: 
         if !st.pickable || !state.structure_visible(st.id) {
             continue;
         }
-        let Some(anchor) = anchor_for(st.id, state.explode) else { continue };
+        let Some(anchor) = view_anchor(st.id, &cfg, state.explode) else { continue };
         let Some((px, py)) = project_point(&cfg, aspect, anchor, w, h) else { continue };
         let d = (px - x).hypot(py - y);
         if d < 30.0 && best.is_none_or(|(_, bd)| d < bd) {

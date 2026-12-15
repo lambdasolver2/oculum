@@ -36,6 +36,19 @@ export function ocFrame() {
     }
 }
 export function ocNow() { return performance.now(); }
+export function ocFps() {
+    const st = window.__oculum;
+    if (!st || !st._prev) return 0;
+    // Nothing drawn for >1.2 s: the stage is idle (Rune only redraws on change).
+    if (performance.now() - st._prev > 1200) return 0;
+    return st.fps || 0;
+}
+export function ocShaderState(ready, failed) {
+    const st = window.__oculum || (window.__oculum = { frames: 0, fps: 0, firstFrameMs: 0, marks: [] });
+    if ((ready || failed) && !st.shaderSettledMs) st.shaderSettledMs = Math.round(performance.now());
+    st.shaderReady = !!ready;
+    st.shaderFailed = !!failed;
+}
 export function ocMark(name, ms) {
     const st = window.__oculum || (window.__oculum = { frames: 0, fps: 0, firstFrameMs: 0, marks: [] });
     st.marks.push({ name, ms: Math.round(ms * 100) / 100 });
@@ -52,8 +65,49 @@ export function ocMark(name, ms) {
         pub fn frame();
         #[wasm_bindgen(js_name = ocNow)]
         pub fn now() -> f64;
+        #[wasm_bindgen(js_name = ocFps)]
+        pub fn fps() -> f32;
+        #[wasm_bindgen(js_name = ocShaderState)]
+        pub fn shader_state(ready: bool, failed: bool);
         #[wasm_bindgen(js_name = ocMark)]
         pub fn mark(name: &str, ms: f64);
+    }
+}
+
+/// Live frame rate reported by the browser frame callback (the rolling 500 ms average).
+pub(crate) fn live_fps() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        perf::fps()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0.0
+    }
+}
+
+/// True once the eye shader pipeline is ready or has failed (no more boot polling needed).
+static SHADER_SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn shader_settled() -> bool {
+    SHADER_SETTLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Publish WebGPU shader pipeline state to the boot shell so it can keep its single loading
+/// screen up until the 3D viewport is actually ready (or clearly failed).
+pub(crate) fn publish_shader_state(ready: bool, failed: bool) {
+    use std::sync::atomic::Ordering;
+    let settled = ready || failed;
+    if SHADER_SETTLED.swap(settled, Ordering::Relaxed) == settled && settled {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        perf::shader_state(ready, failed);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (ready, failed);
     }
 }
 
@@ -612,6 +666,10 @@ fn help_modal(s: &AppState, root_w: f32, root_h: f32) -> Option<El> {
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let [w, h] = cx.layout_size("app-root").unwrap_or([1280.0, 860.0]);
     let m = Metrics::compute(w, h, s.left_open, s.right_open);
+    if s.mode != Mode::Atlas && !shader_settled() {
+        // No 3D viewport on this tab: nothing for the boot shell to wait for.
+        publish_shader_state(true, false);
+    }
     let (left, stage, right) = match s.mode {
         Mode::Atlas => atlas_ui::panels(s, cx, &m),
         Mode::Vision => vision_ui::panels(s, cx, &m),
@@ -663,16 +721,31 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    // Keep drawing briefly after boot so Rune's asynchronous WebGPU pipeline can take over from
-    // the CPU boot canvas even when nothing is animating yet.
-    if s.mode == Mode::Atlas && t < 14.0 {
+    // Adaptive rendering: while the camera is moving (drag, wheel, auto-rotate) the Atlas draws
+    // a low-resolution draft; once movement has been still for ~120 ms, refine at full quality.
+    // Until the WebGPU eye pipeline has settled, keep redrawing at a modest cadence so the boot
+    // shell (the single loading screen) learns about it promptly. Bounded to the first minute.
+    if s.mode == Mode::Atlas && !shader_settled() && t < 60.0 {
         changed = true;
-        tx.wake_after(Duration::from_millis(120));
+        tx.wake_after(Duration::from_millis(150));
+    }
+    if s.interact_until.is_infinite() {
+        s.interact_until = t + 0.15;
+    }
+    if s.interact_until > 0.0 && !s.pointer_drag && !s.auto_rotate {
+        if t >= s.interact_until {
+            s.interact_until = 0.0;
+            changed = true;
+        } else {
+            let wait = ((s.interact_until - t) * 1000.0).ceil().max(1.0) as u64;
+            tx.wake_after(Duration::from_millis(wait));
+        }
     }
     if s.auto_rotate && s.mode == Mode::Atlas {
-        s.orbit_yaw += dt as f32 * 0.35;
+        s.orbit_yaw = (s.orbit_yaw + dt as f32 * 0.35).rem_euclid(std::f32::consts::TAU);
         changed = true;
-        tx.wake_after(Duration::ZERO);
+        // Keep polling at display cadence so the live FPS readout stays fresh while rotating.
+        tx.wake_after(Duration::from_millis(16));
     }
     if s.scenario_playing {
         s.play_accum += dt;
@@ -749,6 +822,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 true
             } else if s.selected.is_some() {
                 s.selected = None;
+                s.isolate = false;
                 true
             } else if s.tour_step.is_some() {
                 s.exit_tour();
@@ -792,6 +866,12 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "-" | "_" => { s.zoom_by(1.0 / 1.16); true }
             "0" => { s.reset_zoom(); true }
             "?" => { s.help_toggle(); true }
+            "[" | "]" if s.camera == state::CameraPreset::Section && s.mode == Mode::Atlas => {
+                let step = if t == "]" { 0.5 } else { -0.5 };
+                let v = s.slice_offset + step;
+                s.set_slice_offset(v);
+                true
+            }
             _ => false,
         },
         _ => false,

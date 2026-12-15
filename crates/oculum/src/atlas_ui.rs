@@ -4,15 +4,18 @@
 use oculum_core::{STRUCTURES, SYSTEMS, SystemId, structure};
 use oculum_vision::SCENARIOS;
 use rune::{
-    Color, Cx, Drag, El, MagnifyEvent, Phase, ScrollSpec, ShaderSpec, ShaderStatus, TextStyle, Tx,
-    WheelEvent, col, el, row, text_input,
+    Color, Cx, Drag, El, LineCap, MagnifyEvent, Phase, ScrollSpec, ShaderSpec, ShaderStatus, Shape,
+    TextStyle, Tx, WheelEvent, canvas, col, el, row, text_input,
 };
 
-use crate::eye_shader::{anchor_for, camera_cfg, eye_shader, pick_structure, project_point};
+use crate::eye_shader::{camera_cfg_for, eye_shader, pick_structure, project_point, section_anchor, section_color, view_anchor};
 use crate::state::{
     AppState, CameraPreset, Mode, evidence_color, pupil_radius_for_light, visible_structures,
 };
 use crate::theme::*;
+
+/// How soon after the last camera input the poll loop checks whether to refine to full quality.
+const REFINE_DELAY: std::time::Duration = std::time::Duration::from_millis(60);
 
 fn focus_preset_for(id: &str) -> CameraPreset {
     match id {
@@ -654,13 +657,37 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
 /* Stage overlays: viewport controls, labels, instruments                     */
 /* -------------------------------------------------------------------------- */
 
+/// Segmented 2D / 3D switch (first control in the camera bar).
+fn dim_switch(s: &AppState) -> El {
+    let two_d = s.camera == CameraPreset::Section;
+    let seg = |label: &'static str, active: bool, to_2d: bool| -> El {
+        el()
+            .role("button")
+            .label(if to_2d { "2D section view" } else { "3D view" })
+            .focusable(true)
+            .h(21.0)
+            .w(30.0)
+            .center()
+            .fill(if active { ACCENT } else { CARD })
+            .hover_fill(if active { ACCENT } else { CARD_HI })
+            .press_fill(INSET)
+            .child(txt(label, 9.2, 700.0, if active { Color::WHITE } else { PANEL_TEXT }))
+            .on_press(move |s: &mut AppState| s.set_dimension_2d(to_2d))
+    };
+    row()
+        .radius(2.0)
+        .border(1.0, ACCENT)
+        .child(seg("3D", !two_d, false))
+        .child(seg("2D", two_d, true))
+}
+
 fn camera_bar(s: &AppState, center_w: f32) -> El {
     let two_rows = center_w < 424.0;
     let btn = |preset: CameraPreset, active: bool| -> El {
         stage_btn(preset.label(), active, move |s: &mut AppState| s.set_camera(preset))
     };
     if two_rows {
-        let mut r1 = row().gap(3.0).center_y();
+        let mut r1 = row().gap(3.0).center_y().child(dim_switch(s));
         let mut r2 = row().gap(3.0).center_y();
         for (i, preset) in CameraPreset::ALL.into_iter().enumerate() {
             let b = btn(preset, s.camera == preset);
@@ -672,7 +699,7 @@ fn camera_bar(s: &AppState, center_w: f32) -> El {
         }
         flat_bar(col().gap(3.0).child(r1).child(r2))
     } else {
-        let mut r = row().gap(3.0).center_y();
+        let mut r = row().gap(3.0).center_y().child(dim_switch(s)).child(el().size(1.0, 13.0).fill(BORDER));
         for preset in CameraPreset::ALL {
             r = r.child(btn(preset, s.camera == preset));
         }
@@ -690,6 +717,13 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
         }))
         .child(stage_btn("Isolate", s.isolate, |s: &mut AppState| {
             s.isolate = !s.isolate;
+        }))
+        .child(stage_btn("Engraving", s.engraving, |s: &mut AppState| {
+            s.engraving = !s.engraving;
+        }))
+        .child(stage_btn("Slicer", s.slicer_3d, |s: &mut AppState| {
+            let on = !s.slicer_3d;
+            s.set_slicer_3d(on);
         }))
         .child(el().size(1.0, 13.0).fill(BORDER))
         .child(stage_btn("−", false, |s: &mut AppState| s.zoom_by(1.0 / 1.18)))
@@ -719,6 +753,190 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
             ));
     }
     flat_bar(r)
+}
+
+/// Vertical slice scroll bar on the right edge of the 2D image (MRI viewer style): top = maximum
+/// offset (superior / temporal / anterior), bottom = minimum. Drag or click the track; the mouse
+/// wheel over the bar steps through slices.
+fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
+    let (lo, hi) = s.slice_plane.range();
+    let h = h.max(60.0);
+    let track_h = h - 24.0;
+    let u = ((s.slice_offset - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let knob_h = 26.0;
+    let knob_y = 12.0 + (1.0 - u) * (track_h - knob_h);
+    let (top, bottom) = match s.slice_plane {
+        crate::state::SlicePlane::Axial => ("SUP", "INF"),
+        crate::state::SlicePlane::Sagittal => ("TEMP", "NAS"),
+        crate::state::SlicePlane::Coronal => ("ANT", "POST"),
+    };
+    let set_from_y = move |s: &mut AppState, py: f32, ph: f32| {
+        let (lo, hi) = s.slice_plane.range();
+        let t = ((py - 12.0 - knob_h * 0.5) / (ph - 24.0 - knob_h).max(1.0)).clamp(0.0, 1.0);
+        s.set_slice_offset(hi - t * (hi - lo));
+    };
+    let mut ticks = Shape::new();
+    for i in 0..=10 {
+        let ty = 12.0 + knob_h * 0.5 + i as f32 / 10.0 * (track_h - knob_h);
+        ticks = ticks.line([2.0, ty], [if i % 5 == 0 { 7.0 } else { 5.0 }, ty], 1.0, LineCap::Butt, Color::srgb(0x8796a6));
+    }
+    let zero_t = ((hi - s.slice_plane.default_offset()) / (hi - lo)).clamp(0.0, 1.0);
+    let zero_y = 12.0 + knob_h * 0.5 + zero_t * (track_h - knob_h);
+    ticks = ticks.line([1.0, zero_y], [17.0, zero_y], 1.4, LineCap::Butt, Color::srgb(0x0f8f8a).alpha(0.7));
+    el()
+        .key("slice-scrollbar")
+        .role("slider")
+        .label("Slice position")
+        .range_value(f64::from(s.slice_offset), f64::from(lo), f64::from(hi))
+        .range_step(0.5)
+        .a11y_value(s.slice_plane.describe(s.slice_offset))
+        .focusable(true)
+        .absolute(x, y)
+        .w(20.0)
+        .h(h)
+        .radius(3.0)
+        .fill(glass())
+        .border(1.0, glass_border())
+        .child(txt(top, 6.8, 700.0, MUTED).absolute(0.0, 2.0).w(20.0).align(rune::Align::Center))
+        .child(txt(bottom, 6.8, 700.0, MUTED).absolute(0.0, h - 11.0).w(20.0).align(rune::Align::Center))
+        .child(canvas(ticks).absolute(0.0, 0.0).size(20.0, h))
+        .child(el().absolute(9.0, 12.0).w(2.0).h(track_h).radius(1.0).fill(Color::srgb(0xc9d3dd)))
+        .child(
+            el()
+                .absolute(3.0, knob_y)
+                .w(14.0)
+                .h(knob_h)
+                .radius(3.0)
+                .fill(ACCENT)
+                .border(1.0, Color::WHITE),
+        )
+        .on_step(move |s: &mut AppState, steps: i32, _| {
+            let v = s.slice_offset + steps as f32 * 0.5;
+            s.set_slice_offset(v);
+        })
+        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            if matches!(d.phase, Phase::Down | Phase::Move) {
+                set_from_y(s, d.y, d.h);
+                tx.instant();
+            }
+        })
+        .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+            let raw = if ev.dy.abs() > 0.01 { ev.dy } else { ev.dx };
+            let steps = if let Some(t) = ev.ticks { t } else if ev.precise { raw * 0.02 } else { raw.signum() };
+            if steps.abs() < 1e-4 {
+                return false;
+            }
+            let v = s.slice_offset + steps * 0.5;
+            s.set_slice_offset(v);
+            tx.instant();
+            true
+        })
+}
+
+/// 2D controls: cutting plane, MRI-style slice position, and a localizer (right) that shows where
+/// the current slice cuts the eye in the orthogonal view.
+fn section_bar(s: &AppState, center_w: f32) -> El {
+    use crate::state::SlicePlane;
+    let loc_w = 132.0;
+    let loc_h = 62.0;
+    let inner = (center_w - 16.0 - 2.0 - loc_w - 12.0).max(120.0);
+    let mut planes = row().gap(3.0).center_y();
+    for p in SlicePlane::ALL {
+        planes = planes.child(stage_btn(p.label(), s.slice_plane == p, move |s: &mut AppState| s.set_slice_plane(p)));
+    }
+    planes = planes.child(stage_btn("Reset", false, |s: &mut AppState| {
+        let p = s.slice_plane;
+        s.set_slice_plane(p);
+    }));
+    if s.camera != CameraPreset::Section {
+        planes = planes
+            .child(stage_btn("Flip side", s.slicer_flip, |s: &mut AppState| {
+                s.slicer_flip = !s.slicer_flip;
+                s.aim_at_slicer();
+            }))
+            .child(stage_btn("Slicer off", false, |s: &mut AppState| s.set_slicer_3d(false)));
+    }
+    let (lo, hi) = s.slice_plane.range();
+    let pos = slider(
+        "sl-slice", "Slice position", s.slice_offset, lo, hi, s.slice_plane.describe(s.slice_offset), inner,
+        |s| s.slice_offset, |s, v| s.set_slice_offset(v),
+    );
+    let orient = match s.slice_plane {
+        SlicePlane::Axial => "Viewed from above · anterior ← → posterior · temporal ↑",
+        SlicePlane::Sagittal => "Viewed from the temporal side · anterior ← → posterior · superior ↑",
+        SlicePlane::Coronal => "Viewed from the front · temporal ← → nasal · superior ↑",
+    };
+    let left = col()
+        .w(inner)
+        .gap(4.0)
+        .child(planes)
+        .child(pos)
+        .child(txt(
+            if s.camera == CameraPreset::Section {
+                format!("{} · drag up/down on the image or use the scroll bar", orient)
+            } else {
+                "3D slicer · same plane as the 2D view · scroll bar on the right moves the cut · drag to orbit".to_string()
+            },
+            8.0,
+            500.0,
+            MUTED,
+        ));
+    // Localizer: orthogonal schematic (side view for axial/coronal, top view for sagittal) with
+    // the slice drawn as a teal line.
+    let sc = 1.55; // px per mm
+    let cx = loc_w * 0.62;
+    let cy = loc_h * 0.5;
+    let mut shape = Shape::new().rounded_rect([0.0, 0.0, loc_w, loc_h], 3.0, Color::srgb(0xf4f7fa));
+    let mut circle: Vec<[f32; 2]> = Vec::new();
+    for i in 0..=48 {
+        let a = i as f32 / 48.0 * std::f32::consts::TAU;
+        circle.push([cx + a.cos() * 11.9 * sc, cy + a.sin() * 11.9 * sc]);
+    }
+    let ink = Color::srgb(0x3b4654);
+    shape = shape.stroke(circle, 1.2, ink);
+    // Cornea bump (anterior = left) and optic nerve (posterior = right).
+    let mut cornea: Vec<[f32; 2]> = Vec::new();
+    for i in 0..=16 {
+        let a = (i as f32 / 16.0 - 0.5) * 1.5;
+        cornea.push([cx - (5.03 + 7.8 * a.cos()) * sc, cy + 7.8 * a.sin() * sc]);
+    }
+    shape = shape.stroke(cornea, 1.2, ink);
+    // Nerve exits nasally: below centre in the top view (sagittal localizer), at centre in side view.
+    let ny = if s.slice_plane == SlicePlane::Sagittal { cy + 4.2 * sc } else { cy - 0.4 * sc };
+    shape = shape
+        .stroke(vec![[cx + 11.2 * sc, ny - 1.6 * sc], [loc_w - 2.0, ny - 1.4 * sc]], 1.1, ink)
+        .stroke(vec![[cx + 11.2 * sc, ny + 1.6 * sc], [loc_w - 2.0, ny + 1.8 * sc]], 1.1, ink);
+    let teal = Color::srgb(0x0f8f8a);
+    match s.slice_plane {
+        SlicePlane::Axial | SlicePlane::Sagittal => {
+            // Side view: superior is up, so +y offset draws higher. Top view: temporal (+x) up.
+            let y = cy - s.slice_offset * sc;
+            shape = shape.line([4.0, y], [loc_w - 4.0, y], 1.8, LineCap::Round, teal);
+        }
+        SlicePlane::Coronal => {
+            let x = cx - s.slice_offset * sc;
+            shape = shape.line([x, 4.0], [x, loc_h - 4.0], 1.8, LineCap::Round, teal);
+        }
+    }
+    let loc_caption = match s.slice_plane {
+        SlicePlane::Axial | SlicePlane::Coronal => "Localizer · side view",
+        SlicePlane::Sagittal => "Localizer · top view",
+    };
+    let localizer = col()
+        .w(loc_w)
+        .gap(2.0)
+        .child(txt(loc_caption, 7.8, 650.0, MUTED))
+        .child(canvas(shape).key("slice-localizer").size(loc_w, loc_h).border(1.0, BORDER).radius(3.0));
+    row()
+        .w(center_w)
+        .gap(12.0)
+        .padding(8.0)
+        .radius(3.0)
+        .fill(glass())
+        .border(1.0, glass_border())
+        .items_start()
+        .child(left)
+        .child(localizer)
 }
 
 fn sliders_bar(s: &AppState, center_w: f32) -> El {
@@ -786,18 +1004,16 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         return layer;
     }
     let x_min = m.center_x + 4.0;
-    let x_max = m.center_x + m.center_w - 4.0;
+    let slicing = s.camera == CameraPreset::Section || s.slicer_3d;
+    let x_max = m.center_x + m.center_w - if slicing { 32.0 } else { 4.0 };
     let y_min = 94.0;
-    let y_max = h - if m.center_w >= 640.0 { 82.0 } else { 120.0 };
+    let y_max = h - if slicing { 118.0 } else if m.center_w >= 640.0 { 82.0 } else { 120.0 };
     let vascular_focus = s.system_visible == [true, true, false, false, true, false];
-    let cfg = camera_cfg(
-        s.camera,
-        s.orbit_yaw,
-        s.orbit_pitch,
-        s.explode,
-        s.zoom,
-    );
+    let cfg = camera_cfg_for(s);
     let pathway_view = (cfg.view_mode - 2.0).abs() < 0.5;
+    let section = cfg.view_mode > 2.5;
+    // Plane description of the 3D slicer in section terms (for anchors on the cut face).
+    let slicer_cfg = crate::eye_shader::section_cfg_for(s);
     let cam_dir = [
         cfg.yaw.sin() * cfg.pitch.cos(),
         cfg.pitch.sin(),
@@ -805,16 +1021,19 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     ];
     let mut candidates: Vec<&'static oculum_core::AnatomyStructure> = STRUCTURES.iter().collect();
     candidates.sort_by_key(|st| st.label_priority);
-    let mut placed: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
+    // (anchor x, anchor y, structure)
+    let mut anchors: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
     for st in candidates {
         if !s.structure_visible(st.id) {
             continue;
         }
         let always = s.selected == Some(st.id) || s.hovered == Some(st.id);
-        if vascular_focus && st.system != SystemId::Vascular && st.id != "optic-nerve" && !always {
+        if !section && vascular_focus && st.system != SystemId::Vascular && st.id != "optic-nerve" && !always {
             continue;
         }
-        let wanted = if pathway_view {
+        let wanted = if section {
+            true
+        } else if pathway_view {
             matches!(st.id, "visual-pathway" | "v1" | "optic-nerve" | "short-ciliary-nerves" | "retina")
         } else if vascular_focus {
             true
@@ -824,8 +1043,21 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         if !wanted && !always {
             continue;
         }
-        let Some(anchor) = anchor_for(st.id, s.explode) else { continue };
-        if !pathway_view {
+        // With the 3D slicer on, prefer an anchor on the cut face (same as the 2D section).
+        let cap_anchor = if s.slicer_3d && !section { section_anchor(st.id, &slicer_cfg) } else { None };
+        let Some(anchor) = cap_anchor.or_else(|| view_anchor(st.id, &cfg, s.explode)) else { continue };
+        if s.slicer_3d && !section && cap_anchor.is_none() {
+            let c = match s.slice_plane {
+                crate::state::SlicePlane::Axial => anchor[1],
+                crate::state::SlicePlane::Sagittal => anchor[0],
+                crate::state::SlicePlane::Coronal => anchor[2],
+            };
+            let removed = (c - s.slice_offset) * if s.slicer_flip { -1.0 } else { 1.0 } > 0.0;
+            if removed && !always {
+                continue;
+            }
+        }
+        if !pathway_view && !section && cap_anchor.is_none() {
             let l = (anchor[0] * anchor[0] + anchor[1] * anchor[1] + anchor[2] * anchor[2]).sqrt().max(1e-3);
             let facing = (anchor[0] * cam_dir[0] + anchor[1] * cam_dir[1] + anchor[2] * cam_dir[2]) / l;
             let facing_min = if vascular_focus && st.system == SystemId::Vascular { -1.0 } else { 0.16 };
@@ -833,77 +1065,106 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
                 continue;
             }
         }
-        let Some((px0, py0)) = project_point(&cfg, aspect, anchor, w, h) else { continue };
-        // Screen-space offsets spread dense labels (cutaway, pathway) without needing leader lines.
-        let (ox, oy) = match st.id {
-            "cornea" => (36.0, -34.0),
-            "tear-film" => (34.0, -52.0),
-            "limbus" => (52.0, 18.0),
-            "sclera" => (-42.0, -30.0),
-            "iris" => (-48.0, -18.0),
-            "pupil" => (-30.0, 26.0),
-            "lens" => (46.0, 8.0),
-            "ciliary-body" => (-58.0, 22.0),
-            "zonules" => (-48.0, 44.0),
-            "retina" => (60.0, -34.0),
-            "macula" => (44.0, 28.0),
-            "fovea" => (26.0, 46.0),
-            "rpe" => (-58.0, 34.0),
-            "choroid" => (62.0, -14.0),
-            "optic-disc" => (46.0, -38.0),
-            "optic-nerve" => (40.0, 22.0),
-            "retinal-arteries" => (46.0, -48.0),
-            "retinal-veins" => (48.0, 28.0),
-            "central-retinal-vessels" => (-54.0, 34.0),
-            "posterior-ciliary-arteries" => (-56.0, 16.0),
-            "vortex-veins" => (56.0, -30.0),
-            "episcleral-vessels" => (-58.0, -30.0),
-            "extraocular-muscles" => (52.0, -26.0),
-            "visual-pathway" => (64.0, -36.0),
-            "v1" => (78.0, -64.0),
-            "short-ciliary-nerves" => (-72.0, 48.0),
-            _ => (0.0, 0.0),
-        };
-        let px = px0 + ox;
-        let py = py0 + oy;
-        if px < x_min || py < y_min || px > x_max || py > y_max {
+        let Some((ax, ay)) = project_point(&cfg, aspect, anchor, w, h) else { continue };
+        if ax < x_min - 2.0 || ax > x_max + 2.0 || ay < y_min - 30.0 || ay > y_max + 10.0 {
             continue;
         }
-        if !always && placed.len() >= 7 {
-            continue;
-        }
-        if !always && placed.iter().any(|(qx, qy, _)| (px - qx).hypot(py - qy) < 58.0) {
-            continue;
-        }
-        placed.retain(|(_, _, qst)| qst.id != st.id);
-        if always {
-            placed.retain(|(qx, qy, _)| (px - qx).hypot(py - qy) >= 58.0);
-        }
-        placed.push((px, py, st));
+        anchors.push((ax, ay, st));
     }
-    for (px, py, st) in placed {
+
+    // Place chips in two textbook columns (left / right margins of the centre column), each
+    // sorted by anchor height, so leader lines keep the same vertical order as their anchors and
+    // never cross each other or run over another label. Each side holds at most `per_side`.
+    let chip_w = |st: &oculum_core::AnatomyStructure| st.name.chars().count() as f32 * 4.9 + 30.0;
+    let per_side = if section { 12 } else { 6 };
+    let mid = if anchors.is_empty() {
+        m.center_x + m.center_w * 0.5
+    } else {
+        let (lo, hi) = anchors.iter().fold((f32::MAX, f32::MIN), |(lo, hi), a| (lo.min(a.0), hi.max(a.0)));
+        (lo + hi) * 0.5
+    };
+    let mut left: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
+    let mut right: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
+    for a in anchors {
+        let always = s.selected == Some(a.2.id) || s.hovered == Some(a.2.id);
+        let side = if a.0 < mid { &mut left } else { &mut right };
+        if side.len() < per_side || always {
+            side.push(a);
+        }
+    }
+    let mut placed: Vec<(f32, f32, f32, f32, bool, &'static oculum_core::AnatomyStructure)> = Vec::new();
+    for (is_right, list) in [(false, &mut left), (true, &mut right)] {
+        list.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let n = list.len();
+        if n == 0 {
+            continue;
+        }
+        let row_h = 23.0;
+        // Ideal y = anchor y; then resolve overlaps top-down and bottom-up (stable order).
+        let mut ys: Vec<f32> = list.iter().map(|a| (a.1 - 9.5).clamp(y_min, y_max - 20.0)).collect();
+        for i in 1..n {
+            ys[i] = ys[i].max(ys[i - 1] + row_h);
+        }
+        if let Some(last) = ys.last().copied() {
+            if last > y_max - 20.0 {
+                ys[n - 1] = y_max - 20.0;
+                for i in (0..n - 1).rev() {
+                    ys[i] = ys[i].min(ys[i + 1] - row_h);
+                }
+            }
+        }
+        for (i, (ax, ay, st)) in list.iter().copied().enumerate() {
+            let cw = chip_w(st);
+            let cx = if is_right { x_max - cw - 6.0 } else { x_min + 6.0 };
+            placed.push((cx, ys[i].max(y_min), ax, ay, is_right, st));
+        }
+    }
+
+    // Leader lines with a short horizontal elbow + anchor dots (one vector canvas under chips).
+    let mut shape = Shape::new();
+    for (cx, cy, ax, ay, is_right, st) in placed.iter().copied() {
         let selected = s.selected == Some(st.id);
         let hovered = s.hovered == Some(st.id);
-        let dot = hexc(st.color, MUTED);
-        let est_w = st.name.chars().count() as f32 * 4.8 + 25.0;
-        let wx = (px - est_w * 0.5).clamp(x_min, (x_max - est_w).max(x_min));
-        let wy = (py - 10.0).clamp(y_min, (y_max - 20.0).max(y_min));
+        let col = if selected { ACCENT } else if hovered { GOLD } else { Color::srgb(0x141c26) };
+        let cw = chip_w(st);
+        let ey = cy + 9.5;
+        let ex = if is_right { cx } else { cx + cw };
+        let elbow = if is_right { ex - 12.0 } else { ex + 12.0 };
+        let width = if selected || hovered { 1.7 } else { 1.1 };
+        // White halo under a dark line: readable on the dark 3D stage and the light 2D paper alike.
+        shape = shape
+            .stroke(vec![[ex, ey], [elbow, ey], [ax, ay]], width + 2.4, Color::WHITE.alpha(0.92))
+            .stroke(vec![[ex, ey], [elbow, ey], [ax, ay]], width, col)
+            .rounded_rect([ax - 4.0, ay - 4.0, 8.0, 8.0], 4.0, Color::WHITE)
+            .rounded_rect([ax - 2.4, ay - 2.4, 4.8, 4.8], 2.4, col);
+    }
+    layer = layer.child(canvas(shape).key("atlas-leaders").absolute(0.0, 0.0).size(w, h));
+
+    for (cx, cy, _ax, _ay, _r, st) in placed {
+        let selected = s.selected == Some(st.id);
+        let hovered = s.hovered == Some(st.id);
+        let sw = if section {
+            section_color(st.id).map_or_else(|| hexc(st.color, MUTED), Color::srgb)
+        } else {
+            hexc(st.color, MUTED)
+        };
         let chip = el()
             .key(format!("lbl-{}", st.id))
             .role("button")
+            .label(st.name)
             .focusable(true)
-            .absolute(wx, wy)
+            .absolute(cx, cy)
             .h(19.0)
             .px(5.0)
             .center_y()
-            .gap(4.0)
+            .gap(5.0)
             .radius(2.0)
             .fill(if selected {
                 Color::srgb(0xe2f2fb).alpha(0.98)
             } else if hovered {
                 Color::srgb(0xfff5e2).alpha(0.98)
             } else {
-                Color::srgb(0xf8fafc).alpha(0.93)
+                Color::srgb(0xf8fafc).alpha(0.95)
             })
             .border(
                 1.0,
@@ -915,7 +1176,7 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
                     Color::srgb(0xb7c5d2).alpha(0.9)
                 },
             )
-            .child(el().size(4.0, 4.0).radius(1.0).fill(dot))
+            .child(el().size(9.0, 9.0).radius(2.0).fill(sw).border(1.0, Color::srgb(0x1f2a36).alpha(0.35)))
             .child(txt(
                 st.name,
                 8.8,
@@ -936,119 +1197,44 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     layer
 }
 
-/// Animated first-load overlay shown while the procedural eye shader pipeline is compiling.
-/// `cx.shader_status` wakes this view automatically when the pipeline settles.
-fn loading_overlay(s: &AppState, m: &Metrics, failed: bool) -> El {
-    let w = m.center_w.min(360.0).max(210.0);
-    let card_w = (w - 16.0).max(180.0);
-    let track_w = (card_w - 28.0).max(120.0);
-    let phase = (s.shader_time * 0.85).fract();
-    let seg_w = track_w * 0.34;
-    let seg_x = phase * (track_w - seg_w);
-    let dots = match ((s.shader_time * 2.2) as i32) % 3 {
-        0 => "·  ",
-        1 => "·· ",
-        _ => "···",
-    };
-    let card = col()
-        .w(card_w)
-        .padding(13.0)
-        .gap(8.0)
-        .radius(3.0)
-        .fill(glass())
-        .border(1.0, if failed { RED.alpha(0.6) } else { glass_border() })
-        .shadow(4.0, 18.0, Color::srgb(0x0b1119).alpha(0.35))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(el().size(22.0, 22.0).radius(2.0).fill(ACCENT).center().child(
-                    el().size(8.0, 8.0).radius(4.0).border(1.6, Color::WHITE),
-                ))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(txt(
-                            if failed { "3D shader unavailable".to_string() } else { format!("Compiling 3D eye {}", dots) },
-                            11.6,
-                            650.0,
-                            if failed { RED } else { TEXT },
-                        ))
-                        .child(txt(
-                            if failed { "WebGPU pipeline could not start in this browser" } else { "Procedural SDF anatomy · WebGPU" },
-                            8.8,
-                            500.0,
-                            MUTED,
-                        )),
-                ),
-        );
-    if failed {
-        return el()
-            .absolute(m.center_x, 8.0)
-            .w(m.center_w)
-            .h(m.panel_h())
-            .fill(STAGE)
-            .center()
-            .child(
-                card.child(para(
-                    "Try a current Chromium-based browser with WebGPU enabled, or reload the page. The rest of the app still works without the 3D shader.",
-                    9.6,
-                    PANEL_TEXT,
-                )),
-            );
-    }
+/// Shown only if the WebGPU eye pipeline fails; the boot shell is the single loading screen.
+fn shader_failed_overlay(m: &Metrics) -> El {
+    let card_w = (m.center_w.min(360.0).max(210.0) - 16.0).max(180.0);
     el()
-        .key("atlas-loading-overlay")
+        .key("atlas-shader-failed")
         .absolute(m.center_x, 8.0)
         .w(m.center_w)
         .h(m.panel_h())
         .fill(STAGE)
         .center()
         .child(
-            card.child(
-                col()
-                    .w_full()
-                    .gap(6.0)
-                    .child(
-                        el()
-                            .w(track_w)
-                            .h(4.0)
-                            .radius(2.0)
-                            .fill(Color::srgb(0x22303f))
-                            .child(
-                                el()
-                                    .absolute(seg_x, 0.0)
-                                    .w(seg_w)
-                                    .h(4.0)
-                                    .radius(2.0)
-                                    .fill(ACCENT),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .w(track_w)
-                            .justify_between()
-                            .center_y()
-                            .child(txt("WebAssembly + field engine · ready", 8.2, 600.0, GREEN))
-                            .child(txt("GPU pipeline", 8.2, 650.0, ACCENT_INK)),
-                    )
-                    .child(para(
-                        "First load compiles the procedural eye, vessel and lighting shaders for your GPU. The pipeline is cached after this.",
-                        9.0,
-                        MUTED,
-                    )),
-            ),
+            col()
+                .w(card_w)
+                .padding(13.0)
+                .gap(8.0)
+                .radius(3.0)
+                .fill(glass())
+                .border(1.0, RED.alpha(0.6))
+                .shadow(4.0, 18.0, Color::srgb(0x0b1119).alpha(0.35))
+                .child(txt("3D shader unavailable", 11.6, 650.0, RED))
+                .child(txt("WebGPU pipeline could not start in this browser", 8.8, 500.0, MUTED))
+                .child(para(
+                    "Try a current Chromium-based browser with WebGPU enabled, or reload the page. The rest of the app still works without the 3D shader.",
+                    9.6,
+                    PANEL_TEXT,
+                )),
         )
 }
 
 fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
+    crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
     let spec = ShaderSpec::new(crate::eye_shader::EYE_WGSL);
     let shader_state = cx.shader_status(&spec);
-    let shader = eye_shader(s, aspect);
+    crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
+    // Adaptive quality: draft while the camera moves, refined full-quality frame once still.
+    let draft = s.pointer_drag || s.auto_rotate || s.interact_until > 0.0;
+    let shader = eye_shader(s, aspect, draft);
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -1073,7 +1259,9 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 return false;
             }
             s.zoom_by(amount.exp());
+            s.mark_interaction();
             tx.instant();
+            tx.wake_after(REFINE_DELAY);
             true
         })
         .on_magnify(|s: &mut AppState, ev: MagnifyEvent, tx: &mut Tx| {
@@ -1081,7 +1269,9 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 return false;
             }
             s.zoom_by((1.0_f32 + ev.delta).clamp(0.6_f32, 1.4_f32));
+            s.mark_interaction();
             tx.instant();
+            tx.wake_after(REFINE_DELAY);
             true
         })
         .child(
@@ -1094,7 +1284,14 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
                     Phase::Down => {
                         s.drag_yaw = s.orbit_yaw;
-                        s.drag_pitch = s.orbit_pitch;
+                        s.drag_pitch = if s.camera == CameraPreset::Section { s.slice_offset } else { s.orbit_pitch };
+                        s.pointer_drag = true;
+                    }
+                    Phase::Move if s.camera == CameraPreset::Section => {
+                        // MRI-style: drag up / down scrolls through slices (~0.06 mm per pixel).
+                        let v = s.drag_pitch - d.dy * 0.06 / s.zoom.max(0.3);
+                        s.set_slice_offset(v);
+                        tx.instant();
                     }
                     Phase::Move => {
                         let fundus = s.camera == CameraPreset::Fundus;
@@ -1110,10 +1307,18 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                         tx.instant();
                     }
                     Phase::Up => {
+                        s.pointer_drag = false;
                         if d.dx.abs() + d.dy.abs() < 5.0 {
                             let a = (d.w / d.h.max(1.0)).clamp(0.35, 3.0);
                             s.selected = pick_structure(s, a, d.w, d.h, d.x, d.y);
+                            if s.selected.is_none() {
+                                s.isolate = false;
+                            }
+                        } else {
+                            s.mark_interaction();
                         }
+                        tx.instant();
+                        tx.wake_after(REFINE_DELAY);
                     }
                 })
         )
@@ -1133,12 +1338,18 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         .border(1.0, glass_border())
         .child(el().size(5.0, 5.0).radius(1.0).fill(ACCENT))
         .child(txt(
-            format!(
-                "{} · {:.1}° orbit · {:.0}% zoom",
-                s.camera.label(),
-                (s.orbit_yaw.to_degrees()).abs(),
-                s.zoom * 100.0
-            ),
+            {
+                let fps = crate::live_fps();
+                let fps_txt = if fps > 0.5 { format!("{:.0} fps", fps) } else { "— fps".to_string() };
+                format!(
+                    "{} · {:.0}° · {:.0}% · {} · {}",
+                    s.camera.label(),
+                    s.orbit_yaw.to_degrees().rem_euclid(360.0),
+                    s.zoom * 100.0,
+                    if draft { "draft" } else { "full" },
+                    fps_txt
+                )
+            },
             8.2,
             550.0,
             MUTED,
@@ -1146,7 +1357,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let instruments = col()
         .absolute(m.center_x, bar_y)
         .w(m.center_w)
-        .child(sliders_bar(s, m.center_w));
+        .child(if s.camera == CameraPreset::Section || s.slicer_3d { section_bar(s, m.center_w) } else { sliders_bar(s, m.center_w) });
     // `atlas-host` fills the main stack (below the top bar); all overlay coordinates are local to
     // it, so they share the same origin as the side panels and the stage shader.
     host = host
@@ -1172,8 +1383,14 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             .child(status),
     )
     .child(instruments);
-    if shader_state == ShaderStatus::Pending || shader_state == ShaderStatus::Failed {
-        host = host.child(loading_overlay(s, m, shader_state == ShaderStatus::Failed));
+    if s.camera == CameraPreset::Section || s.slicer_3d {
+        let sy = view_y + 34.0;
+        host = host.child(slice_scrollbar(s, m.center_x + m.center_w - 26.0, sy, (bar_y - 8.0 - sy).max(60.0)));
+    }
+    // The boot shell is the single loading screen (it waits for the pipeline); only a hard
+    // failure is surfaced in-app.
+    if shader_state == ShaderStatus::Failed {
+        host = host.child(shader_failed_overlay(m));
     }
     host
 }

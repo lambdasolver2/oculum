@@ -96,7 +96,8 @@
       let mod = null;
       for (let attempt = 0; attempt < 3 && !mod; attempt++) {
         try {
-          mod = await import('./app.js');
+          // A failed module fetch may be cached per URL, so retries use a fresh query string.
+          mod = await import(attempt === 0 ? './app.js' : './app.js?r=' + attempt);
         } catch (e) {
           if (attempt === 2) throw e;
           await sleep(250 * (attempt + 1));
@@ -119,32 +120,46 @@
           }
           inited = true;
         } catch (e) {
+          // A trap inside the running app (Rust panic) is not a transient fetch problem.
+          if (e instanceof WebAssembly.RuntimeError) throw e;
           lastErr = e;
           setProgress(40, 'Retrying WebAssembly start…', 'WASM');
           await sleep(350 * (attempt + 1));
         }
       }
       if (!inited) throw lastErr || new Error('wasm init failed');
-      setProgress(66, 'Compiling procedural SDF eye shader & field engine…', 'WEBGPU');
-      // Hide the shell once Rune has painted its first frames. The in-app 3D overlay then shows
-      // the animated progress bar until the WebGPU pipeline has finished compiling.
+      setProgress(60, 'Starting Rune UI & field engine…', 'UI');
+      // Single loading screen: keep this shell up until Rune has drawn its first frame AND the
+      // WebGPU eye-shader pipeline has compiled (or failed — the app then shows its own notice).
       const t0 = performance.now();
+      const done = (label) => {
+        setProgress(100, label, 'READY');
+        boot.classList.add('gone');
+        setTimeout(() => boot.remove(), 500);
+      };
       const tick = () => {
         const elapsed = performance.now() - t0;
-        const frames = window.__oculum?.frames || 0;
-        if (frames > 0) {
-          setProgress(100, 'Ready', 'READY');
-          boot.classList.add('gone');
-          setTimeout(() => boot.remove(), 500);
+        const st = window.__oculum || {};
+        const frames = st.frames || 0;
+        if (frames > 0 && (st.shaderReady || st.shaderFailed)) {
+          done(st.shaderFailed ? '3D shader unavailable' : 'Ready');
           return;
         }
-        if (elapsed > 16000) {
-          boot.classList.add('gone');
-          setTimeout(() => boot.remove(), 500);
-          return;
+        if (frames === 0) {
+          if (elapsed > 20000) {
+            fail(new Error('No frame was drawn after 20 s. WebGPU may be unavailable or blocked in this browser.'));
+            return;
+          }
+          setProgress(Math.min(70, 60 + Math.round(elapsed / 1000 * 2)), 'Starting Rune UI & field engine…', 'UI');
+        } else {
+          if (elapsed > 45000) {
+            done('Still compiling — continuing');
+            return;
+          }
+          // Shader compilation has no progress callback; ease toward 97% over ~15 s.
+          const p = 72 + Math.round(25 * (1 - Math.exp(-elapsed / 6000)));
+          setProgress(Math.min(97, p), 'Compiling the procedural 3D eye shader for your GPU…', 'SHADER');
         }
-        const p = Math.min(94, 66 + Math.round(elapsed / 1000 * 4));
-        setProgress(p, 'Waiting for first Rune / WebGPU frame…', 'WEBGPU');
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);

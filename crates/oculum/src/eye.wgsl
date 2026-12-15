@@ -5,10 +5,30 @@
 // 23 scenario_idx | 24 scenario_t | 25 scenario_eye | 26 scenario_env | 27 aura_tia (0 aura, 1 tia)
 // 28 aura_side (+1 right hemifield loss -> left V1, -1 left hemifield loss -> right V1)
 // 29 extra visibility bits for structures 28+ (bit 0 = short ciliary nerves)
+// 30 render style (0 photoreal PBR, 1 anatomical engraving)
+// 31 3D slicer (0 off, +1 keep side below the plane, -1 flipped) | 32 plane (0 axial y, 1 sagittal x,
+// 2 coronal z) | 33 plane offset in mm (world)
 
 struct OcHit { d: f32, id: i32 }
 
+// When true, oc_map ignores the 3D slicer (used once at a cap hit to find material outlines).
+var<private> oc_noclip: bool = false;
+
+// Signed distance to the removed half-space of the 3D slicer (> 0 = removed side), or -1e5.
+fn oc_slicer_sd(p: vec3<f32>) -> f32 {
+    let mode = u(31u);
+    if (abs(mode) < 0.5) { return -1.0e5; }
+    let pl = i32(u(32u) + 0.5);
+    var c = p.y;
+    if (pl == 1) { c = p.x; } else if (pl == 2) { c = p.z; }
+    return (c - u(33u)) * sign(mode);
+}
+
 fn u(i: u32) -> f32 { return rune_param(i); }
+
+// Runtime zero (aspect is always > 0). Used as a loop start so GPU compilers cannot fully unroll
+// loops around the SDF / renderer — keeps pipeline compile time down.
+fn oc_zero() -> i32 { return i32(min(u(0u), 0.0)); }
 
 fn oc_cut_z() -> f32 {
     return mix(13.4, -5.5, clamp(u(10u), 0.0, 1.0));
@@ -47,6 +67,68 @@ fn oc_ellipsoid(p: vec3<f32>, r: vec3<f32>) -> f32 {
     return k0 * (k0 - 1.0) / max(k1, 1e-4);
 }
 
+// ---------------------------------------------------------------------------
+// Noise (hash without sine: stable on all GPUs) — gradient noise + fbm
+// ---------------------------------------------------------------------------
+
+fn oc_h2(p: vec2<f32>) -> vec2<f32> {
+    var p3 = fract(vec3<f32>(p.x, p.y, p.x) * vec3<f32>(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
+}
+
+fn oc_noise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = dot(oc_h2(i), f);
+    let b = dot(oc_h2(i + vec2<f32>(1.0, 0.0)), f - vec2<f32>(1.0, 0.0));
+    let c = dot(oc_h2(i + vec2<f32>(0.0, 1.0)), f - vec2<f32>(0.0, 1.0));
+    let d = dot(oc_h2(i + vec2<f32>(1.0, 1.0)), f - vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+fn oc_fbm2(p: vec2<f32>) -> f32 {
+    var s = 0.0;
+    var a = 0.5;
+    var q = p;
+    for (var i = 0; i < 4; i = i + 1) {
+        s += a * oc_noise2(q);
+        q = vec2<f32>(q.x * 1.6 - q.y * 1.2, q.x * 1.2 + q.y * 1.6) + vec2<f32>(3.1, 1.7);
+        a *= 0.5;
+    }
+    return s;
+}
+
+fn oc_h3(p: vec3<f32>) -> vec3<f32> {
+    var p3 = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yxz + 33.33);
+    return fract((p3.xxy + p3.yxx) * p3.zyx) * 2.0 - 1.0;
+}
+
+fn oc_noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let n000 = dot(oc_h3(i), f);
+    let n100 = dot(oc_h3(i + vec3<f32>(1.0, 0.0, 0.0)), f - vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = dot(oc_h3(i + vec3<f32>(0.0, 1.0, 0.0)), f - vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = dot(oc_h3(i + vec3<f32>(1.0, 1.0, 0.0)), f - vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = dot(oc_h3(i + vec3<f32>(0.0, 0.0, 1.0)), f - vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = dot(oc_h3(i + vec3<f32>(1.0, 0.0, 1.0)), f - vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = dot(oc_h3(i + vec3<f32>(0.0, 1.0, 1.0)), f - vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = dot(oc_h3(i + vec3<f32>(1.0, 1.0, 1.0)), f - vec3<f32>(1.0, 1.0, 1.0));
+    return mix(
+        mix(mix(n000, n100, w.x), mix(n010, n110, w.x), w.y),
+        mix(mix(n001, n101, w.x), mix(n011, n111, w.x), w.y),
+        w.z
+    );
+}
+
+fn oc_fbm3(p: vec3<f32>) -> f32 {
+    return 0.5 * oc_noise3(p) + 0.25 * oc_noise3(p * 2.03 + vec3<f32>(1.7, 9.2, 3.1)) + 0.125 * oc_noise3(p * 4.01 + vec3<f32>(8.3, 2.8, 5.6));
+}
+
 fn oc_sys(id: i32) -> u32 {
     if (id == 0 || id == 1 || id == 3) { return 1u; }
     if (id == 16 || id == 19 || id == 20 || id == 21 || id == 22 || id == 23 || id == 24) { return 2u; }
@@ -75,28 +157,45 @@ fn oc_vis(id: i32) -> bool {
     return (bits2 & (1u << u32(id - 14))) != 0u;
 }
 
-// A rectus extraocular muscle: thin tendinous insertion just behind the limbus, a curved belly
-// hugging the globe, then a tapering cone toward the orbital apex (annulus of Zinn region).
-fn oc_rectus(p: vec3<f32>, dir: vec2<f32>, theta_i: f32, apex: vec2<f32>) -> f32 {
-    let d = normalize(dir);
-    let r0 = 10.45;
-    let a = vec3<f32>(d * (r0 * sin(theta_i)), r0 * cos(theta_i));
-    let r1 = 10.95;
-    let b = vec3<f32>(d * (r1 * sin(theta_i + 0.20)), r1 * cos(theta_i + 0.20));
-    let r2 = 11.55;
-    let c = vec3<f32>(d * (r2 * sin(theta_i + 0.56)), r2 * cos(theta_i + 0.56));
-    let r3 = 11.92;
-    let e = vec3<f32>(d * (r3 * sin(theta_i + 1.02)), r3 * cos(theta_i + 1.02));
-    let r4 = 11.38;
-    let f = vec3<f32>(d * (r4 * sin(theta_i + 1.56)), r4 * cos(theta_i + 1.56));
-    let g = vec3<f32>(apex + d * 2.4, -27.0);
-    // Broad tendinous foot buried in the sclera, then a flatter muscle belly wrapping the globe.
-    var dm = oc_capsule(p, a, b, 1.05);
-    dm = min(dm, oc_capsule(p, b, c, 1.16));
-    dm = min(dm, oc_capsule(p, c, e, 1.26));
-    dm = min(dm, oc_capsule(p, e, f, 1.32));
-    dm = min(dm, oc_capsule(p, f, g, 0.90));
-    return dm;
+// Axis of the extraocular muscle cone: the globe's optical axis anteriorly, bending to the
+// annulus of Zinn around the optic canal (nasal, behind the eye) toward the orbital apex.
+fn oc_muscle_axis(z: f32) -> vec2<f32> {
+    return vec2<f32>(-4.3, 0.35) * smoothstep(-7.0, -27.0, z);
+}
+
+// A rectus muscle as a flat strap (not a tube): a thin, ~10 mm wide tendon fan inserting on the
+// sclera behind the limbus, a belly that wraps the globe (arc of contact) and then runs straight
+// back through the orbit to the annulus of Zinn. Cross-section is a lens-shaped ribbon with thin
+// edges. Works in cylindrical coordinates around the cone axis, so the strap follows the globe.
+fn oc_rectus(p: vec3<f32>, dir: vec2<f32>, th_i: f32) -> f32 {
+    let pc = p.xy - oc_muscle_axis(p.z);
+    let s = dot(pc, dir);
+    let w = dot(pc, vec2<f32>(-dir.y, dir.x));
+    let rho = length(pc);
+    let lat = rho * atan2(w, s);
+    // Insertion line is convex toward the limbus: rotate the meridian point slightly at the edges.
+    let dl = 0.07 * clamp(lat * lat / 22.0, 0.0, 1.0);
+    let m = vec2<f32>(rho * cos(dl) + p.z * sin(dl), -rho * sin(dl) + p.z * cos(dl));
+    let p0 = vec2<f32>(12.04 * sin(th_i), 12.04 * cos(th_i));
+    let p1 = vec2<f32>(12.30 * sin(th_i + 0.30), 12.30 * cos(th_i + 0.30));
+    let p2 = vec2<f32>(12.44 * sin(th_i + 0.62), 12.44 * cos(th_i + 0.62));
+    let p3 = vec2<f32>(12.52 * sin(th_i + 0.95), 12.52 * cos(th_i + 0.95));
+    let p4 = vec2<f32>(12.55 * sin(th_i + 1.25), 12.55 * cos(th_i + 1.25));
+    let p5 = vec2<f32>(3.1, -27.0);
+    var d2 = oc_seg2(m, p0, p1);
+    d2 = min(d2, oc_seg2(m, p1, p2));
+    d2 = min(d2, oc_seg2(m, p2, p3));
+    d2 = min(d2, oc_seg2(m, p3, p4));
+    d2 = min(d2, oc_seg2(m, p4, p5));
+    let tz = clamp((p0.y - p.z) / (p0.y + 27.0), 0.0, 1.0);
+    // Thin tendon (~0.3 mm) -> belly ~1 mm on the globe -> ~2 mm in the mid orbit -> apex.
+    let th = mix(0.16, 0.50, smoothstep(0.02, 0.12, tz)) + 0.45 * smoothstep(0.15, 0.45, tz) * (1.0 - smoothstep(0.70, 1.0, tz));
+    // Fusiform outline: ~10 mm tendon fan, belly bulging a little, tapering to the annulus.
+    let hw = (mix(4.7, 4.0, smoothstep(0.0, 0.10, tz)) + 0.65 * sin(clamp((tz - 0.06) / 0.62, 0.0, 1.0) * OC_PI))
+        * mix(1.0, 0.30, smoothstep(0.52, 1.0, tz));
+    // Elliptical ribbon cross-section (feathered thin edges), conservatively scaled distance.
+    let e = vec2<f32>(lat / hw, d2 / th);
+    return (length(e) - 1.0) * th;
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +211,7 @@ fn oc_map(p: vec3<f32>) -> OcHit {
     let view_mode = i32(u(9u) + 0.5);
     let r = length(p);
     let sclera_vis = oc_vis(0);
-    let inner = cut_on || ex > 0.01 || !sclera_vis;
+    let inner = cut_on || ex > 0.01 || !sclera_vis || abs(u(31u)) > 0.5 || view_mode == 3;
 
     if (sclera_vis) {
         var d = abs(r - 11.62) - 0.24;
@@ -146,45 +245,83 @@ fn oc_map(p: vec3<f32>) -> OcHit {
         let d = length(vec2<f32>(rho - 5.90, p.z - 10.08)) - 0.17;
         if (d < res.d) { res = OcHit(d, 3); }
     }
-    if (r > 9.8 && oc_vis(23)) {
+    if (r > 10.6 && oc_vis(23)) {
+        // Vortex veins: one per oblique quadrant, leaving the sclera through an oblique canal just
+        // behind the equator and running back to the superior / inferior ophthalmic veins.
         var d = 1.0e5;
         for (var k = 0; k < 4; k = k + 1) {
-            let th = 0.75 + f32(k) * 1.62;
+            let th = 0.785398 + f32(k) * 1.570796;
             let cs = cos(th);
             let sn = sin(th);
-            let a = vec3<f32>(11.58 * cs, 11.58 * sn, 2.6);
-            let m = vec3<f32>(11.78 * cs, 11.78 * sn, -0.4);
-            let b = vec3<f32>(11.34 * cs, 11.34 * sn, -3.6);
-            d = min(d, min(oc_capsule(p, a, m, 0.21), oc_capsule(p, m, b, 0.21)));
+            let z0 = select(-1.3, -2.4, sn > 0.0);
+            let r0 = sqrt(11.90 * 11.90 - z0 * z0);
+            let a = vec3<f32>(r0 * cs, r0 * sn, z0);
+            let zm = z0 - 3.6;
+            let rm = sqrt(12.36 * 12.36 - zm * zm);
+            let mm = vec3<f32>(rm * cs, rm * sn, zm);
+            let ze = z0 - 10.0;
+            let e = vec3<f32>(cs * 7.4, sn * 8.4, ze);
+            d = min(d, oc_capsule(p, a, mm, 0.24));
+            d = min(d, oc_capsule(p, mm, e, 0.29));
         }
         if (d < res.d) { res = OcHit(d, 23); }
     }
     if (oc_vis(22)) {
-        var d = min(
-            oc_capsule(p, vec3<f32>(-5.6, 3.4, -8.6), vec3<f32>(-3.0, 1.6, -10.0), 0.22),
-            oc_capsule(p, vec3<f32>(-5.6, -3.4, -8.6), vec3<f32>(-3.0, -1.6, -10.0), 0.22)
-        );
-        d = min(d, min(
-            oc_capsule(p, vec3<f32>(-6.4, 2.4, -7.0), vec3<f32>(-4.6, 1.0, -9.0), 0.16),
-            oc_capsule(p, vec3<f32>(-6.4, -2.4, -7.0), vec3<f32>(-4.6, -1.0, -9.0), 0.16)
-        ));
+        // Ophthalmic artery crossing over the optic nerve, medial and lateral posterior ciliary
+        // trunks, a ring of tortuous short PCAs piercing the sclera around the nerve head, and the
+        // two long PCAs entering on the horizontal meridian (nasal and temporal). All outside the
+        // globe; bounded so the loop only runs near the posterior pole.
+        let pc = p - vec3<f32>(-4.5, 0.4, -18.0);
+        let bb = dot(pc, pc);
+        var d = sqrt(bb) - 10.6;
+        if (bb < 150.0) {
+            let oa0 = vec3<f32>(-2.6, -1.5, -27.5);
+            let oa1 = vec3<f32>(-2.9, 1.7, -24.0);
+            let oa2 = vec3<f32>(-5.2, 2.7, -22.4);
+            let oa3 = vec3<f32>(-7.6, 1.9, -20.4);
+            d = oc_capsule(p, oa0, oa1, 0.30);
+            d = min(d, oc_capsule(p, oa1, oa2, 0.28));
+            d = min(d, oc_capsule(p, oa2, oa3, 0.22));
+            let lat_t = vec3<f32>(-1.9, 0.5, -18.2);
+            let med_t = vec3<f32>(-7.1, 0.6, -18.4);
+            d = min(d, oc_capsule(p, oa1, lat_t, 0.16));
+            d = min(d, oc_capsule(p, oa2, med_t, 0.16));
+            for (var k = 0; k < 6; k = k + 1) {
+                let an = 0.30 + f32(k) * 1.0472;
+                let cs = cos(an);
+                let sn = sin(an);
+                let c1 = vec3<f32>(-4.46 + 2.45 * cs, 0.74 + 2.45 * sn, -17.0);
+                let xy = vec2<f32>(-4.33 + 2.55 * cs, 0.27 + 2.55 * sn);
+                let zs = -sqrt(max(11.92 * 11.92 - dot(xy, xy), 1.0));
+                let mid = vec3<f32>(-4.27 + 2.30 * cos(an + 0.32), 0.51 + 2.30 * sin(an + 0.32), mix(zs, -17.0, 0.45));
+                let st = select(med_t, lat_t, cs > 0.0);
+                d = min(d, oc_capsule(p, st, c1, 0.115));
+                d = min(d, oc_capsule(p, c1, mid, 0.105));
+                d = min(d, oc_capsule(p, mid, vec3<f32>(xy, zs), 0.095));
+            }
+            d = min(d, oc_capsule(p, lat_t, vec3<f32>(-0.7, 0.35, -15.0), 0.13));
+            d = min(d, oc_capsule(p, vec3<f32>(-0.7, 0.35, -15.0), vec3<f32>(-0.55, 0.30, -11.90), 0.12));
+            d = min(d, oc_capsule(p, med_t, vec3<f32>(-8.2, 0.40, -13.5), 0.13));
+            d = min(d, oc_capsule(p, vec3<f32>(-8.2, 0.40, -13.5), vec3<f32>(-7.95, 0.35, -8.95), 0.12));
+        }
         if (d < res.d) { res = OcHit(d, 22); }
     }
     if (oc_vis(25)) {
         // Right eye: +X temporal (lateral rectus), -X nasal (medial rectus), +Y superior, -Y inferior.
         // Insertions sit progressively closer to the limbus medially (5.5 mm) than laterally (6.9 mm).
-        let apex = vec2<f32>(-1.6, 0.2);
-        var dm = oc_rectus(p, vec2<f32>(0.0, 1.0), 0.79, apex);
-        dm = min(dm, oc_rectus(p, vec2<f32>(0.0, -1.0), 0.85, apex));
-        dm = min(dm, oc_rectus(p, vec2<f32>(-1.0, 0.0), 0.71, apex));
-        dm = min(dm, oc_rectus(p, vec2<f32>(1.0, 0.0), 0.84, apex));
+        // Spiral of Tillaux: insertions 5.5 (medial), 6.5 (inferior), 6.9 (lateral) and 7.7 mm
+        // (superior) behind the limbus -> polar insertion angles below.
+        var dm = oc_rectus(p, vec2<f32>(0.0, 1.0), 1.18);
+        dm = min(dm, oc_rectus(p, vec2<f32>(0.0, -1.0), 1.08));
+        dm = min(dm, oc_rectus(p, vec2<f32>(-1.0, 0.0), 0.99));
+        dm = min(dm, oc_rectus(p, vec2<f32>(1.0, 0.0), 1.11));
         // Superior oblique: belly from the apex to the trochlea, then a tendon reflected
         // posterolaterally under the superior rectus to the superotemporal sclera.
-        dm = min(dm, oc_capsule(p, vec3<f32>(-7.6, 4.6, -25.0), vec3<f32>(-8.0, 9.4, -10.0), 0.78));
-        dm = min(dm, oc_capsule(p, vec3<f32>(-8.0, 9.4, -10.0), vec3<f32>(-6.8, 10.6, 1.6), 0.66));
-        dm = min(dm, oc_capsule(p, vec3<f32>(-6.8, 10.6, 1.6), vec3<f32>(-3.6, 11.1, 1.0), 0.42));
-        dm = min(dm, oc_capsule(p, vec3<f32>(-3.6, 11.1, 1.0), vec3<f32>(1.8, 11.8, -2.4), 0.40));
-        dm = min(dm, oc_capsule(p, vec3<f32>(1.8, 11.8, -2.4), vec3<f32>(6.4, 8.9, -6.8), 0.56));
+        dm = min(dm, oc_capsule(p, vec3<f32>(-7.6, 4.6, -25.0), vec3<f32>(-8.0, 9.4, -10.0), 0.70));
+        dm = min(dm, oc_capsule(p, vec3<f32>(-8.0, 9.4, -10.0), vec3<f32>(-6.8, 10.6, 1.6), 0.30));
+        dm = min(dm, oc_capsule(p, vec3<f32>(-6.8, 10.6, 1.6), vec3<f32>(-3.6, 11.1, 1.0), 0.26));
+        dm = min(dm, oc_capsule(p, vec3<f32>(-3.6, 11.1, 1.0), vec3<f32>(1.8, 12.1, -2.4), 0.24));
+        dm = min(dm, oc_capsule(p, vec3<f32>(1.8, 12.1, -2.4), vec3<f32>(6.4, 9.6, -6.8), 0.30));
         // Inferior oblique: from the anteronasal orbital floor posterolaterally beneath the globe.
         dm = min(dm, oc_capsule(p, vec3<f32>(-7.0, -9.0, 2.6), vec3<f32>(-2.0, -11.8, -0.8), 0.62));
         dm = min(dm, oc_capsule(p, vec3<f32>(-2.0, -11.8, -0.8), vec3<f32>(3.8, -10.9, -4.8), 0.70));
@@ -224,8 +361,19 @@ fn oc_map(p: vec3<f32>) -> OcHit {
         if (d < res.d) { res = OcHit(d, 5); }
     }
     if (oc_vis(18)) {
-        let d = oc_capsule(p, vec3<f32>(-3.95, 0.25, -10.1), vec3<f32>(-4.75, 0.45, -27.0), 1.62);
+        // Orbital optic nerve in its dural sheath (~3.2 mm): leaves the globe 3-4 mm nasal to the
+        // posterior pole with a gentle S-shaped slack toward the optic canal. Starts inside the
+        // scleral wall (r > 11.55) so nothing protrudes into the vitreous.
+        var d = oc_capsule(p, vec3<f32>(-4.05, 0.25, -10.6), vec3<f32>(-4.55, 0.85, -18.5), 1.62);
+        d = min(d, oc_capsule(p, vec3<f32>(-4.55, 0.85, -18.5), vec3<f32>(-4.75, 0.45, -27.0), 1.58));
+        d = max(d, 11.55 - r);
         if (d < res.d) { res = OcHit(d, 18); }
+    }
+    if (oc_vis(21)) {
+        // Central retinal artery and vein entering the nerve inferomedially ~10 mm behind the globe.
+        var d = oc_capsule(p, vec3<f32>(-6.2, -3.6, -23.4), vec3<f32>(-5.0, -0.75, -21.0), 0.13);
+        d = min(d, oc_capsule(p, vec3<f32>(-5.4, -3.9, -22.4), vec3<f32>(-4.5, -0.70, -20.2), 0.16));
+        if (d < res.d) { res = OcHit(d, 21); }
     }
     if (oc_vis(28)) {
         // Short ciliary nerves: ciliary ganglion near the orbital apex + fine branches that
@@ -259,6 +407,12 @@ fn oc_map(p: vec3<f32>) -> OcHit {
             let d = min(dl, dr);
             if (d < res.d) { res = OcHit(d, 27); }
         }
+    }
+    // 3D slicer: intersect the whole scene with a half-space (max distributes over the union).
+    // When the plane is the active constraint the hit is a cap: flag it with id + 64.
+    if (!oc_noclip) {
+        let ps = oc_slicer_sd(p);
+        if (ps > res.d) { res = OcHit(ps, select(-1, res.id + 64, res.id >= 0)); }
     }
     return res;
 }
@@ -302,88 +456,266 @@ fn oc_studio_env(d: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
-fn oc_vessels(q: vec2<f32>) -> vec3<f32> {
-    let dv = q;
-    let r = length(dv);
-    let a = atan2(dv.y, dv.x);
-    var art = 0.0;
-    var vein = 0.0;
-    let aa = abs(a);
-    let sg = select(-1.0, 1.0, a >= 0.0);
-    if (aa > 0.20 && aa < 3.02) {
-        let fs = clamp((3.02 - aa) / 2.80, 0.0, 1.0);
-        let base = mix(4.15, 6.55, smoothstep(0.0, 1.0, fs));
-        let wig = 0.15 * sin(aa * 9.0 + sg * 1.3) + 0.06 * sin(aa * 23.0 + sg * 0.4);
-        let ra = base + wig + 0.035 * sin(a * 6.0);
-        let rv = ra + 0.23 + 0.05 * sin(aa * 5.0);
-        let gate_a = smoothstep(0.0, 0.18, fs) * smoothstep(0.0, 0.18, 1.0 - fs);
-        let da = abs(r - ra) * gate_a;
-        let dv2 = abs(r - rv) * gate_a;
-        art = max(art, smoothstep(0.040, 0.014, da));
-        vein = max(vein, smoothstep(0.060, 0.021, dv2));
-        let br = abs(r - (ra + 0.55 + (fs - 0.35) * 0.85));
-        let branch = smoothstep(0.030, 0.008, br) * smoothstep(0.35, 0.55, fs) * smoothstep(0.85, 0.62, fs);
-        art = max(art, branch * 0.75);
-        let br2 = abs(r - (ra - 0.42 - (fs - 0.30) * 0.7));
-        let branch2 = smoothstep(0.026, 0.007, br2) * smoothstep(0.42, 0.58, fs) * smoothstep(0.78, 0.60, fs);
-        vein = max(vein, branch2 * 0.65);
-    }
-    let disc = vec2<f32>(-4.10, 0.20);
-    let d1 = oc_seg2(q, disc, vec2<f32>(-7.6, 4.0));
-    let d2 = oc_seg2(q, disc, vec2<f32>(-7.4, -4.2));
-    let d3 = oc_seg2(q, disc, vec2<f32>(-8.8, 1.1));
-    let d4 = oc_seg2(q, disc, vec2<f32>(-8.2, -1.7));
-    art = max(art, smoothstep(0.048, 0.018, min(d1, d3) + 0.04 * sin(q.y * 4.0)));
-    vein = max(vein, smoothstep(0.072, 0.027, min(d2, d4) + 0.04 * cos(q.x * 4.0)));
-    let dd = q - disc;
-    let dr = length(dd);
-    let da2 = atan2(dd.y, dd.x);
-    let fine = smoothstep(0.024, 0.007, abs(sin(da2 * 7.0)) * dr) * smoothstep(0.55, 1.1, dr) * smoothstep(4.6, 2.8, dr);
-    vein = max(vein, fine * 0.5);
-    let fovea_clear = smoothstep(0.75, 1.45, r);
-    return vec3<f32>(clamp(art * fovea_clear, 0.0, 1.0), clamp(vein * fovea_clear, 0.0, 1.0), 0.0);
+// ---------------------------------------------------------------------------
+// Physically based tissue shading
+// ---------------------------------------------------------------------------
+// Three-light studio (warm key softbox, cool fill, warm rim from behind) + hemisphere ambient +
+// environment reflection. Specular is GGX / Smith-Schlick / Schlick-Fresnel. Living tissue gets:
+//  * subsurface scatter approximated by per-channel wrap lighting (red light bleeds past the
+//    terminator, as in skin, muscle and sclera);
+//  * a wet clear coat (tear film, mucus, serosa) with sharp highlights and softbox reflections;
+//  * an optional grazing "sheen" for fibrous tissue (tendon, dura, nerve fibre layer).
+
+const OC_PI: f32 = 3.14159265;
+const OC_LK: vec3<f32> = vec3<f32>(-0.4587, 0.6382, 0.6183);
+const OC_LF: vec3<f32> = vec3<f32>(0.7230, 0.2566, 0.6414);
+const OC_LR: vec3<f32> = vec3<f32>(0.1509, 0.2516, -0.9560);
+const OC_KEY: vec3<f32> = vec3<f32>(1.32, 1.18, 1.02);
+const OC_FILL: vec3<f32> = vec3<f32>(0.24, 0.33, 0.48);
+const OC_RIM: vec3<f32> = vec3<f32>(0.95, 0.58, 0.36);
+
+struct OcMat {
+    albedo: vec3<f32>,
+    rough: f32,
+    sss: vec3<f32>,
+    wet: f32,
+    f0: f32,
+    sheen: f32,
 }
 
+fn oc_mat(albedo: vec3<f32>, rough: f32, sss: vec3<f32>, wet: f32) -> OcMat {
+    return OcMat(albedo, rough, sss, wet, 0.028, 0.0);
+}
+
+// Surface returned by the per-tissue shader: final = oc_pbr(m) * pbr + extra. Lighting runs at
+// exactly one call site (the PBR evaluation is large and GPU compilers inline every call).
+struct OcSurf {
+    m: OcMat,
+    pbr: f32,
+    extra: vec3<f32>,
+}
+
+fn oc_sp(m: OcMat) -> OcSurf { return OcSurf(m, 1.0, vec3<f32>(0.0)); }
+
+fn oc_se(c: vec3<f32>) -> OcSurf { return OcSurf(oc_mat(vec3<f32>(0.0), 0.5, vec3<f32>(0.0), 0.0), 0.0, c); }
+
+fn oc_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: f32) -> f32 {
+    let nl = max(dot(n, l), 0.0);
+    if (nl <= 0.0) { return 0.0; }
+    let h = normalize(l + v);
+    let nv = max(dot(n, v), 1e-3);
+    let nh = max(dot(n, h), 0.0);
+    let vh = max(dot(v, h), 0.0);
+    let a = max(rough * rough, 0.0025);
+    let a2 = a * a;
+    let dd = nh * nh * (a2 - 1.0) + 1.0;
+    let d = a2 / (OC_PI * dd * dd);
+    let k = (rough + 1.0) * (rough + 1.0) * 0.125;
+    let g = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+    let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    // Multiplied by pi because diffuse below is not divided by pi (irradiance-scaled lights).
+    return min(d * g * f / (4.0 * nv) * OC_PI, 60.0);
+}
+
+// Lambert with per-channel wrap: sss = 0 -> pure Lambert, 1 -> soft wrapped (scattering) falloff.
+fn oc_diffuse(n: vec3<f32>, l: vec3<f32>, sss: vec3<f32>) -> vec3<f32> {
+    let nl = dot(n, l);
+    let lam = max(nl, 0.0);
+    let w = clamp((nl + 0.6) / 1.6, 0.0, 1.0);
+    return mix(vec3<f32>(lam), vec3<f32>(w * w), clamp(sss, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+fn oc_pbr(m: OcMat, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    let nv = clamp(dot(n, v), 0.0, 1.0);
+    let fv = pow(1.0 - nv, 5.0);
+    var diff = oc_diffuse(n, OC_LK, m.sss) * OC_KEY
+        + oc_diffuse(n, OC_LF, m.sss) * OC_FILL
+        + oc_diffuse(n, OC_LR, m.sss) * OC_RIM * 0.85;
+    let hemi = mix(vec3<f32>(0.040, 0.036, 0.040), vec3<f32>(0.15, 0.175, 0.22), n.y * 0.5 + 0.5);
+    diff += hemi + m.sss * vec3<f32>(0.060, 0.016, 0.010);
+    let kd = 1.0 - (m.f0 + (1.0 - m.f0) * fv) * (1.0 - m.rough * 0.6);
+    var col = m.albedo * diff * kd;
+    col += vec3<f32>(oc_ggx(n, v, OC_LK, m.rough, m.f0)) * OC_KEY
+        + vec3<f32>(oc_ggx(n, v, OC_LF, m.rough, m.f0)) * OC_FILL
+        + vec3<f32>(oc_ggx(n, v, OC_LR, m.rough, m.f0)) * OC_RIM;
+    let r = reflect(-v, n);
+    let env = oc_studio_env(r);
+    let env_rough = mix(env, vec3<f32>(0.085, 0.095, 0.115) + env * 0.10, smoothstep(0.12, 0.70, m.rough));
+    let fe = m.f0 + (max(1.0 - m.rough, m.f0) - m.f0) * fv;
+    col += env_rough * fe;
+    if (m.sheen > 0.001) {
+        let g = pow(1.0 - nv, 3.0);
+        col += vec3<f32>(0.95, 0.92, 0.88) * m.sheen * g * (0.18 + 0.55 * max(dot(n, OC_LK), 0.0));
+    }
+    if (m.wet > 0.001) {
+        let fc = 0.02 + 0.98 * fv;
+        let coat = vec3<f32>(oc_ggx(n, v, OC_LK, 0.10, 0.02)) * OC_KEY
+            + vec3<f32>(oc_ggx(n, v, OC_LR, 0.12, 0.02)) * OC_RIM
+            + vec3<f32>(oc_ggx(n, v, OC_LF, 0.12, 0.02)) * OC_FILL;
+        col = col * (1.0 - fc * m.wet * 0.55) + (coat + env * fc) * m.wet;
+    }
+    return col;
+}
+
+// Blood vessel wall: arteries scarlet with a translucent wall, veins dark venous purple.
+fn oc_blood(artery: bool, shade: f32) -> OcMat {
+    let alb = select(vec3<f32>(0.20, 0.028, 0.070), vec3<f32>(0.58, 0.040, 0.032), artery) * shade;
+    let sss = select(vec3<f32>(0.75, 0.22, 0.38), vec3<f32>(1.0, 0.30, 0.20), artery);
+    return OcMat(alb, select(0.30, 0.24, artery), sss, 0.95, 0.03, 0.0);
+}
+
+// Legacy entry point kept for simple materials: maps (spec, shininess) onto the PBR model.
+fn oc_light(albedo: vec3<f32>, spec: f32, shin: f32) -> OcMat {
+    let rough = clamp(2.2 / sqrt(max(shin, 1.0)), 0.22, 0.85);
+    return OcMat(albedo, rough, vec3<f32>(0.55, 0.25, 0.20), clamp(spec * 0.9, 0.0, 1.0), 0.03, 0.0);
+}
+
+// Normalised distance (distance / local half-width) to a tapering vessel segment.
+fn oc_vseg(q: vec2<f32>, a: vec2<f32>, b: vec2<f32>, wa: f32, wb: f32) -> f32 {
+    let pa = q - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+    return length(pa - ba * h) / max(mix(wa, wb, h), 0.012);
+}
+
+fn oc_vc5(q: vec2<f32>, p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, p3: vec2<f32>, p4: vec2<f32>, w0: f32, w4: f32) -> f32 {
+    let dw = (w4 - w0) * 0.25;
+    var d = oc_vseg(q, p0, p1, w0, w0 + dw);
+    d = min(d, oc_vseg(q, p1, p2, w0 + dw, w0 + 2.0 * dw));
+    d = min(d, oc_vseg(q, p2, p3, w0 + 2.0 * dw, w0 + 3.0 * dw));
+    return min(d, oc_vseg(q, p3, p4, w0 + 3.0 * dw, w4));
+}
+
+fn oc_vc3(q: vec2<f32>, p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, w0: f32, w2: f32) -> f32 {
+    let wm = 0.5 * (w0 + w2);
+    return min(oc_vseg(q, p0, p1, w0, wm), oc_vseg(q, p1, p2, wm, w2));
+}
+
+// Retinal vessel tree of a right eye in fundus coordinates (mm, fovea at the origin, disc at
+// (-4.10, 0.20), temporal = +X). Superior/inferior temporal arcades curve around the macula,
+// nasal branches radiate from the disc, small macular twigs stop at the foveal avascular zone and
+// temporal branches meet but do not cross the horizontal raphe. Arteries are narrower and
+// straighter (A:V calibre ~2:3) with a central light reflex; veins wider, darker, more tortuous.
+// Returns (artery coverage, vein coverage, artery reflex, vein reflex).
+fn oc_vessels(q: vec2<f32>) -> vec4<f32> {
+    if (dot(q, q) > 132.0) { return vec4<f32>(0.0); }
+    let qa = q + 0.038 * vec2<f32>(sin(q.y * 7.3 + 0.7) + 0.5 * sin(q.y * 17.0 + 1.3), sin(q.x * 6.1 + 1.9) + 0.5 * sin(q.x * 15.3 + 0.4));
+    let qv = q + 0.055 * vec2<f32>(sin(q.y * 6.1 + 2.1) + 0.6 * sin(q.y * 14.0 + 0.2), sin(q.x * 5.3 + 0.3) + 0.6 * sin(q.x * 13.1 + 2.6));
+    // ---- arteries
+    var a = oc_vc5(qa, vec2<f32>(-3.98, 0.30), vec2<f32>(-3.55, 1.25), vec2<f32>(-2.55, 2.35), vec2<f32>(-1.00, 3.05), vec2<f32>(0.90, 3.30), 0.060, 0.047);
+    a = min(a, oc_vc5(qa, vec2<f32>(0.90, 3.30), vec2<f32>(2.90, 3.10), vec2<f32>(4.90, 2.75), vec2<f32>(7.00, 2.55), vec2<f32>(9.20, 2.60), 0.047, 0.026));
+    a = min(a, oc_vc5(qa, vec2<f32>(-3.98, 0.10), vec2<f32>(-3.50, -0.95), vec2<f32>(-2.45, -2.05), vec2<f32>(-0.90, -2.80), vec2<f32>(1.00, -3.10), 0.060, 0.047));
+    a = min(a, oc_vc5(qa, vec2<f32>(1.00, -3.10), vec2<f32>(3.00, -2.95), vec2<f32>(5.00, -2.70), vec2<f32>(7.10, -2.65), vec2<f32>(9.20, -2.85), 0.047, 0.026));
+    a = min(a, oc_vc5(qa, vec2<f32>(-4.15, 0.32), vec2<f32>(-4.70, 1.30), vec2<f32>(-5.80, 2.50), vec2<f32>(-7.20, 3.50), vec2<f32>(-9.00, 4.40), 0.050, 0.026));
+    a = min(a, oc_vc5(qa, vec2<f32>(-4.15, 0.10), vec2<f32>(-4.75, -0.85), vec2<f32>(-5.90, -1.95), vec2<f32>(-7.30, -2.90), vec2<f32>(-9.10, -3.70), 0.050, 0.026));
+    a = min(a, oc_vc3(qa, vec2<f32>(-4.30, 0.22), vec2<f32>(-6.40, 0.38), vec2<f32>(-9.20, 0.45), 0.036, 0.020));
+    // macular twigs (stop at the foveal avascular zone) and papillomacular branch
+    a = min(a, oc_vc3(qa, vec2<f32>(-1.00, 3.05), vec2<f32>(-0.60, 2.00), vec2<f32>(-0.35, 1.05), 0.026, 0.013));
+    a = min(a, oc_vc3(qa, vec2<f32>(0.90, 3.30), vec2<f32>(0.95, 2.20), vec2<f32>(0.65, 1.00), 0.026, 0.013));
+    a = min(a, oc_vc3(qa, vec2<f32>(-0.90, -2.80), vec2<f32>(-0.55, -1.80), vec2<f32>(-0.30, -0.95), 0.026, 0.013));
+    a = min(a, oc_vc3(qa, vec2<f32>(3.00, -2.95), vec2<f32>(2.30, -2.00), vec2<f32>(1.30, -1.15), 0.026, 0.013));
+    a = min(a, oc_vc3(qa, vec2<f32>(-3.35, 0.10), vec2<f32>(-2.30, -0.20), vec2<f32>(-1.10, -0.30), 0.020, 0.012));
+    // temporal raphe branches and peripheral branches
+    a = min(a, oc_vc3(qa, vec2<f32>(4.90, 2.75), vec2<f32>(5.60, 1.60), vec2<f32>(6.40, 0.55), 0.030, 0.014));
+    a = min(a, oc_vc3(qa, vec2<f32>(5.00, -2.70), vec2<f32>(5.70, -1.50), vec2<f32>(6.50, -0.50), 0.030, 0.014));
+    a = min(a, oc_vc5(qa, vec2<f32>(2.90, 3.10), vec2<f32>(3.50, 4.60), vec2<f32>(4.00, 6.40), vec2<f32>(4.30, 8.20), vec2<f32>(4.40, 9.80), 0.034, 0.018));
+    a = min(a, oc_vc5(qa, vec2<f32>(3.00, -2.95), vec2<f32>(3.60, -4.60), vec2<f32>(4.10, -6.40), vec2<f32>(4.50, -8.20), vec2<f32>(4.60, -9.80), 0.034, 0.018));
+    a = min(a, oc_vc3(qa, vec2<f32>(-5.80, 2.50), vec2<f32>(-5.60, 4.30), vec2<f32>(-5.30, 6.30), 0.030, 0.016));
+    // ---- veins
+    var v = oc_vc5(qv, vec2<f32>(-4.05, 0.35), vec2<f32>(-3.75, 1.45), vec2<f32>(-2.75, 2.65), vec2<f32>(-1.10, 3.45), vec2<f32>(0.80, 3.75), 0.085, 0.068);
+    v = min(v, oc_vc5(qv, vec2<f32>(0.80, 3.75), vec2<f32>(2.90, 3.60), vec2<f32>(5.00, 3.30), vec2<f32>(7.10, 3.25), vec2<f32>(9.30, 3.45), 0.068, 0.036));
+    v = min(v, oc_vc5(qv, vec2<f32>(-4.05, 0.05), vec2<f32>(-3.70, -1.15), vec2<f32>(-2.70, -2.40), vec2<f32>(-1.00, -3.25), vec2<f32>(0.90, -3.60), 0.085, 0.068));
+    v = min(v, oc_vc5(qv, vec2<f32>(0.90, -3.60), vec2<f32>(3.00, -3.50), vec2<f32>(5.10, -3.25), vec2<f32>(7.20, -3.30), vec2<f32>(9.30, -3.55), 0.068, 0.036));
+    v = min(v, oc_vc5(qv, vec2<f32>(-4.20, 0.30), vec2<f32>(-4.95, 1.15), vec2<f32>(-6.10, 2.15), vec2<f32>(-7.60, 3.05), vec2<f32>(-9.40, 3.90), 0.070, 0.034));
+    v = min(v, oc_vc5(qv, vec2<f32>(-4.22, 0.08), vec2<f32>(-5.00, -0.65), vec2<f32>(-6.20, -1.60), vec2<f32>(-7.70, -2.45), vec2<f32>(-9.50, -3.20), 0.070, 0.034));
+    v = min(v, oc_vc3(qv, vec2<f32>(-4.32, 0.15), vec2<f32>(-6.60, -0.10), vec2<f32>(-9.40, -0.10), 0.048, 0.026));
+    v = min(v, oc_vc3(qv, vec2<f32>(2.90, 3.60), vec2<f32>(2.20, 2.40), vec2<f32>(1.25, 1.25), 0.034, 0.017));
+    v = min(v, oc_vc3(qv, vec2<f32>(-1.10, 3.45), vec2<f32>(-1.30, 2.20), vec2<f32>(-0.85, 1.10), 0.032, 0.016));
+    v = min(v, oc_vc3(qv, vec2<f32>(0.90, -3.60), vec2<f32>(1.10, -2.30), vec2<f32>(0.70, -1.05), 0.034, 0.017));
+    v = min(v, oc_vc3(qv, vec2<f32>(-1.00, -3.25), vec2<f32>(-1.35, -2.05), vec2<f32>(-0.95, -0.95), 0.032, 0.016));
+    v = min(v, oc_vc3(qv, vec2<f32>(7.10, 3.25), vec2<f32>(7.60, 1.80), vec2<f32>(8.30, 0.60), 0.040, 0.020));
+    v = min(v, oc_vc3(qv, vec2<f32>(7.20, -3.30), vec2<f32>(7.80, -1.90), vec2<f32>(8.50, -0.70), 0.040, 0.020));
+    v = min(v, oc_vc5(qv, vec2<f32>(0.80, 3.75), vec2<f32>(1.00, 5.40), vec2<f32>(1.40, 7.20), vec2<f32>(1.60, 8.80), vec2<f32>(1.70, 10.2), 0.046, 0.024));
+    v = min(v, oc_vc5(qv, vec2<f32>(0.90, -3.60), vec2<f32>(1.00, -5.30), vec2<f32>(1.30, -7.10), vec2<f32>(1.50, -8.80), vec2<f32>(1.60, -10.2), 0.046, 0.024));
+    v = min(v, oc_vc3(qv, vec2<f32>(-6.20, -1.60), vec2<f32>(-6.00, -3.60), vec2<f32>(-5.70, -5.80), 0.040, 0.020));
+    v = min(v, oc_vc3(qv, vec2<f32>(5.00, 3.30), vec2<f32>(5.90, 5.10), vec2<f32>(6.80, 7.00), 0.040, 0.020));
+    // Coverage with a soft, slightly anti-aliased wall; reflex stripe along the axis.
+    let fc = smoothstep(0.32, 0.62, length(q));
+    let art = (1.0 - smoothstep(0.78, 1.06, a)) * fc;
+    let vein = (1.0 - smoothstep(0.80, 1.08, v)) * fc;
+    let ar = exp(-pow(a / 0.26, 2.0)) * fc;
+    let vr = exp(-pow(v / 0.20, 2.0)) * fc;
+    return vec4<f32>(art, vein, ar, vr);
+}
+
+// Fundus albedo (also used for the inner retina in the 3D cutaway). Layers from back to front:
+// choroid + RPE (orange-red, granular, tessellated toward the periphery), macular pigment and
+// foveal pit with reflexes, nerve-fibre-layer striations, optic disc (rim, pale cup with lamina
+// cribrosa pores, scleral ring, temporal pigment crescent), then the vessel tree on top.
 fn oc_retina_color(q: vec2<f32>, time: f32, scen: i32, tenv: f32) -> vec3<f32> {
-    let vr = oc_vessels(q);
-    let v = vec3<f32>(
-        select(0.0, vr.x, oc_vis(19)),
-        select(0.0, vr.y, oc_vis(20)),
-        0.0
-    );
     let retina_vis = oc_vis(12);
     let mac_vis = oc_vis(13);
     let fovea_vis = oc_vis(14);
     let disc_vis = oc_vis(17);
     let fovd = length(q);
-    let disc = length(q - vec2<f32>(-4.10, 0.20));
-    let th = atan2(q.y, q.x);
-    var base = mix(vec3<f32>(0.47, 0.165, 0.068), vec3<f32>(0.30, 0.095, 0.040), smoothstep(1.6, 7.2, fovd));
-    let mottle = 0.5 + 0.5 * sin(q.x * 2.7 + sin(q.y * 2.1) * 1.7) * sin(q.y * 2.9 + sin(q.x * 1.8) * 1.5);
-    base *= 0.88 + 0.20 * mottle;
-    let bands = abs(sin(th * 11.0 + sin(fovd * 1.5) * 0.9 + 0.6 * sin(th * 4.0)));
-    base *= 1.0 - 0.085 * smoothstep(3.0, 7.0, fovd) * smoothstep(0.55, 0.95, bands);
-    let mac = (1.0 - smoothstep(2.1, 3.35, fovd)) * select(0.0, 1.0, mac_vis);
-    base = mix(base, vec3<f32>(0.26, 0.078, 0.040), mac * 0.50);
-    let fov = (1.0 - smoothstep(0.42, 0.86, fovd)) * select(0.0, 1.0, fovea_vis);
-    base = mix(base, vec3<f32>(0.115, 0.030, 0.018), fov * 0.92);
-    base += vec3<f32>(1.0, 0.62, 0.36) * exp(-pow(fovd / 0.13, 2.0)) * 0.35;
-    base = mix(base, vec3<f32>(0.76, 0.13, 0.075), v.x * 0.86);
-    base = mix(base, vec3<f32>(0.22, 0.075, 0.11), v.y * 0.82);
-    base += vec3<f32>(0.46, 0.22, 0.11) * pow(v.x, 4.0) * 0.30;
-    if (!retina_vis) { base = vec3<f32>(0.008, 0.010, 0.014); }
-    let disc_mask = (1.0 - smoothstep(0.74, 0.90, disc)) * select(0.0, 1.0, disc_vis);
     let dq = q - vec2<f32>(-4.10, 0.20);
-    let dl = length(dq);
-    let dang = atan2(dq.y, dq.x);
-    let cup = 1.0 - smoothstep(0.22, 0.46, dl);
-    var disc_col = mix(vec3<f32>(0.86, 0.53, 0.29), vec3<f32>(0.70, 0.33, 0.155), smoothstep(0.28, 0.88, dl));
-    disc_col = mix(disc_col, vec3<f32>(0.95, 0.77, 0.49), cup * 0.52);
-    disc_col *= 0.94 + 0.08 * sin(dang * 6.0 + dl * 5.0 + 0.5);
-    let rad_v = smoothstep(0.065, 0.020, abs(sin(dang * 4.0 + 0.3)) * max(dl - 0.28, 0.0)) * smoothstep(0.30, 0.55, dl);
-    disc_col = mix(disc_col, vec3<f32>(0.78, 0.10, 0.055), rad_v * 0.85 * (1.0 - smoothstep(0.75, 0.95, dl)));
+    let disc = length(dq);
+    var base = mix(vec3<f32>(0.50, 0.170, 0.068), vec3<f32>(0.33, 0.098, 0.042), smoothstep(1.6, 8.5, fovd));
+    base *= 0.92 + 0.16 * oc_fbm2(q * 0.85 + vec2<f32>(3.0, 1.0));
+    base *= 0.94 + 0.12 * oc_noise2(q * 6.5);
+    // Choroidal tessellation: orange choroidal vessels between darker pigmented interstitium.
+    let tw = q * 0.78 + vec2<f32>(oc_noise2(q * 0.45 + vec2<f32>(1.3, 4.1)), oc_noise2(q * 0.45 + vec2<f32>(7.7, 2.2))) * 1.5;
+    let cv = 1.0 - smoothstep(0.04, 0.17, abs(oc_noise2(tw)));
+    let tess = 0.25 + 0.75 * smoothstep(3.5, 9.0, fovd);
+    base = mix(base, base * vec3<f32>(0.66, 0.58, 0.64), (1.0 - cv) * tess * 0.38);
+    base += vec3<f32>(0.085, 0.022, 0.0) * cv * tess;
+    let mac = (1.0 - smoothstep(1.8, 3.2, fovd)) * select(0.0, 1.0, mac_vis);
+    base = mix(base, vec3<f32>(0.24, 0.070, 0.035), mac * 0.50);
+    let fov = (1.0 - smoothstep(0.35, 0.85, fovd)) * select(0.0, 1.0, fovea_vis);
+    base = mix(base, vec3<f32>(0.100, 0.027, 0.016), fov * 0.90);
+    base += vec3<f32>(1.0, 0.72, 0.46) * exp(-pow(fovd / 0.09, 2.0)) * 0.50;
+    base += vec3<f32>(0.55, 0.48, 0.42) * exp(-pow((fovd - 2.10) / 0.09, 2.0)) * 0.05 * (0.6 + 0.8 * oc_noise2(q * 3.0));
+    // Nerve fibre layer: fine bright striations radiating from the disc, strongest along arcades.
+    let ang_d = atan2(dq.y, dq.x);
+    let nfl_w = exp(-pow(max(disc - 0.8, 0.0) / 2.6, 2.0)) * (0.30 + 0.70 * smoothstep(0.6, 2.4, abs(q.y - 0.2)));
+    let stria = 0.5 + 0.5 * sin(ang_d * 160.0 + oc_noise2(q * 1.8) * 5.0);
+    base += vec3<f32>(0.20, 0.17, 0.15) * stria * nfl_w * 0.09;
+    if (!retina_vis) { base = vec3<f32>(0.008, 0.010, 0.014); }
+
+    // Optic disc: rim, cup (slightly temporal), lamina pores, scleral ring, pigment crescent.
+    let disc_mask = (1.0 - smoothstep(0.76, 0.90, disc)) * select(0.0, 1.0, disc_vis);
+    let cq = (dq - vec2<f32>(0.10, 0.0)) / vec2<f32>(1.0, 1.15);
+    let cl = length(cq);
+    let cup = 1.0 - smoothstep(0.22, 0.40, cl);
+    var disc_col = mix(vec3<f32>(0.88, 0.50, 0.29), vec3<f32>(0.70, 0.30, 0.15), smoothstep(0.35, 0.86, disc));
+    disc_col *= 0.94 + 0.10 * oc_noise2(dq * 9.0);
+    disc_col = mix(disc_col, vec3<f32>(0.96, 0.84, 0.62), cup * 0.78);
+    let pores = smoothstep(0.10, 0.30, oc_noise2(dq * 16.0 + vec2<f32>(2.0, 5.0)));
+    disc_col = mix(disc_col, vec3<f32>(0.62, 0.50, 0.42), pores * cup * 0.35);
     base = mix(base, disc_col, disc_mask);
-    base *= 1.0 - 0.32 * smoothstep(0.06, 0.28, abs(disc - 0.82)) * disc_mask;
+    if (disc_vis) {
+        let ring = exp(-pow((disc - 0.85) / 0.035, 2.0));
+        base = mix(base, vec3<f32>(0.86, 0.74, 0.58), ring * 0.35);
+        let cres = exp(-pow((disc - 0.95) / 0.07, 2.0)) * smoothstep(0.1, 0.9, dq.x / max(disc, 1e-3));
+        base *= 1.0 - 0.45 * cres;
+    }
+
+    // Vessels on top (they run over the disc rim and the cup edge). Skipped in the interactive draft.
+    var vr = vec4<f32>(0.0);
+    if (u(18u) > -0.5) { vr = oc_vessels(q); }
+    let a_on = select(0.0, 1.0, oc_vis(19));
+    let v_on = select(0.0, 1.0, oc_vis(20));
+    let va = vr.y * v_on;
+    base = mix(base, vec3<f32>(0.19, 0.030, 0.036) * (0.80 + 0.20 * vr.w), va * 0.94);
+    base += vec3<f32>(0.40, 0.22, 0.20) * vr.w * va * 0.10;
+    let aa = vr.x * a_on;
+    base = mix(base, vec3<f32>(0.60, 0.095, 0.042) * (0.82 + 0.18 * vr.z), aa * 0.94);
+    base += vec3<f32>(1.0, 0.74, 0.54) * vr.z * aa * 0.34;
+    let sel = i32(u(15u));
+    let hov = i32(u(16u));
+    if (sel == 19 || hov == 19) { base += select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), sel == 19) * vr.x * 0.75; }
+    if (sel == 20 || hov == 20) { base += select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), sel == 20) * vr.y * 0.75; }
+    let v = vec2<f32>(aa, va);
 
     if (retina_vis && scen >= 0) {
         if (scen == 1) {
@@ -436,46 +768,34 @@ fn oc_retina_color(q: vec2<f32>, time: f32, scen: i32, tenv: f32) -> vec3<f32> {
 // Shading
 // ---------------------------------------------------------------------------
 
-fn oc_light(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, spec: f32, shin: f32) -> vec3<f32> {
-    let lk = normalize(vec3<f32>(-0.46, 0.64, 0.62));
-    let lf = normalize(vec3<f32>(0.62, 0.22, 0.55));
-    let lr = normalize(vec3<f32>(0.15, 0.25, -0.95));
-    let ao = mix(0.72, 1.0, smoothstep(-0.65, 0.55, n.y));
-    let ndl = max(dot(n, lk), 0.0);
-    let fill = max(dot(n, lf), 0.0);
-    let rim = pow(max(dot(n, lr), 0.0), 2.0) * max(0.0, 1.0 - abs(n.z));
-    var col = albedo * (vec3<f32>(0.16, 0.19, 0.24) * ao + vec3<f32>(1.20, 1.08, 0.94) * ndl + vec3<f32>(0.22, 0.32, 0.46) * fill);
-    col += vec3<f32>(0.95, 0.52, 0.28) * rim * (0.25 + 0.20 * ao);
-    let hk = normalize(lk + v);
-    let hf = normalize(lf + v);
-    let sp = pow(max(dot(n, hk), 0.0), shin) + 0.35 * pow(max(dot(n, hf), 0.0), shin * 0.7);
-    col += vec3<f32>(1.0, 0.93, 0.84) * sp * spec;
-    let fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
-    col += oc_studio_env(reflect(-v, n)) * fres * (0.35 + 0.65 * spec);
-    return col;
-}
 
-// Procedural conjunctival / episcleral microvasculature on the anterior sclera.
-// Returns (fine arterial branches, larger episcleral veins). It is a stylised vessel network, not
-// a patient-specific angiography map.
+// Procedural conjunctival / episcleral microvasculature on the anterior sclera, built from
+// zero-crossings of domain-warped 3D gradient noise in a (periodic azimuth, meridional arc)
+// frame, so vessels meander, branch and run mostly from the fornix toward the limbus, ending in
+// the limbal arcades/palisades. Returns (fine arterioles, larger episcleral veins). Stylised —
+// not a patient-specific angiogram.
 fn oc_sclera_vessels(p: vec3<f32>) -> vec2<f32> {
     let z = p.z;
-    let front = smoothstep(9.90, 8.35, z) * smoothstep(-0.8, 1.4, z);
+    // Conjunctival / episcleral vessels end at the fornix (~8-10 mm behind the limbus).
+    let front = smoothstep(9.95, 8.75, z) * smoothstep(-0.5, 4.0, z);
     if (front <= 0.001) { return vec2<f32>(0.0, 0.0); }
-    let a = atan2(p.y, p.x);
-    // Low-frequency swirl bends the radial ridges so they read as branching vessels rather than spokes.
-    let w1 = sin(a * 4.0 + z * 0.55) * 0.8 + sin(a * 9.0 - z * 0.35) * 0.35;
-    let r1 = sin(a * 19.0 + w1 * 2.3 + z * 1.15 + 1.1 * sin(z * 1.7 + a * 5.0));
-    let r2 = sin(a * 31.0 - w1 * 1.8 + z * 1.9 + 1.7 * sin(a * 8.0 + z * 0.7));
-    let r3 = sin(a * 53.0 + 2.0 * sin(a * 13.0 - z * 1.3) + z * 2.8);
-    let seg1 = smoothstep(0.22, 0.74, 0.5 + 0.5 * sin(a * 3.0 + z * 0.8 + 0.7));
-    let seg2 = smoothstep(0.30, 0.80, 0.5 + 0.5 * sin(a * 5.0 - z * 0.9 + 1.9));
-    let fine = smoothstep(0.958, 0.994, r1) * seg1 * (0.55 + 0.45 * sin(a * 7.0 + z * 1.2))
-             + 0.62 * smoothstep(0.966, 0.997, r2) * seg2
-             + 0.28 * smoothstep(0.980, 0.998, r3);
-    let v1 = sin(a * 12.0 + 1.4 * sin(a * 4.0 + z * 0.7) + z * 0.55);
-    let v2 = sin(a * 6.0 - z * 0.45 + 1.1 * sin(a * 3.0));
-    let vein = smoothstep(0.952, 0.992, v1) * smoothstep(0.15, 0.72, 0.5 + 0.5 * v2);
+    let rho = max(length(p.xy), 1e-3);
+    let ca = p.xy / rho;
+    let mer = atan2(rho, z) * 11.9;
+    let pp = vec3<f32>(ca * 9.5, mer * 0.42);
+    let warp = vec3<f32>(oc_noise3(pp * 0.45 + vec3<f32>(7.1, 0.0, 1.0)), oc_noise3(pp * 0.45 + vec3<f32>(2.3, 5.0, 0.0)), 0.0) * 1.7;
+    let n1 = oc_noise3(pp * 0.55 + warp);
+    let gate1 = smoothstep(-0.12, 0.22, oc_noise3(pp * 0.22 + vec3<f32>(11.0, 3.0, 2.0)));
+    let vein = (1.0 - smoothstep(0.030, 0.070, abs(n1))) * gate1;
+    let n2 = oc_noise3(pp * 1.30 + warp * 1.8 + vec3<f32>(5.0, 1.0, 3.0));
+    let gate2 = smoothstep(-0.05, 0.30, oc_noise3(pp * 0.40 + vec3<f32>(1.0, 8.0, 4.0)));
+    var fine = (1.0 - smoothstep(0.018, 0.045, abs(n2))) * gate2;
+    let n3 = oc_noise3(pp * 2.6 + warp * 2.2 + vec3<f32>(9.0, 4.0, 7.0));
+    fine = max(fine, (1.0 - smoothstep(0.015, 0.035, abs(n3))) * gate2 * 0.55);
+    // Limbal palisades / arcade: short radial loops just behind the limbus.
+    let ang = atan2(p.y, p.x);
+    let pal = smoothstep(0.80, 0.97, sin(ang * 90.0 + 2.0 * oc_noise3(p * 1.4))) * exp(-pow((z - 9.35) / 0.32, 2.0));
+    fine = max(fine, pal * 0.55);
     return vec2<f32>(clamp(fine * front, 0.0, 1.0), clamp(vein * front, 0.0, 1.0));
 }
 
@@ -507,7 +827,7 @@ fn oc_classify(id: i32, p: vec3<f32>) -> i32 {
     return id;
 }
 
-fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
+fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd: vec3<f32>, rc_in: vec3<f32>) -> OcSurf {
     let time = u(1u);
     let view_mode = i32(u(9u) + 0.5);
     let ex = clamp(u(11u), 0.0, 1.0);
@@ -520,30 +840,27 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
     var shin = 42.0;
 
     if (id == 0) {
-        // Sclera: slightly translucent warm white with subtle mottling, a blue-grey limbal
-        // transition and a procedural conjunctival/episcleral vessel network.
+        // Sclera: dense collagen (white, slightly translucent) under a wet conjunctiva. Thin
+        // anterior sclera lets the uvea show as a faint blue-grey; posterior sclera is creamier.
         let rho = length(p.xy);
-        let mott = 0.5 + 0.5 * sin(p.x * 1.7 + sin(p.y * 1.3 + p.z * 0.4) * 1.4) * cos(p.y * 2.2 + p.z * 0.6);
-        var col = mix(vec3<f32>(0.76, 0.705, 0.64), vec3<f32>(0.885, 0.835, 0.78), 0.50 + 0.28 * mott);
-        let limb_zone = smoothstep(5.2, 8.8, p.z) * smoothstep(3.6, 6.1, rho);
-        col = mix(col, vec3<f32>(0.60, 0.56, 0.51), limb_zone * 0.22);
-        let limbus_flush = smoothstep(7.0, 9.3, p.z) * smoothstep(4.3, 5.9, rho) * (0.45 + 0.45 * mott);
-        col = mix(col, vec3<f32>(0.70, 0.51, 0.47), limbus_flush * 0.26);
+        let mott = oc_fbm3(p * 0.55);
+        var alb = vec3<f32>(0.80, 0.758, 0.705) * (1.0 + 0.12 * mott + 0.035 * oc_noise3(p * 3.3));
+        let thin = smoothstep(4.0, 8.8, p.z) * smoothstep(3.6, 6.2, rho);
+        alb = mix(alb, vec3<f32>(0.62, 0.64, 0.68), thin * 0.18);
+        alb = mix(alb, vec3<f32>(0.80, 0.70, 0.58), smoothstep(2.0, -9.0, p.z) * 0.25);
+        let limbus_flush = smoothstep(7.4, 9.4, p.z) * smoothstep(4.3, 5.9, rho) * (0.55 + 0.45 * mott);
+        alb = mix(alb, vec3<f32>(0.72, 0.50, 0.46), limbus_flush * 0.22);
         let limbal_dark = smoothstep(8.4, 10.0, p.z) * smoothstep(4.4, 6.0, rho);
-        col = mix(col, vec3<f32>(0.30, 0.31, 0.32), limbal_dark * 0.62);
+        alb = mix(alb, vec3<f32>(0.30, 0.31, 0.32), limbal_dark * 0.55);
         let ve = oc_sclera_vessels(p);
         if (oc_vis(24)) {
-            let pulse = 0.74 + 0.26 * sin(time * 1.4 + p.x * 0.7 + p.y * 0.5);
-            col = mix(col, vec3<f32>(0.68, 0.19, 0.16), ve.x * (0.46 + 0.18 * pulse));
-            col = mix(col, vec3<f32>(0.42, 0.13, 0.17), ve.y * 0.56 * pulse);
+            let pulse = 0.90 + 0.10 * sin(time * 6.3 + p.x * 0.7 + p.y * 0.5);
+            alb = mix(alb, vec3<f32>(0.30, 0.035, 0.060), ve.y * 0.78);
+            alb = mix(alb, vec3<f32>(0.62, 0.065, 0.045) * pulse, ve.x * 0.82);
         }
-        var lit = oc_light(col, n, v, 0.42, 64.0);
-        // Warm subsurface-like wrap makes the sclera read as living tissue instead of painted plastic.
-        let kwrap = dot(n, normalize(vec3<f32>(-0.46, 0.64, 0.62))) * 0.5 + 0.5;
-        lit += col * vec3<f32>(0.30, 0.13, 0.085) * pow(clamp(kwrap, 0.0, 1.0), 2.2) * 0.24;
-        lit *= 1.0 - 0.34 * limbal_dark;
-        let limbal_gloss = smoothstep(8.8, 9.95, p.z) * smoothstep(4.7, 6.0, rho);
-        lit += oc_studio_env(reflect(-v, n)) * limbal_gloss * 0.035;
+        let mat0 = OcMat(alb, 0.42, vec3<f32>(0.62, 0.30, 0.22), 0.85, 0.028, 0.0);
+        let w0 = 1.0 - 0.30 * limbal_dark;
+        var lit = vec3<f32>(0.0);
         let hov = i32(u(16u));
         let sel = i32(u(15u));
         let vmask = max(ve.x, ve.y);
@@ -555,36 +872,32 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
             let edge = smoothstep(8.9, 10.0, p.z);
             lit += vec3<f32>(0.10, 0.62, 0.74) * edge * 0.22;
         }
-        return lit;
+        return OcSurf(mat0, w0, lit);
     }
     if (id == 16) {
-        let q = p.xy;
-        let vs = 0.5 + 0.5 * sin(q.x * 3.8 + sin(q.y * 2.7) * 1.8) * cos(q.y * 3.6 + sin(q.x * 2.2));
-        col = mix(vec3<f32>(0.20, 0.035, 0.03), vec3<f32>(0.42, 0.08, 0.055), vs);
-        return oc_sel_accent(id, n, v, oc_light(col, n, v, 0.25, 18.0));
+        // Choroid: dense vascular bed — large choroidal veins converging toward the vortex
+        // ampullae, dark melanocyte pigment between them.
+        let rho = max(length(p.xy), 1e-3);
+        let pp = vec3<f32>(p.xy / rho * 7.0, atan2(rho, p.z) * 11.1 * 0.5);
+        let n1 = oc_noise3(pp * 0.65 + vec3<f32>(oc_noise3(pp * 0.3), 0.0, 0.0) * 1.3);
+        let vess = 1.0 - smoothstep(0.05, 0.16, abs(n1));
+        let mel = oc_fbm3(p * 1.3);
+        var alb = mix(vec3<f32>(0.11, 0.022, 0.020), vec3<f32>(0.40, 0.050, 0.040), vess);
+        alb *= 0.82 + 0.36 * mel;
+        return oc_sp(oc_mat(alb, 0.42, vec3<f32>(0.95, 0.35, 0.30), 0.45));
     }
     if (id == 15) {
-        col = vec3<f32>(0.10, 0.045, 0.03) * (0.8 + 0.3 * sin(p.x * 9.0 + p.y * 8.0));
-        return oc_sel_accent(id, n, v, oc_light(col, n, v, 0.2, 20.0));
+        // RPE: single layer of melanin-laden hexagonal cells — near-black brown, fine granularity.
+        let alb = vec3<f32>(0.070, 0.036, 0.026) * (0.80 + 0.40 * oc_noise3(p * 7.0) + 0.15 * oc_noise3(p * 19.0));
+        return oc_sp(oc_mat(alb, 0.40, vec3<f32>(0.5, 0.25, 0.2), 0.35));
     }
     if (id == 12 || id == 13 || id == 14) {
-        let rq = vec2<f32>(p.x, p.y);
-        var rc = oc_retina_color(rq, time, scen, tenv);
+        var rc = rc_in;
         if (id == 14) { rc = mix(rc, vec3<f32>(0.10, 0.025, 0.015), 0.35); }
         if (id == 13) { rc = mix(rc, vec3<f32>(0.34, 0.12, 0.05), 0.18); }
-        let ndv = clamp(dot(n, v), 0.0, 1.0);
-        let sheen = pow(1.0 - ndv, 3.0) * 0.35;
-        var lit = rc * (0.82 + 0.28 * ndv) + oc_studio_env(reflect(-v, n)) * sheen * 0.25;
-        if (view_mode != 1) {
-            let lk = normalize(vec3<f32>(-0.46, 0.64, 0.62));
-            lit += rc * max(dot(n, lk), 0.0) * 0.35;
-        }
-        let hv = oc_vessels(rq);
-        let vs = i32(u(15u));
-        let vh = i32(u(16u));
-        if (vs == 19 || vh == 19) { lit += select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), vs == 19) * hv.x * 0.75; }
-        if (vs == 20 || vh == 20) { lit += select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), vs == 20) * hv.y * 0.75; }
-        return oc_sel_accent(id, n, v, lit);
+        // Inner limiting membrane is glassy: wet clear coat over the fundus albedo.
+        let kf = select(0.35, 0.85, view_mode == 1);
+        return OcSurf(oc_mat(rc, 0.40, vec3<f32>(0.85, 0.35, 0.25), 0.55), 1.0 - kf, rc * 0.95 * kf);
     }
     if (id == 3) {
         // Corneoscleral limbus: a translucent grey-brown transition ring rather than a bright torus.
@@ -592,7 +905,7 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
         let grain = 0.5 + 0.5 * sin(ang * 24.0 + 0.8 * sin(ang * 5.0));
         let col = mix(vec3<f32>(0.235, 0.195, 0.18), vec3<f32>(0.34, 0.285, 0.255), grain * 0.60);
         let soft = 0.78 + 0.22 * clamp(dot(n, normalize(vec3<f32>(-0.46, 0.64, 0.62))), 0.0, 1.0);
-        return oc_sel_accent(id, n, v, col * soft);
+        return oc_se(col * soft);
     }
     if (id == 5) {
         // Iris: hazel-brown stroma with a scalloped collarette, radial fibres, crypts and a dark
@@ -640,16 +953,26 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
             let rim = exp(-pow((rho - rp) / 0.22, 2.0));
             lit += vec3<f32>(0.95, 0.62, 0.25) * rim * 0.8;
         }
-        return oc_sel_accent(id, n, v, lit);
+        return oc_se(lit);
     }
     if (id == 7) {
+        // Crystalline lens: transparent, so it reads mostly through Fresnel reflections of the
+        // studio, a faint amber nucleus, lamellar shimmer and the anterior upright / posterior
+        // inverted Y sutures.
         let q = p - vec3<f32>(0.0, 0.0, ex * 4.6);
-        let lam = 0.5 + 0.5 * sin(length(q * vec3<f32>(1.0, 1.0, 2.6)) * 13.0 + atan2(q.y, q.x) * 3.0);
-        let base = mix(vec3<f32>(0.67, 0.62, 0.53), vec3<f32>(0.88, 0.84, 0.76), 0.35 + 0.45 * lam);
+        let lq = (q - vec3<f32>(0.0, 0.0, 6.45)) / vec3<f32>(4.65, 4.65, 1.82);
+        let rr = length(lq.xy);
+        let ang = atan2(lq.y, lq.x);
+        let a0 = select(-1.5708, 1.5708, q.z > 6.45);
+        let sut = smoothstep(0.990, 1.0, cos(3.0 * (ang - a0))) * smoothstep(0.03, 0.10, rr) * (1.0 - smoothstep(0.38, 0.72, rr));
+        let nuc = 1.0 - smoothstep(0.0, 0.62, rr);
+        let lam = 0.5 + 0.5 * sin(rr * 46.0 + 3.0 * oc_noise3(q * 1.6));
+        let tint = mix(vec3<f32>(0.70, 0.68, 0.60), vec3<f32>(0.78, 0.62, 0.32), nuc * 0.65);
         let ndv = clamp(dot(n, v), 0.0, 1.0);
-        var lc = base * (0.26 + 0.38 * ndv + 0.22 * pow(ndv, 3.0)) + oc_studio_env(reflect(-v, n)) * (0.04 + 0.22 * pow(1.0 - ndv, 3.0));
-        let lk = normalize(vec3<f32>(-0.46, 0.64, 0.62));
-        lc += base * max(dot(n, lk), 0.0) * 0.24;
+        var lc = tint * (0.07 + 0.16 * pow(ndv, 2.0)) + tint * sut * 0.22 + tint * lam * 0.025 * (1.0 - nuc);
+        let fr = 0.035 + 0.965 * pow(1.0 - ndv, 5.0);
+        lc += oc_studio_env(reflect(-v, n)) * fr * 0.85;
+        lc += vec3<f32>(oc_ggx(n, v, OC_LK, 0.06, 0.035)) * OC_KEY + vec3<f32>(oc_ggx(n, v, OC_LR, 0.08, 0.035)) * OC_RIM * 0.6;
         let cut_on = (u(10u) > 0.001) && (p.x > -0.6 && p.y > -0.6 && p.z > oc_cut_z());
         if (!cut_on && ex < 0.35) {
             let plane_z = 9.05 + 8.5 * ex + 0.055 * length(p.xy);
@@ -659,79 +982,122 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
                     let ip = ro.xy + rd.xy * tip;
                     let rho_i = length(ip);
                     let hole = 1.0 - smoothstep(rp - 0.10, rp + 0.10, rho_i);
-                    lc = mix(lc, vec3<f32>(0.005, 0.004, 0.005) + base * 0.02 * pow(ndv, 24.0), hole * 0.975);
+                    lc = mix(lc, vec3<f32>(0.005, 0.004, 0.005) + tint * 0.02 * pow(ndv, 24.0), hole * 0.975);
                 }
             }
         }
         let sel = i32(u(15u));
         if (sel == 6) { lc += vec3<f32>(0.95, 0.62, 0.25) * pow(1.0 - ndv, 3.0) * 0.3; }
-        return oc_sel_accent(id, n, v, lc);
+        return oc_se(lc);
     }
     if (id == 8) {
+        // Ciliary body: heavily pigmented pars plicata with ~70 radial processes whose vascular
+        // tips catch the light; pars plana smoother behind.
         let ang = atan2(p.y, p.x);
-        col = mix(vec3<f32>(0.36, 0.12, 0.075), vec3<f32>(0.62, 0.25, 0.16), 0.5 + 0.5 * sin(ang * 72.0));
-        return oc_sel_accent(id, n, v, oc_light(col, n, v, 0.35, 26.0));
+        let proc_ = 0.5 + 0.5 * sin(ang * 72.0 + 0.6 * sin(ang * 9.0));
+        let tip = smoothstep(0.55, 1.0, proc_);
+        var alb = mix(vec3<f32>(0.050, 0.028, 0.022), vec3<f32>(0.26, 0.070, 0.050), tip * 0.85);
+        alb *= 0.85 + 0.30 * oc_noise3(p * 4.0);
+        return oc_sp(oc_mat(alb, 0.36, vec3<f32>(0.85, 0.30, 0.25), 0.65));
     }
     if (id == 9) {
-        col = vec3<f32>(0.82, 0.84, 0.88);
-        return oc_sel_accent(id, n, v, oc_light(col, n, v, 0.5, 40.0));
+        // Zonules of Zinn: glassy fibrillin fibres with a satin sheen.
+        let ang = atan2(p.y, p.x);
+        let alb = vec3<f32>(0.80, 0.81, 0.83) * (0.70 + 0.30 * (0.5 + 0.5 * sin(ang * 140.0)));
+        return oc_sp(OcMat(alb, 0.25, vec3<f32>(0.2), 0.35, 0.03, 0.8));
     }
     if (id == 18) {
-        let stri = 0.5 + 0.5 * sin(p.z * 5.5 + p.x * 8.0);
-        col = mix(vec3<f32>(0.78, 0.66, 0.52), vec3<f32>(0.90, 0.82, 0.70), stri * 0.45);
-        var lit = oc_light(col, n, v, 0.45, 34.0);
+        // Optic nerve in its dural sheath: white-pink collagen with longitudinal striations and a
+        // fine network of pial/dural vessels.
+        let t1 = clamp((-10.6 - p.z) / 7.9, 0.0, 1.0);
+        let t2 = clamp((-18.5 - p.z) / 8.5, 0.0, 1.0);
+        let c = mix(mix(vec2<f32>(-4.05, 0.25), vec2<f32>(-4.55, 0.85), t1), vec2<f32>(-4.75, 0.45), t2);
+        let az = atan2(p.y - c.y, p.x - c.x);
+        let cyl = vec3<f32>(cos(az) * 3.0, sin(az) * 3.0, p.z * 0.45);
+        let stri = 0.5 + 0.5 * sin(az * 40.0 + 3.0 * oc_noise3(p * vec3<f32>(1.5, 1.5, 0.3)));
+        var alb = mix(vec3<f32>(0.78, 0.69, 0.62), vec3<f32>(0.90, 0.84, 0.77), stri * 0.40);
+        alb *= 0.92 + 0.16 * oc_noise3(p * 2.2);
+        let warp = vec3<f32>(oc_noise3(cyl * 0.8 + vec3<f32>(3.0, 1.0, 0.0)), 0.0, 0.0) * 1.2;
+        let pv = (1.0 - smoothstep(0.020, 0.050, abs(oc_noise3(cyl + warp)))) * smoothstep(-0.1, 0.3, oc_noise3(cyl * 0.5 + vec3<f32>(9.0, 2.0, 4.0)));
+        alb = mix(alb, vec3<f32>(0.55, 0.075, 0.060), pv * 0.70);
+        let matn = OcMat(alb, 0.40, vec3<f32>(0.60, 0.28, 0.20), 0.70, 0.03, 0.45);
         let hov = i32(u(16u));
         let sel = i32(u(15u));
+        var wn = 1.0;
+        var en = vec3<f32>(0.0);
         if (sel == 21 || hov == 21) {
-            let edge_f = exp(-pow((p.x + 4.3 + (p.z + 10.0) * 0.04) / 0.34, 2.0));
-            lit = mix(lit, vec3<f32>(0.80, 0.10, 0.06), edge_f * 0.85);
+            let edge_f = exp(-pow((p.y + 0.9) / 0.5, 2.0)) * smoothstep(-17.0, -20.0, p.z) * smoothstep(-25.0, -21.0, p.z);
+            wn = 1.0 - edge_f * 0.85;
+            en = vec3<f32>(0.80, 0.10, 0.06) * edge_f * 0.85;
         }
-        return oc_sel_accent(id, n, v, lit);
+        return OcSurf(matn, wn, en);
+    }
+    if (id == 21) {
+        let da = oc_capsule(p, vec3<f32>(-6.2, -3.6, -23.4), vec3<f32>(-5.0, -0.75, -21.0), 0.13);
+        let dvn = oc_capsule(p, vec3<f32>(-5.4, -3.9, -22.4), vec3<f32>(-4.5, -0.70, -20.2), 0.16);
+        return oc_sp(oc_blood(da < dvn, 1.0));
     }
     if (id == 23) {
-        col = vec3<f32>(0.20, 0.085, 0.25);
-        return oc_sel_accent(id, n, v, oc_light(col, n, v, 0.28, 24.0));
+        // Vortex veins: dark deoxygenated blood seen through a thin wall (blue-purple cast).
+        let alb_shift = 0.9 + 0.2 * oc_noise3(p * 2.0);
+        let mv = oc_blood(false, alb_shift * 0.8);
+        return oc_sp(OcMat(mv.albedo * vec3<f32>(0.75, 0.85, 1.20), mv.rough, mv.sss, mv.wet, mv.f0, mv.sheen));
     }
     if (id == 22) {
-        col = vec3<f32>(0.72, 0.11, 0.08);
-        return oc_sel_accent(id, n, v, oc_light(col, n, v, 0.3, 24.0));
+        return oc_sp(oc_blood(true, 0.92 + 0.16 * oc_noise3(p * 3.0)));
     }
     if (id == 25) {
+        // Extraocular muscles: deep red striated muscle (myoglobin) with fascicles running along
+        // the strap, faint white epimysial fascia, a wet sheen, and pearly fan-shaped tendons at
+        // the scleral insertion (spiral of Tillaux).
         let rr = length(p);
-        let along = p.z * 0.36 + p.y * 0.12 + p.x * 0.08;
-        let stri = 0.5 + 0.5 * sin(along * 13.0 + sin(along * 3.6 + rr) * 1.8);
-        let fine = 0.5 + 0.5 * sin(along * 31.0 + 1.1 * sin(along * 5.0));
-        var col = mix(vec3<f32>(0.42, 0.105, 0.095), vec3<f32>(0.57, 0.20, 0.17), stri * 0.42 + fine * 0.14);
-        // Subtle paler tendinous transition where the muscle blends into the anterior sclera.
-        let insert = smoothstep(6.9, 8.4, p.z) * smoothstep(12.25, 11.65, rr);
-        col = mix(col, vec3<f32>(0.70, 0.55, 0.47), clamp(insert * 0.90, 0.0, 0.42));
-        var lit = oc_light(col, n, v, 0.42, 28.0);
-        lit *= 0.84 + 0.16 * smoothstep(11.2, 13.0, rr);
-        return oc_sel_accent(id, n, v, lit);
+        let ang = atan2(p.y, p.x);
+        let cs = cos(ang);
+        let sn = sin(ang);
+        // Fibres run along the strap: high frequency across it (azimuth), very low along it (z).
+        let fib = oc_noise3(vec3<f32>(cs * 70.0, sn * 70.0, p.z * 0.30));
+        let fib2 = oc_noise3(vec3<f32>(cs * 150.0, sn * 150.0, p.z * 0.50) + vec3<f32>(2.0, 7.0, 1.0));
+        let fasc = oc_noise3(vec3<f32>(cs * 16.0, sn * 16.0, p.z * 0.12) + vec3<f32>(3.0, 0.0, 1.0));
+        var alb = vec3<f32>(0.38, 0.058, 0.050) * (0.78 + 0.30 * fib + 0.14 * fib2 + 0.18 * fasc);
+        let peri = 1.0 - smoothstep(0.015, 0.04, abs(fasc));
+        alb = mix(alb, vec3<f32>(0.62, 0.40, 0.36), peri * 0.18);
+        let pol = atan2(length(p.xy), p.z);
+        let ti = select(select(1.18, 1.08, p.y < 0.0), select(0.99, 1.11, p.x > 0.0), abs(cs) > abs(sn));
+        // Musculotendinous junction interdigitates rather than ending in a straight line.
+        let junc = pol + 0.05 * sin(ang * 70.0) + 0.04 * fib;
+        let tendon = (1.0 - smoothstep(ti + 0.16, ti + 0.34, junc)) * (1.0 - smoothstep(12.3, 12.8, rr));
+        let tend_alb = vec3<f32>(0.84, 0.80, 0.74) * (0.92 + 0.10 * fib);
+        alb = mix(alb, tend_alb, tendon);
+        let m = OcMat(alb, mix(0.34, 0.28, tendon), mix(vec3<f32>(1.0, 0.32, 0.25), vec3<f32>(0.5, 0.30, 0.25), tendon), 0.9, 0.03, mix(0.12, 0.85, tendon));
+        return oc_sp(m);
     }
     if (id == 28) {
-        // Short ciliary nerves: pale myelinated fascicles with a warmer, vascular ciliary ganglion.
-        let band = 0.5 + 0.5 * sin(p.z * 3.8 + p.y * 2.6 + p.x * 1.7);
-        var col = mix(vec3<f32>(0.72, 0.63, 0.43), vec3<f32>(0.87, 0.80, 0.62), 0.35 + 0.40 * band);
+        // Short ciliary nerves: pale myelinated fascicles in a perineurial sheath; the ciliary
+        // ganglion is warmer and more vascular.
+        let band = 0.5 + 0.5 * sin(p.z * 3.8 + p.y * 2.6 + p.x * 1.7 + 2.0 * oc_noise3(p * 2.0));
+        var alb = mix(vec3<f32>(0.74, 0.65, 0.46), vec3<f32>(0.88, 0.81, 0.63), 0.35 + 0.40 * band);
         let gang = length(p - vec3<f32>(-6.8, 0.35, -22.8));
-        col = mix(col, vec3<f32>(0.66, 0.42, 0.32), exp(-pow(gang / 1.15, 2.0)) * 0.55);
-        let lit = oc_light(col, n, v, 0.36, 28.0);
-        return oc_sel_accent(id, n, v, lit);
+        alb = mix(alb, vec3<f32>(0.66, 0.40, 0.30), exp(-pow(gang / 1.15, 2.0)) * 0.55);
+        return oc_sp(OcMat(alb, 0.38, vec3<f32>(0.6, 0.40, 0.25), 0.6, 0.03, 0.55));
     }
     if (id == 26) {
         let pulse = 0.5 + 0.5 * sin(time * 2.2 - p.z * 0.22 + flow * 3.0);
         let flowc = vec3<f32>(0.22, 0.72, 0.86) * pulse * (0.25 + 0.55 * flow);
-        let base = vec3<f32>(0.72, 0.58, 0.50) * 0.85 + flowc * 0.25;
-        let lit = oc_light(base, n, v, 0.35, 30.0) + flowc * 0.18;
-        return oc_sel_accent(id, n, v, lit);
+        let stri = 0.5 + 0.5 * sin(p.z * 2.0 + 3.0 * oc_noise3(p * 0.9));
+        let alb = mix(vec3<f32>(0.76, 0.66, 0.56), vec3<f32>(0.88, 0.80, 0.70), stri * 0.4) * 0.9 + flowc * 0.2;
+        return OcSurf(OcMat(alb, 0.40, vec3<f32>(0.6, 0.3, 0.22), 0.55, 0.03, 0.4), 1.0, flowc * 0.18);
     }
     if (id == 27) {
         let local = vec3<f32>(p.x - select(-8.2, 8.2, p.x > 0.0), p.y - 1.6, p.z + 70.0);
         let sulci = 0.5 + 0.5 * sin(p.y * 3.4 + sin(p.x * 1.3) * 1.8) * sin(p.z * 4.2 + 0.8);
-        var base = mix(vec3<f32>(0.62, 0.40, 0.36), vec3<f32>(0.80, 0.57, 0.49), sulci);
+        var base = mix(vec3<f32>(0.56, 0.38, 0.35), vec3<f32>(0.76, 0.56, 0.50), sulci);
         let calc = exp(-pow(local.y / 0.55, 2.0));
         base = mix(base, vec3<f32>(0.34, 0.18, 0.16), calc * 0.7);
-        var lit = oc_light(base, n, v, 0.33, 28.0);
+        let piav = 1.0 - smoothstep(0.02, 0.05, abs(oc_noise3(p * 0.6 + vec3<f32>(oc_noise3(p * 0.3), 0.0, 0.0))));
+        base = mix(base, vec3<f32>(0.45, 0.05, 0.06), piav * 0.6);
+        let mat27 = oc_mat(base, 0.36, vec3<f32>(0.8, 0.4, 0.35), 0.75);
+        var w27 = 1.0;
+        var lit = vec3<f32>(0.0);
         if (scen == 3) {
             // V1 is world +X (right hemisphere, left visual field) / -X (left hemisphere, right
             // visual field). Contralateral modulation: right-field loss (u28 > 0) -> left V1.
@@ -742,6 +1108,7 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
             if (u(27u) > 0.5) {
                 // TIA/stroke comparator: persistent dense homonymous hemifield loss, no positive border.
                 lit = mix(lit, vec3<f32>(0.10, 0.04, 0.05), 0.78 * tenv * hemi);
+                w27 *= 1.0 - 0.78 * tenv * hemi;
             } else {
                 // Cortical spreading wave in V1 local millimetres (0..7.4 mm), resolving by ~32-40 min.
                 let t_min = clamp(u(24u) / 60.0, 0.0, 40.0);
@@ -750,38 +1117,37 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
                 let inside = 1.0 - smoothstep(wave_r - 0.8, wave_r + 0.5, rlocal);
                 let resolve = 1.0 - smoothstep(32.0, 40.0, t_min);
                 lit = mix(lit, vec3<f32>(0.10, 0.04, 0.05), inside * 0.55 * tenv * resolve * hemi);
+                w27 *= 1.0 - inside * 0.55 * tenv * resolve * hemi;
                 lit += vec3<f32>(1.0, 0.68, 0.30) * front * tenv * resolve * hemi * 1.1;
             }
         }
-        return oc_sel_accent(id, n, v, lit);
+        return OcSurf(mat27, w27, lit);
     }
-    return oc_sel_accent(id, n, v, oc_light(col, n, v, spec, shin));
+    return oc_sp(oc_light(col, spec, shin));
 }
 
 // ---------------------------------------------------------------------------
 // Fundus camera (inside the vitreous looking at the retina)
 // ---------------------------------------------------------------------------
 
-fn oc_fundus(ro: vec3<f32>, rd: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
-    let time = u(1u);
-    let scen = i32(u(23u) + 0.5);
-    let tenv = clamp(u(26u), 0.0, 1.0);
+// Fundus camera geometry: where the camera ray (from inside the vitreous) meets the retina.
+fn oc_fundus_hit(ro: vec3<f32>, rd: vec3<f32>) -> vec4<f32> {
     let R = 10.94;
     let b = dot(ro, rd);
-    let c = dot(ro, ro) - R * R;
-    let h = b * b - c;
-    if (h < 0.0) { return vec3<f32>(0.005, 0.007, 0.01); }
+    let h = b * b - (dot(ro, ro) - R * R);
+    if (h < 0.0) { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
     let t = -b + sqrt(h);
-    if (t < 0.0) { return vec3<f32>(0.005, 0.007, 0.01); }
-    let p = ro + rd * t;
+    if (t < 0.0) { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
+    return vec4<f32>(ro + rd * t, 1.0);
+}
+
+// Fundus camera shading around the retina albedo `rc` (flash falloff, ILM sheen, highlights).
+fn oc_fundus_finish(p: vec3<f32>, v: vec3<f32>, rc: vec3<f32>) -> vec3<f32> {
     let n = normalize(p);
     let q = vec2<f32>(p.x, p.y);
-    var col = oc_retina_color(q, time, scen, tenv);
-    let hv = oc_vessels(q);
+    var col = rc;
     let sel = i32(u(15u));
     let hov = i32(u(16u));
-    if (sel == 19 || hov == 19) { col += select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), sel == 19) * hv.x * 0.75; }
-    if (sel == 20 || hov == 20) { col += select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), sel == 20) * hv.y * 0.75; }
     let ndv = clamp(dot(n, v), 0.0, 1.0);
     col *= 0.86 + 0.24 * ndv;
     let rp = length(q);
@@ -789,13 +1155,114 @@ fn oc_fundus(ro: vec3<f32>, rd: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
     let sheen = pow(1.0 - ndv, 3.0) * 0.35 + 0.06 * sin(q.x * 1.8 + q.y * 1.4);
     col += oc_studio_env(reflect(-v, n)) * max(sheen, 0.0) * 0.22;
     col *= 0.95 + 0.12 * exp(-pow(rp / 5.0, 2.0));
-    let fp = length(q);
     let discd = length(q - vec2<f32>(-4.10, 0.20));
     let ac = select(vec3<f32>(0.95, 0.62, 0.25), vec3<f32>(0.18, 0.72, 0.68), sel == 14 || sel == 13 || sel == 17 || sel == 12);
-    if (sel == 14 || hov == 14) { col += ac * exp(-pow((fp - 1.05) / 0.22, 2.0)) * 0.9; }
-    if (sel == 13 || hov == 13) { col += ac * exp(-pow((fp - 2.95) / 0.24, 2.0)) * 0.6; }
+    if (sel == 14 || hov == 14) { col += ac * exp(-pow((rp - 1.05) / 0.22, 2.0)) * 0.9; }
+    if (sel == 13 || hov == 13) { col += ac * exp(-pow((rp - 2.95) / 0.24, 2.0)) * 0.6; }
     if (sel == 17 || hov == 17) { col += ac * exp(-pow((discd - 1.02) / 0.16, 2.0)) * 0.9; }
-    if (sel == 12 || hov == 12) { col += vec3<f32>(0.18, 0.72, 0.68) * exp(-pow((fp - 8.6) / 0.5, 2.0)) * 0.35; }
+    if (sel == 12 || hov == 12) { col += vec3<f32>(0.18, 0.72, 0.68) * exp(-pow((rp - 8.6) / 0.5, 2.0)) * 0.35; }
+    return col;
+}
+
+// Textbook-style 2D section colours (flat fills + ink outlines), modelled on classic labelled
+// horizontal-section diagrams: peach choroid, yellow retina, pale blue sclera / optics, salmon
+// muscle, yellow orbital fat.
+fn oc_slice_fill(id: i32) -> vec3<f32> {
+    switch (id) {
+        case 0: { return vec3<f32>(0.86, 0.92, 0.96); }
+        case 3: { return vec3<f32>(0.62, 0.78, 0.90); }
+        case 5: { return vec3<f32>(0.55, 0.37, 0.24); }
+        case 7: { return vec3<f32>(0.70, 0.84, 0.96); }
+        case 8: { return vec3<f32>(0.93, 0.52, 0.44); }
+        case 9: { return vec3<f32>(0.72, 0.80, 0.90); }
+        case 12: { return vec3<f32>(0.97, 0.79, 0.30); }
+        case 13: { return vec3<f32>(0.96, 0.70, 0.22); }
+        case 14: { return vec3<f32>(0.93, 0.60, 0.20); }
+        case 15: { return vec3<f32>(0.55, 0.33, 0.22); }
+        case 16: { return vec3<f32>(0.97, 0.76, 0.64); }
+        case 18: { return vec3<f32>(0.97, 0.80, 0.30); }
+        case 21: { return vec3<f32>(0.82, 0.16, 0.14); }
+        case 22: { return vec3<f32>(0.86, 0.20, 0.16); }
+        case 23: { return vec3<f32>(0.25, 0.38, 0.72); }
+        case 25: { return vec3<f32>(0.93, 0.55, 0.48); }
+        case 28: { return vec3<f32>(0.98, 0.90, 0.45); }
+        default: { return vec3<f32>(0.82, 0.82, 0.82); }
+    }
+}
+
+fn oc_slice_color(id_in: i32, p: vec3<f32>, d: f32, pxmm: f32) -> vec3<f32> {
+    let r = length(p);
+    let coronal = u(3u) > 0.5;
+    let lat = dot(p.xy, vec2<f32>(cos(u(2u)), sin(u(2u))));
+    // Context: orbital fat lobules filling the orbit, bony walls beyond, skin of the lids in front.
+    let lob = oc_noise2(vec2<f32>(lat, p.z) * 0.55);
+    var col = mix(vec3<f32>(0.97, 0.84, 0.52), vec3<f32>(0.99, 0.89, 0.62), smoothstep(-0.05, 0.25, lob));
+    col = mix(col, vec3<f32>(0.93, 0.72, 0.36), (1.0 - smoothstep(0.0, 0.05, abs(lob - 0.1))) * 0.6);
+    var wall = abs(lat) - (16.5 + 0.10 * (p.z + 5.0));
+    if (coronal) {
+        // Orbit outline narrows toward the apex (pyramid); roughly 35 x 35 mm at the rim.
+        wall = length((p.xy - vec2<f32>(-1.0, 0.0)) * vec2<f32>(0.95, 1.05)) - clamp(17.5 + 0.22 * min(p.z, 4.0), 8.0, 18.5);
+    }
+    if (wall > 0.0) { col = vec3<f32>(0.93, 0.91, 0.86) * (0.92 + 0.08 * oc_noise2(p.xy * 2.5 + vec2<f32>(p.z))); }
+    if (!coronal) {
+        // Lids / periocular skin: the palpebral fissure is open in front of the cornea, the skin
+        // surface curves back toward the orbital rims; air in front of it.
+        let surf_z = 11.2 + 0.030 * lat * lat;
+        let in_fissure = abs(lat) < 6.6;
+        if (p.z > surf_z - 2.4 && !in_fissure) { col = vec3<f32>(0.97, 0.80, 0.68); }
+        if (p.z > surf_z - 0.9 && !in_fissure) { col = vec3<f32>(0.98, 0.87, 0.78); }
+        if (p.z > surf_z || (in_fissure && p.z > 12.2)) { col = vec3<f32>(0.955, 0.962, 0.972); }
+    } else if (p.z > 13.0) {
+        col = vec3<f32>(0.98, 0.86, 0.76);
+    }
+    // Fluids (no SDF of their own): vitreous body and aqueous humour.
+    if (r < 11.02 && p.z < 8.2) { col = vec3<f32>(0.995, 0.975, 0.945); }
+    let dc = length(p - vec3<f32>(0.0, 0.0, 5.03));
+    if (dc < 7.25 && p.z > 8.2 && r < 13.0) { col = vec3<f32>(0.80, 0.91, 0.98); }
+    var id = id_in;
+    var inside = d < 0.0;
+    // Optic canal: the nerve passes through retina, choroid and sclera (lamina cribrosa).
+    let canal = length(p.xy - vec2<f32>(-4.0, 0.24));
+    if (canal < 0.86 && r > 10.85 && r < 11.95 && p.z < -9.0 && oc_vis(18)) { id = 18; inside = true; }
+    if (inside) {
+        id = oc_classify(id, p);
+        col = oc_slice_fill(id);
+        if (id == 25) {
+            // Muscle fibres drawn as fine darker lines along the strap.
+            let fl = 0.5 + 0.5 * sin(atan2(p.y, p.x) * 260.0 + oc_noise2(vec2<f32>(lat, p.z) * 1.5) * 2.0);
+            col *= 0.93 + 0.07 * fl;
+        }
+        if (id == 18) {
+            // Central retinal artery (red) and vein (blue) in the axis of the nerve, entering ~10 mm
+            // behind the globe; the dural sheath is drawn as a pale blue rim.
+            let ax = mix(mix(vec2<f32>(-4.05, 0.25), vec2<f32>(-4.55, 0.85), clamp((-10.6 - p.z) / 7.9, 0.0, 1.0)), vec2<f32>(-4.75, 0.45), clamp((-18.5 - p.z) / 8.5, 0.0, 1.0));
+            let off = dot(p.xy - ax, vec2<f32>(cos(u(2u)), sin(u(2u))));
+            let in_axis = p.z > -21.0;
+            if (coronal) {
+                if (in_axis && length(p.xy - ax - vec2<f32>(0.14, 0.0)) < 0.11) { col = vec3<f32>(0.82, 0.16, 0.14); }
+                if (in_axis && length(p.xy - ax + vec2<f32>(0.14, 0.0)) < 0.13) { col = vec3<f32>(0.25, 0.38, 0.72); }
+            } else {
+                if (in_axis && abs(off - 0.13) < 0.11) { col = vec3<f32>(0.82, 0.16, 0.14); }
+                if (in_axis && abs(off + 0.13) < 0.12) { col = vec3<f32>(0.25, 0.38, 0.72); }
+            }
+            if (length(p.xy - ax) > 1.32 && r > 11.9) { col = vec3<f32>(0.86, 0.92, 0.96); }
+        }
+    }
+    // Cornea (analytic dome) — transparent, light blue-grey.
+    if (dc >= 7.25 && dc < 7.80 && p.z > 9.6 && length(p.xy) < 6.2 && oc_vis(1)) {
+        col = vec3<f32>(0.70, 0.83, 0.90);
+        id = 1;
+        inside = true;
+    }
+    let sel = i32(u(15u));
+    let hov = i32(u(16u));
+    if (inside && id == sel) { col = mix(col, vec3<f32>(0.18, 0.72, 0.68), 0.45); }
+    if (inside && id == hov && id != sel) { col = mix(col, vec3<f32>(0.95, 0.62, 0.25), 0.35); }
+    // Outlines: dark ink at every material boundary (|d| ~ 0) and around the cornea.
+    let ink = 1.0 - smoothstep(0.35, 1.25, abs(d) / max(pxmm, 1e-4));
+    col = mix(col, vec3<f32>(0.30, 0.30, 0.34), ink * 0.80);
+    let cink = 1.0 - smoothstep(0.35, 1.25, min(abs(dc - 7.25), abs(dc - 7.80)) / max(pxmm, 1e-4));
+    if (p.z > 9.6 && length(p.xy) < 6.2 && oc_vis(1)) { col = mix(col, vec3<f32>(0.16, 0.18, 0.22), cink * 0.85); }
     return col;
 }
 
@@ -826,42 +1293,107 @@ fn oc_floor(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
     return mix(c, oc_background(rd), fog);
 }
 
-fn oc_normal(p: vec3<f32>) -> vec3<f32> {
-    let e = 0.014;
-    let a = oc_map(p + vec3<f32>(e, -e, -e)).d;
-    let b = oc_map(p + vec3<f32>(-e, -e, e)).d;
-    let c = oc_map(p + vec3<f32>(-e, e, -e)).d;
-    let d = oc_map(p + vec3<f32>(e, e, e)).d;
-    return normalize(vec3<f32>(a - b - c + d, -a - b + c + d, -a + b - c + d));
+// Tetrahedral sample directions for the SDF normal.
+fn oc_tet(i: i32) -> vec3<f32> {
+    return 0.5773 * (2.0 * vec3<f32>(f32(((i + 3) >> 1u) & 1), f32((i >> 1u) & 1), f32(i & 1)) - 1.0);
 }
 
-fn oc_ao(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    var occ = 0.0;
-    var sca = 1.0;
-    for (var i = 1; i <= 3; i = i + 1) {
-        let h = 0.55 + 0.85 * f32(i);
-        let d = oc_map(p + n * h).d;
-        occ += (h - d) * sca;
-        sca *= 0.62;
+
+
+// Analytic ray / capsule intersection (returns t or -1).
+fn oc_cap_hit(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, r: f32) -> f32 {
+    let ba = pb - pa;
+    let oa = ro - pa;
+    let baba = dot(ba, ba);
+    let bard = dot(ba, rd);
+    let baoa = dot(ba, oa);
+    let rdoa = dot(rd, oa);
+    let oaoa = dot(oa, oa);
+    let a = baba - bard * bard;
+    let b = baba * rdoa - baoa * bard;
+    let c = baba * oaoa - baoa * baoa - r * r * baba;
+    let h = b * b - a * c;
+    if (h >= 0.0) {
+        let t = (-b - sqrt(h)) / a;
+        let y = baoa + t * bard;
+        if (y > 0.0 && y < baba) { return t; }
+        let oc = select(ro - pb, oa, y <= 0.0);
+        let b2 = dot(rd, oc);
+        let c2 = dot(oc, oc) - r * r;
+        let h2 = b2 * b2 - c2;
+        if (h2 > 0.0) { return -b2 - sqrt(h2); }
     }
-    return clamp(1.0 - 0.36 * occ, 0.22, 1.0);
+    return -1.0;
 }
 
-fn oc_softshadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
-    var sh = 1.0;
-    var t = 0.16;
-    var ph = 1.0e10;
-    for (var i = 0; i < 8; i = i + 1) {
-        let h = oc_map(p + l * t).d;
-        if (h < 0.004) { return 0.0; }
-        let y = h * h / (2.0 * ph);
-        let d = sqrt(max(h * h - y * y, 0.0));
-        sh = min(sh, 9.0 * d / max(0.001, t - y));
-        ph = h;
-        t += clamp(h, 0.08, 1.5);
-        if (t > 24.0) { break; }
+// Interactive hull shown while the camera moves: no ray marching at all — analytic globe,
+// corneal cap with iris / pupil, and the optic nerve. Costs a few dozen ALU ops per pixel so
+// orbit and zoom stay instant; the full SDF render returns as soon as the camera is still.
+fn oc_draft(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
+    var col = oc_floor(ro, rd);
+    var tb = 1.0e9;
+    var n = vec3<f32>(0.0, 0.0, 1.0);
+    var kind = 0;
+    let b = dot(ro, rd);
+    let h = b * b - (dot(ro, ro) - 11.86 * 11.86);
+    if (h > 0.0) {
+        let t = -b - sqrt(h);
+        if (t > 0.0) {
+            tb = t;
+            n = normalize(ro + rd * t);
+            kind = 1;
+        }
     }
-    return clamp(sh, 0.0, 1.0);
+    let t1 = oc_cap_hit(ro, rd, vec3<f32>(-4.05, 0.25, -10.6), vec3<f32>(-4.55, 0.85, -18.5), 1.62);
+    if (t1 > 0.0 && t1 < tb && oc_vis(18)) {
+        tb = t1;
+        let p = ro + rd * t1;
+        let ba = vec3<f32>(-0.50, 0.60, -7.9);
+        let hh = clamp(dot(p - vec3<f32>(-4.05, 0.25, -10.6), ba) / dot(ba, ba), 0.0, 1.0);
+        n = normalize(p - (vec3<f32>(-4.05, 0.25, -10.6) + ba * hh));
+        kind = 3;
+    }
+    let t2 = oc_cap_hit(ro, rd, vec3<f32>(-4.55, 0.85, -18.5), vec3<f32>(-4.75, 0.45, -27.0), 1.58);
+    if (t2 > 0.0 && t2 < tb && oc_vis(18)) {
+        tb = t2;
+        let p = ro + rd * t2;
+        let ba = vec3<f32>(-0.20, -0.40, -8.5);
+        let hh = clamp(dot(p - vec3<f32>(-4.55, 0.85, -18.5), ba) / dot(ba, ba), 0.0, 1.0);
+        n = normalize(p - (vec3<f32>(-4.55, 0.85, -18.5) + ba * hh));
+        kind = 3;
+    }
+    if (kind == 0) { return col; }
+    let p = ro + rd * tb;
+    let v = -rd;
+    let lam = max(dot(n, OC_LK), 0.0);
+    let amb = mix(vec3<f32>(0.05, 0.045, 0.05), vec3<f32>(0.16, 0.18, 0.23), n.y * 0.5 + 0.5);
+    let fr = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    if (kind == 3) {
+        let alb = vec3<f32>(0.80, 0.71, 0.64);
+        return alb * (amb + OC_KEY * lam + OC_FILL * max(dot(n, OC_LF), 0.0)) + oc_studio_env(reflect(-v, n)) * (0.03 + 0.5 * fr);
+    }
+    var alb = vec3<f32>(0.80, 0.758, 0.705);
+    let rho = length(p.xy);
+    if (p.z > 9.3 && rho < 6.0) {
+        // Look through the cornea: iris plane with a dark pupil.
+        let rp = clamp(u(12u), 0.9, 4.4);
+        let tz = (9.05 - ro.z) / select(rd.z, -1e-3, abs(rd.z) < 1e-3);
+        let ip = ro.xy + rd.xy * tz;
+        let ir = length(ip);
+        let uu = clamp((ir - rp) / max(5.7 - rp, 0.2), 0.0, 1.0);
+        alb = mix(vec3<f32>(0.20, 0.10, 0.045), vec3<f32>(0.40, 0.25, 0.11), smoothstep(0.2, 0.5, uu));
+        alb *= 1.0 - 0.5 * smoothstep(0.85, 1.0, uu);
+        alb = mix(vec3<f32>(0.01), alb, smoothstep(-0.02, 0.03, uu * f32(ir > rp)));
+        let lit = alb * (0.55 + 0.45 * lam);
+        return lit + oc_studio_env(reflect(-v, n)) * (0.04 + 0.9 * fr);
+    }
+    alb = mix(alb, vec3<f32>(0.30, 0.31, 0.32), smoothstep(8.4, 10.0, p.z) * smoothstep(4.4, 6.0, rho) * 0.55);
+    var lit = alb * (amb + OC_KEY * mix(lam, (dot(n, OC_LK) + 0.6) / 1.6, 0.25) + OC_FILL * max(dot(n, OC_LF), 0.0) * 0.8);
+    lit += oc_studio_env(reflect(-v, n)) * (0.02 + 0.9 * fr) * 0.85;
+    if (!oc_vis(0)) {
+        lit = mix(col, lit, 0.35);
+    }
+    return lit;
 }
 
 fn oc_aces(x: vec3<f32>) -> vec3<f32> {
@@ -873,13 +1405,68 @@ fn oc_aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Anatomical engraving (after classic 19th/early-20th century atlas plates): ink hatching on
+// paper whose line direction follows the form — concentric around the optic axis on the globe,
+// along the fibres on muscles, lengthwise on nerves, radial on the iris — with line weight set
+// by the lit tone, cross-hatching in shadow, inked silhouettes, and vessels printed in colour
+// (scarlet arteries, blue veins).
+fn oc_engrave(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, lit: vec3<f32>, alb: vec3<f32>, t: f32, pxs: f32, fovs: f32) -> vec3<f32> {
+    let paper = vec3<f32>(0.965, 0.950, 0.905);
+    let ink_c = vec3<f32>(0.11, 0.10, 0.09);
+    let tm = oc_aces(lit * 1.18);
+    let tone = pow(clamp(dot(tm, vec3<f32>(0.299, 0.587, 0.114)) * 1.25, 0.0, 1.0), 0.85);
+    let mmpp = max(pxs * t / max(fovs, 0.2), 1e-4);
+    let spacing = 3.4 * mmpp;
+    let rho = length(p.xy);
+    let ang = atan2(p.y, p.x);
+    var c1 = atan2(rho, p.z) * length(p);
+    var c2 = ang * rho;
+    if (id == 25) {
+        c1 = ang * rho;
+        c2 = p.z;
+    } else if (id == 18 || id == 26 || id == 28 || id == 21 || id == 22 || id == 23) {
+        c1 = (p.x * 0.8 + p.y * 0.6) * 1.0;
+        c2 = p.z;
+    } else if (id == 5) {
+        c1 = ang * 5.5;
+        c2 = rho;
+    } else if (id == 7 || id == 8 || id == 9) {
+        c1 = ang * 5.0;
+        c2 = p.z;
+    }
+    let aa = clamp(mmpp / spacing * 1.2, 0.05, 0.6);
+    let w1 = clamp((1.0 - tone) * 1.05, 0.0, 0.92);
+    let h1 = abs(fract(c1 / spacing) - 0.5) * 2.0;
+    let ink1 = 1.0 - smoothstep(w1 - aa, w1 + aa, h1);
+    let w2 = clamp((0.50 - tone) * 1.8, 0.0, 0.85);
+    let h2 = abs(fract(c2 / (spacing * 1.15) + 0.25) - 0.5) * 2.0;
+    let ink2 = (1.0 - smoothstep(w2 - aa, w2 + aa, h2)) * step(0.001, w2);
+    let rim = 1.0 - smoothstep(0.10, 0.32, dot(n, v));
+    var ink = max(max(ink1, ink2), rim);
+    var base = paper;
+    // Coloured vessels: by structure, or by the vessel tint baked into sclera / fundus albedo.
+    let redness = alb.r - max(alb.g, alb.b);
+    var vessel = 0;
+    if (id == 22 || id == 19 || id == 24) { vessel = 1; }
+    if (id == 23 || id == 20) { vessel = 2; }
+    if (id == 21) { vessel = select(2, 1, alb.r > 0.4); }
+    if ((id == 0 || id == 12 || id == 13 || id == 14) && redness > 0.22) { vessel = select(2, 1, alb.r > 0.42); }
+    if (vessel == 1) { base = vec3<f32>(0.80, 0.14, 0.10) * mix(0.72, 1.05, tone); ink *= 0.55; }
+    if (vessel == 2) { base = vec3<f32>(0.20, 0.33, 0.70) * mix(0.72, 1.05, tone); ink *= 0.55; }
+    var col = mix(base, ink_c, clamp(ink, 0.0, 1.0) * 0.92);
+    let sel = i32(u(15u));
+    let hov = i32(u(16u));
+    if (id == sel) { col = mix(col, vec3<f32>(0.18, 0.62, 0.60), 0.28); }
+    if (id == hov && id != sel) { col = mix(col, vec3<f32>(0.95, 0.62, 0.25), 0.22); }
+    return col;
+}
+
 fn oc_hash12(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
 }
 
-@fragment
-fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
-    let uv = in.uv;
+// Renders one sample at `uv`; returns display-referred (tone-mapped, gamma) colour.
+fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32) -> vec3<f32> {
     let aspect = max(u(0u), 0.2);
     let time = u(1u);
     let view_mode = i32(u(9u) + 0.5);
@@ -890,19 +1477,30 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let yaw = u(2u);
     let pitch = u(3u);
 
+    let scen = i32(u(23u) + 0.5);
+    let tenv = clamp(u(26u), 0.0, 1.0);
+    // Fundus camera (view 1): analytic hit on the retina from inside the vitreous.
+    var f_rd = vec3<f32>(0.0, 0.0, -1.0);
+    var f_hit = vec4<f32>(0.0, 0.0, 0.0, -1.0);
     if (view_mode == 1) {
         let rof = vec3<f32>(0.0, 0.0, 3.0);
         let fwd0 = normalize(vec3<f32>(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)));
         // Standard fundus orientation for a right eye: nasal retina (optic disc at world -X) on screen right.
         let right0 = -normalize(cross(fwd0, vec3<f32>(0.0, 1.0, 0.0)));
         let up0 = vec3<f32>(0.0, 1.0, 0.0);
-        let rdf = normalize(fwd0 * fovs + right0 * q.x + up0 * q.y);
-        var fcol = oc_fundus(rof, rdf, -rdf);
-        let vg = length(uv * 2.0 - 1.0);
-        fcol *= 1.0 - 0.62 * smoothstep(0.62, 1.30, vg);
-        var tm = oc_aces(fcol * 1.32);
-        tm = pow(tm, vec3<f32>(1.0 / 2.2));
-        return rune_from_srgb(vec4<f32>(tm, 1.0));
+        f_rd = normalize(fwd0 * fovs + right0 * q.x + up0 * q.y);
+        f_hit = oc_fundus_hit(rof, f_rd);
+    }
+    // 2D section (view 3): plane through the optic axis, rotated by yaw (0 = horizontal section
+    // through fovea and optic nerve head, viewed from above; anterior on the left).
+    let slice = view_mode == 3;
+    let s_e = vec3<f32>(cos(yaw), sin(yaw), 0.0);
+    let s_n = vec3<f32>(-sin(yaw), cos(yaw), 0.0);
+    let s_half = max(u(4u), 1.0);
+    // u3 = 1 -> coronal plane z = u6 viewed from the front (temporal +X on screen left).
+    var slice_p = s_e * (q.y * s_half) + vec3<f32>(0.0, 0.0, u(7u) - (q.x - u(5u)) * s_half) + s_n * u(6u);
+    if (slice && u(3u) > 0.5) {
+        slice_p = vec3<f32>(-(q.x - u(5u)) * s_half, q.y * s_half, u(6u));
     }
 
     let tgt = vec3<f32>(u(5u), u(6u), u(7u));
@@ -912,10 +1510,17 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let right = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
     let up = cross(right, fwd);
     let rd = normalize(fwd * fovs + right * q.x + up * q.y);
+    if (draft && view_mode == 0) {
+        if (u(30u) > 0.5) {
+            let dl = dot(oc_aces(oc_draft(ro, rd) * 1.18), vec3<f32>(0.299, 0.587, 0.114));
+            return mix(vec3<f32>(0.965, 0.950, 0.905), vec3<f32>(0.11, 0.10, 0.09), clamp((0.62 - dl) * 1.4, 0.0, 0.9));
+        }
+        var dtm = oc_aces(oc_draft(ro, rd) * 1.18);
+        dtm = pow(clamp(dtm, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+        return dtm * (1.0 - 0.26 * smoothstep(0.55, 1.45, length(q * vec2<f32>(0.55, 0.62))));
+    }
     let sel = i32(u(15u));
     let hov = i32(u(16u));
-    let ray_mode = u(17u) > 0.5;
-    let quality = clamp(u(18u), 0.0, 2.0);
 
     // Analytic wet cornea: refract the scene ray and record the glossy reflection layer.
     var ro_m = ro;
@@ -924,7 +1529,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     var cornea_fres = 0.0;
     var cornea_on = false;
     var cornea_edge = 0.0;
-    if (oc_vis(1)) {
+    if (oc_vis(1) && (view_mode == 0 || view_mode == 2)) {
         let off = vec3<f32>(0.0, 0.0, 15.0 * ex);
         let cc = vec3<f32>(0.0, 0.0, 5.03) + off;
         let oc = ro - cc;
@@ -937,7 +1542,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
                 let hp = ro + rd * t0;
                 let loc = hp - off;
                 let rho = length(loc.xy);
-                let cut_on = (cut > 0.001) && (hp.x > -0.6 && hp.y > -0.6 && hp.z > oc_cut_z());
+                let cut_on = ((cut > 0.001) && (hp.x > -0.6 && hp.y > -0.6 && hp.z > oc_cut_z())) || oc_slicer_sd(hp) > 0.0;
                 if (rho < 6.18 && loc.z > 9.60 && !cut_on) {
                     let nl = normalize(loc - vec3<f32>(0.0, 0.0, 5.03));
                     let n2 = select(nl, -nl, dot(nl, rd) > 0.0);
@@ -975,39 +1580,159 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         }
     }
 
-    var max_steps: i32 = 42;
-    if (quality > 1.5) { max_steps = 72; } else if (quality > 0.5) { max_steps = 56; }
+    var max_steps: i32 = 46;
+    if (draft) { max_steps = 30; } else if (quality > 1.5) { max_steps = 80; } else if (quality > 0.5) { max_steps = 62; }
     if (ray_mode) { max_steps += 24; }
+    let far_t = dist + 160.0;
+    let do_ao = (quality > 1.5 || ray_mode) && !slice;
+    if (view_mode == 1) { max_steps = 0; }
+    // Single oc_map call site: march -> tetrahedral normal -> AO -> soft shadow run as phases of
+    // one loop. GPU compilers inline the (large) scene SDF once instead of four times, which
+    // roughly halves pipeline compile time on D3D/FXC-class compilers.
+    var phase = 0;
+    var k = 0;
     var t = 0.02;
     var hit_id = -1;
     var hit_p = vec3<f32>(0.0);
-    for (var i: i32 = 0; i < 130; i = i + 1) {
-        if (i >= max_steps) { break; }
-        let p = ro_m + rd_m * t;
-        let h = oc_map(p);
-        if (h.d < 0.0024 + 0.0007 * t) {
-            hit_id = h.id;
-            hit_p = p;
+    var nacc = vec3<f32>(0.0);
+    var n = vec3<f32>(0.0, 1.0, 0.0);
+    var occ = 0.0;
+    var sca = 1.0;
+    var sh = 1.0;
+    var st = 0.16;
+    var ph = 1.0e10;
+    var slice_d = 1.0e5;
+    var cap_d = 1.0e5;
+    if (slice) { phase = 5; }
+    for (var it: i32 = oc_zero(); it < 220; it = it + 1) {
+        if (phase == 0 && it >= max_steps) { break; }
+        var pos = ro_m + rd_m * t;
+        if (phase == 5) {
+            pos = slice_p;
+        } else if (phase == 1) {
+            pos = hit_p + oc_tet(k) * 0.0242;
+        } else if (phase == 2) {
+            pos = hit_p + n * (0.55 + 0.85 * f32(k + 1));
+        } else if (phase == 3) {
+            pos = hit_p + n * 0.08 + OC_LK * st;
+        }
+        if (phase == 6) {
+            pos = hit_p;
+            oc_noclip = true;
+        }
+        let hh = oc_map(pos);
+        oc_noclip = false;
+        if (phase == 6) {
+            cap_d = hh.d;
             break;
         }
-        t += max(h.d * 0.86, 0.004);
-        if (t > 330.0) { break; }
+        if (phase == 5) {
+            hit_id = hh.id;
+            hit_p = pos;
+            slice_d = hh.d;
+            break;
+        }
+        if (phase == 0) {
+            if (hh.d < 0.0024 + 0.0007 * t) {
+                hit_id = hh.id;
+                hit_p = pos;
+                phase = 1;
+                k = 0;
+                continue;
+            }
+            t += max(hh.d * 0.86, 0.004);
+            if (t > far_t) { break; }
+        } else if (phase == 1) {
+            nacc += oc_tet(k) * hh.d;
+            k = k + 1;
+            if (k == 4) {
+                n = normalize(nacc);
+                k = 0;
+                if (hit_id >= 64) { phase = 6; } else if (do_ao) { phase = 2; } else if (ray_mode) { phase = 3; } else { break; }
+            }
+        } else if (phase == 2) {
+            occ += (0.55 + 0.85 * f32(k + 1) - hh.d) * sca;
+            sca *= 0.62;
+            k = k + 1;
+            if (k == 3) {
+                k = 0;
+                if (ray_mode) { phase = 3; } else { break; }
+            }
+        } else {
+            let h = hh.d;
+            if (h < 0.004) { sh = 0.0; break; }
+            let y = h * h / (2.0 * ph);
+            let dd = sqrt(max(h * h - y * y, 0.0));
+            sh = min(sh, 9.0 * dd / max(0.001, st - y));
+            ph = h;
+            st += clamp(h, 0.08, 1.5);
+            k = k + 1;
+            if (k >= 8 || st > 24.0) { break; }
+        }
     }
 
+    if (slice) {
+        let sc = oc_slice_color(hit_id, slice_p, slice_d, pxs * s_half);
+        return sc;
+    }
+
+    // Retina albedo (incl. the vessel tree) has exactly one call site for both the fundus camera
+    // and the 3D cutaway — it is large, and every call site is inlined by GPU compilers.
+    // Slicer cap: the cut face shows textbook section colours with ink outlines between tissues.
+    if (hit_id >= 64) {
+        let cid = oc_classify(hit_id - 64, hit_p);
+        let vv = -rd_m;
+        var fill = oc_slice_fill(cid);
+        let mmpp = max(pxs * length(hit_p - ro) / max(fovs, 0.2), 1e-4);
+        let ink = 1.0 - smoothstep(0.4, 1.4, abs(cap_d) / mmpp);
+        let lam = max(dot(n, OC_LK), 0.0);
+        var cc = fill * (0.62 + 0.38 * lam) + vec3<f32>(0.02);
+        cc = mix(cc, vec3<f32>(0.18, 0.18, 0.22), ink * 0.85);
+        let sel_c = i32(u(15u));
+        if (cid == sel_c) { cc = mix(cc, vec3<f32>(0.18, 0.72, 0.68), 0.35); }
+        if (u(30u) > 0.5) { return cc; }
+        // Displayed as-is (already display-referred), with the same vignette as the 3D view.
+        return pow(cc, vec3<f32>(1.0)) * (1.0 - 0.26 * smoothstep(0.55, 1.45, length(q * vec2<f32>(0.55, 0.62))));
+    }
+    var eff = -1;
+    if (hit_id >= 0) { eff = oc_classify(hit_id, hit_p); }
+    var need_rc = false;
+    var rq = vec2<f32>(0.0);
+    if (view_mode == 1 && f_hit.w > 0.0) { need_rc = true; rq = f_hit.xy; }
+    if (view_mode != 1 && (eff == 12 || eff == 13 || eff == 14)) { need_rc = true; rq = hit_p.xy; }
+    var rc = vec3<f32>(0.0);
+    if (need_rc) { rc = oc_retina_color(rq, time, scen, tenv); }
+    if (view_mode == 1) {
+        var fcol = vec3<f32>(0.005, 0.007, 0.01);
+        if (f_hit.w > 0.0) { fcol = oc_fundus_finish(f_hit.xyz, -f_rd, rc); }
+        let vg = length(uv * 2.0 - 1.0);
+        fcol *= 1.0 - 0.62 * smoothstep(0.62, 1.30, vg);
+        let ftm = oc_aces(fcol * 1.32);
+        return pow(ftm, vec3<f32>(1.0 / 2.2));
+    }
+
+    let engr = u(30u) > 0.5 && view_mode != 1;
+    if (engr && hit_id < 0) {
+        // Paper with a faint fibre texture.
+        return vec3<f32>(0.965, 0.950, 0.905) * (0.985 + 0.015 * oc_noise2(uv * vec2<f32>(aspect * 260.0, 260.0)));
+    }
     var base = vec3<f32>(0.0);
     if (hit_id >= 0) {
-        let n = oc_normal(hit_p);
-        let eff = oc_classify(hit_id, hit_p);
         let vv = -rd_m;
-        var col = oc_shade(eff, hit_p, n, vv, ro_m, rd_m);
-        if (quality > 1.5 || ray_mode) {
-            let ao = oc_ao(hit_p, n);
-            col *= mix(0.55, 1.0, ao);
+        let surf = oc_shade(eff, hit_p, n, vv, ro_m, rd_m, rc);
+        var col = surf.extra;
+        if (surf.pbr > 0.001) { col += oc_pbr(surf.m, n, vv) * surf.pbr; }
+        if (engr) {
+            var alb = surf.m.albedo;
+            if (eff == 12 || eff == 13 || eff == 14) { alb = rc; }
+            return oc_engrave(eff, hit_p, n, vv, col, alb, length(hit_p - ro_m) + select(0.0, length(ro_m - ro), cornea_on), pxs, fovs);
+        }
+        col = oc_sel_accent(eff, n, vv, col);
+        if (do_ao) {
+            col *= mix(0.55, 1.0, clamp(1.0 - 0.36 * occ, 0.22, 1.0));
         }
         if (ray_mode) {
-            let lk = normalize(vec3<f32>(-0.46, 0.64, 0.62));
-            let sh = oc_softshadow(hit_p + n * 0.08, lk);
-            col *= mix(0.42, 1.0, sh);
+            col *= mix(0.42, 1.0, clamp(sh, 0.0, 1.0));
             col += oc_studio_env(reflect(-vv, n)) * pow(1.0 - clamp(dot(n, vv), 0.0, 1.0), 3.0) * 0.22;
         }
         base = col;
@@ -1033,8 +1758,39 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     tm = pow(clamp(tm, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
     let r2 = length(q * vec2<f32>(0.55, 0.62));
     tm *= 1.0 - 0.26 * smoothstep(0.55, 1.45, r2);
+    return tm;
+}
+
+// Rotated-grid supersampling pattern (pixel units).
+fn oc_ss_offset(i: i32, n: i32) -> vec2<f32> {
+    if (n == 2) { return select(vec2<f32>(-0.25, -0.25), vec2<f32>(0.25, 0.25), i == 0); }
+    if (i == 0) { return vec2<f32>(0.125, 0.375); }
+    if (i == 1) { return vec2<f32>(-0.375, 0.125); }
+    if (i == 2) { return vec2<f32>(0.375, -0.125); }
+    return vec2<f32>(-0.125, -0.375);
+}
+
+@fragment
+fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    // Pixel footprint in uv space (evaluated in uniform control flow).
+    let px = fwidth(uv);
+    let qraw = u(18u);
+    // quality < 0 = interactive draft while the camera moves (see eye_shader.rs).
+    let draft = qraw < -0.5;
+    let quality = clamp(qraw, 0.0, 2.0);
+    let ray_mode = u(17u) > 0.5 && !draft;
+    var n_s = 1;
+    if (!draft) {
+        if (ray_mode || quality > 1.5) { n_s = 4; } else if (quality > 0.5) { n_s = 2; }
+    }
+    var acc = vec3<f32>(0.0);
+    for (var i = oc_zero(); i < n_s; i = i + 1) {
+        let off = select(vec2<f32>(0.0), oc_ss_offset(i, n_s), n_s > 1);
+        acc += oc_render(uv + off * px, quality, ray_mode, draft, px.y * 2.0);
+    }
+    var tm = acc / f32(n_s);
     let grain = (oc_hash12(floor(uv * vec2<f32>(u(0u) * 900.0, 640.0))) - 0.5) * 0.012;
-    tm += vec3<f32>(grain);
-    tm = clamp(tm, vec3<f32>(0.0), vec3<f32>(1.0));
+    tm = clamp(tm + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
     return rune_from_srgb(vec4<f32>(tm, 1.0));
 }
