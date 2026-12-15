@@ -267,14 +267,36 @@ fn oc_map(p: vec3<f32>) -> OcHit {
 // Studio environment, retinal vessels and retina colour
 // ---------------------------------------------------------------------------
 
+// Rectangular studio softbox reflection (angular box in the tangent plane of `ldir`). Gives the
+// wet cornea and limbus a photo-like window reflection instead of only round blobs.
+fn oc_box_light(d: vec3<f32>, ldir: vec3<f32>, hw: f32, hh: f32, soft: f32) -> f32 {
+    let f = normalize(ldir);
+    let upv = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(f.y) > 0.92);
+    let r = normalize(cross(f, upv));
+    let u = cross(r, f);
+    let v = normalize(d);
+    let facing = dot(v, f);
+    let denom = max(abs(facing), 0.001);
+    let x = abs(dot(v, r) / denom);
+    let y = abs(dot(v, u) / denom);
+    let mx = 1.0 - smoothstep(hw - soft, hw + soft, x);
+    let my = 1.0 - smoothstep(hh - soft, hh + soft, y);
+    return mx * my * smoothstep(0.0, 0.2, facing);
+}
+
 fn oc_studio_env(d: vec3<f32>) -> vec3<f32> {
     let yy = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
     var c = mix(vec3<f32>(0.010, 0.014, 0.022), vec3<f32>(0.040, 0.052, 0.072), smoothstep(0.0, 1.0, yy));
-    let k = dot(d, normalize(vec3<f32>(-0.46, 0.64, 0.62)));
-    c += vec3<f32>(1.0, 0.93, 0.84) * smoothstep(0.86, 0.985, k) * 3.0;
-    c += vec3<f32>(1.0, 0.86, 0.70) * pow(clamp(k, 0.0, 1.0), 42.0) * 1.4;
-    let s = dot(d, normalize(vec3<f32>(0.70, 0.32, 0.60)));
-    c += vec3<f32>(0.35, 0.58, 0.85) * smoothstep(0.90, 0.992, s) * 1.1;
+    let key_dir = normalize(vec3<f32>(-0.46, 0.64, 0.62));
+    let k = dot(d, key_dir);
+    c += vec3<f32>(1.0, 0.93, 0.84) * smoothstep(0.86, 0.985, k) * 2.2;
+    c += vec3<f32>(1.0, 0.86, 0.70) * pow(clamp(k, 0.0, 1.0), 42.0) * 1.0;
+    // Large key softbox (upper-left window) + narrow cool rim strip (right window).
+    c += vec3<f32>(1.0, 0.97, 0.92) * oc_box_light(d, key_dir, 0.32, 0.17, 0.055) * 4.6;
+    let win2 = normalize(vec3<f32>(0.70, 0.32, 0.60));
+    c += vec3<f32>(0.74, 0.88, 1.0) * oc_box_light(d, win2, 0.085, 0.30, 0.04) * 2.6;
+    let s = dot(d, win2);
+    c += vec3<f32>(0.35, 0.58, 0.85) * smoothstep(0.90, 0.992, s) * 0.7;
     let r = dot(d, normalize(vec3<f32>(0.20, 0.15, -0.96)));
     c += vec3<f32>(0.95, 0.45, 0.22) * pow(clamp(r, 0.0, 1.0), 22.0) * 0.45;
     return c;
@@ -516,6 +538,9 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
             col = mix(col, vec3<f32>(0.42, 0.13, 0.17), ve.y * 0.56 * pulse);
         }
         var lit = oc_light(col, n, v, 0.42, 64.0);
+        // Warm subsurface-like wrap makes the sclera read as living tissue instead of painted plastic.
+        let kwrap = dot(n, normalize(vec3<f32>(-0.46, 0.64, 0.62))) * 0.5 + 0.5;
+        lit += col * vec3<f32>(0.30, 0.13, 0.085) * pow(clamp(kwrap, 0.0, 1.0), 2.2) * 0.24;
         lit *= 1.0 - 0.34 * limbal_dark;
         let limbal_gloss = smoothstep(8.8, 9.95, p.z) * smoothstep(4.7, 6.0, rho);
         lit += oc_studio_env(reflect(-v, n)) * limbal_gloss * 0.035;
@@ -595,8 +620,10 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
         ic = mix(ic, vec3<f32>(0.64, 0.435, 0.205), coll * (0.52 + 0.26 * f2));
         ic += vec3<f32>(0.14, 0.095, 0.045) * (f1 - 0.5) * fibmod * (0.45 + 0.55 * smoothstep(0.12, 0.65, uu));
         ic -= vec3<f32>(0.055, 0.035, 0.018) * f2 * (1.0 - pup_zone) * 0.7;
-        ic = mix(ic, vec3<f32>(0.055, 0.028, 0.018), crypt * 0.70);
-        ic = mix(ic, vec3<f32>(0.075, 0.042, 0.025), furrow * 0.42);
+        let pigment = smoothstep(0.70, 0.95, 0.5 + 0.5 * sin(ang * 13.0 + 2.0 * sin(ang * 5.0 + uu * 6.0)) * sin(uu * 9.0 + ang * 3.0));
+        ic = mix(ic, vec3<f32>(0.58, 0.36, 0.14), pigment * 0.22 * (1.0 - smoothstep(0.64, 0.90, uu)));
+        ic = mix(ic, vec3<f32>(0.055, 0.028, 0.018), crypt * 0.74);
+        ic = mix(ic, vec3<f32>(0.075, 0.042, 0.025), furrow * 0.46);
         ic += vec3<f32>(0.16, 0.11, 0.05) * exp(-pow((uu - (coll_r + 0.035)) / 0.032, 2.0)) * 0.42;
         ic *= 1.0 - 0.32 * smoothstep(0.62, 0.94, uu) * (0.45 + 0.55 * crypt_a);
         ic = mix(ic, vec3<f32>(0.085, 0.075, 0.070), smoothstep(0.88, 1.0, uu) * 0.78);
@@ -924,7 +951,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
                     let refl_dir = reflect(rd, n2);
                     let lk = normalize(vec3<f32>(-0.46, 0.64, 0.62));
                     let ls = normalize(vec3<f32>(0.70, 0.32, 0.60));
-                    let hl = pow(max(dot(refl_dir, lk), 0.0), 420.0) * 9.0 + pow(max(dot(refl_dir, ls), 0.0), 120.0) * 1.6;
+                    let hl = pow(max(dot(refl_dir, lk), 0.0), 520.0) * 5.5 + pow(max(dot(refl_dir, ls), 0.0), 140.0) * 1.1;
                     let sky = oc_studio_env(refl_dir);
                     cornea_refl = sky * (0.55 + 0.20 * (1.0 - ndv)) + vec3<f32>(1.0, 0.96, 0.90) * hl;
                     if (oc_vis(2)) {

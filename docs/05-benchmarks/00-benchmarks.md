@@ -143,7 +143,7 @@ target/release/oculum-serve 5199 apps/web/dist   # or: scripts/web.sh serve 5199
 
 ## 8. Post-redesign release measurements (same day, final)
 
-- **Bundle**: `app_bg.wasm` **16,366,307 bytes raw / 5,948,089 bytes gzip**; `app.js` 162,073 bytes;
+- **Bundle**: `app_bg.wasm` **16,367,923 bytes raw / 5,948,791 bytes gzip**; `app.js` 162,073 bytes;
   dist ≈17 MiB; incremental `scripts/web.sh build` 8–12 s after first build; no `wasm-opt` installed.
 - **Native tests**: 26 pass (`oculum-core` 6, `oculum-optics` 7, `oculum-vision` 6 unit + 7
   integration). `cargo check -p oculum-ajika` still succeeds after anatomy additions.
@@ -161,3 +161,8 @@ target/release/oculum-serve 5199 apps/web/dist   # or: scripts/web.sh serve 5199
   driven by Rune `ShaderStatus` rather than a fixed timeout.
 - **Not measured**: sustained FPS (harness rAF throttling), memory, GPU pipeline compile time in CI
   runners, mobile touch.
+
+- **Post-material-study build**: rectangular softbox reflections + sclera subsurface wrap + iris
+  pigment mottling added after reviewing 16 reference images; final wasm 16,367,923 B raw /
+  5,948,791 B gzip (app.js 162,073 B). GitHub Pages workflow completed in 5m57s + 10s deploy; live
+  URL returned HTTP 200.

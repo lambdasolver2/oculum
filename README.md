@@ -50,7 +50,7 @@ dark technical viewport with collapsible headers. The responsive layout is compu
 root size every frame: panel widths adapt at 1200 px and 1000 px breakpoints, panels collapse to
 rails, and the Atlas toolbar, sliders, scene cards, snapshot grids and hypothesis filters reflow
 instead of clipping. See [docs/01-research/refs](docs/01-research/refs) for the public anatomy
-reference images used during the 3D realism review (documentation only, not shipped at runtime).
+reference images (16 photos/diagrams/histology images including eye, iris macro, fundus, orbit/muscles, optic pathway, stomach wall, intestinal villi, GI layout and nerve structure) and the [material recipe notes](docs/01-research/refs/MATERIALS.md) that map them to procedural albedo/roughness/specular choices (documentation only, not shipped at runtime).
 
 ### Loading experience
 
@@ -164,7 +164,7 @@ Persistent cache lives in `.ajika-cache/oculum-ajika/` (redb-backed, gitignored)
   (All / Guts / Blood supply / Nerves), zoom buttons + wheel + Fit, picking with zoom, Compare the
   new Differential tree branches, Flashes simulation animation and mechanism switching, Vision Lab
   (baseline 2026 metrics), Case dossier, Optics (emmetrope → myope) and help modal.
-- **Release bundle** (latest): `app_bg.wasm` **16,366,307 bytes raw / 5,948,089 bytes gzip**;
+- **Release bundle** (latest): `app_bg.wasm` **16,367,923 bytes raw / 5,948,791 bytes gzip**;
   `app.js` 162,073 bytes; dist ≈17 MiB. Exact measurements and caveats are in
   [docs/05-benchmarks/00-benchmarks.md](docs/05-benchmarks/00-benchmarks.md); the browser harness
   throttles `requestAnimationFrame`, so no hardware FPS claim is made.

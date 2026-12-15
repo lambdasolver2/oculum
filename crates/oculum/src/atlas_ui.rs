@@ -872,7 +872,7 @@ fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         if !always && placed.len() >= 7 {
             continue;
         }
-        if !always && placed.iter().any(|(qx, qy, _)| (px - qx).hypot(py - qy) < 44.0) {
+        if !always && placed.iter().any(|(qx, qy, _)| (px - qx).hypot(py - qy) < 58.0) {
             continue;
         }
         placed.retain(|(_, _, qst)| qst.id != st.id);
