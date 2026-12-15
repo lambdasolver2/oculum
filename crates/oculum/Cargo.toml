@@ -1,0 +1,15 @@
+[package]
+name = "oculum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+rune.workspace = true
+oculum-core.workspace = true
+oculum-optics.workspace = true
+oculum-vision.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

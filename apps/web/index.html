@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual" />
+  <meta name="color-scheme" content="light dark" />
+  <title>OCULUM — Eye Atlas &amp; Visual-Field Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='6' fill='%230696d7'/%3E%3Ccircle cx='32' cy='32' r='20' fill='%23ffffff'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%237a4a1d'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23070b11'/%3E%3Ccircle cx='28' cy='28' r='2.4' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <style>
+    :root { --bg: #e8edf2; --panel: #f8fafc; --head: #eef0f2; --line: #d6dbe0; --line-hi: #b7c5d2; --text: #1e2a34; --body: #3b4854; --muted: #6c7885; --dim: #98a4b0; --accent: #0696d7; --ink: #075d86; --gold: #a56410; --red: #b42318; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    #boot {
+      position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+      background:
+        linear-gradient(#ffffff0d 1px, transparent 1px) 0 0 / 100% 26px,
+        linear-gradient(90deg, #ffffff0d 1px, transparent 1px) 0 0 / 26px 100%,
+        radial-gradient(ellipse at 50% 38%, #f7f9fb 0%, #e9eef3 58%, #dde4eb 100%);
+      pointer-events: none; transition: opacity 0.4s ease; user-select: none;
+    }
+    #boot.gone { opacity: 0; }
+    .boot-card { width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--line-hi); box-shadow: 0 14px 44px rgba(11, 17, 25, 0.16); }
+    .boot-strip { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 9px; background: var(--head); border-bottom: 1px solid var(--line); color: var(--body); font-size: 9.2px; font-weight: 650; letter-spacing: 0.04em; }
+    .boot-strip .dot { width: 6px; height: 6px; border-radius: 1px; background: var(--accent); }
+    .boot-strip .right { margin-left: auto; color: var(--muted); font-weight: 600; }
+    .boot-main { padding: 20px 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+    .boot-eye { width: 62px; height: 62px; display: grid; place-items: center; }
+    .boot-name { font-size: 21px; font-weight: 750; letter-spacing: 0.24em; padding-left: 0.24em; color: var(--text); }
+    .boot-sub { font-size: 9.4px; font-weight: 650; letter-spacing: 0.15em; color: var(--muted); text-transform: uppercase; }
+    .boot-rule { width: 38px; height: 2px; background: var(--accent); margin: 2px 0 4px; }
+    .boot-status { display: flex; align-items: center; gap: 7px; color: var(--body); font-size: 11px; min-height: 16px; }
+    .dot-pulse { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1.05s ease-in-out infinite; flex: none; }
+    @keyframes pulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+    .boot-progress { width: min(360px, 84%); height: 4px; background: #d9e1e8; border-radius: 2px; overflow: hidden; margin-top: 2px; }
+    #boot-fill { height: 100%; width: 6%; background: var(--accent); border-radius: 2px; transition: width 0.35s ease; }
+    .boot-meta { display: flex; justify-content: space-between; width: min(360px, 84%); font-size: 8.6px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .boot-note { margin-top: 3px; font-size: 9.4px; color: var(--muted); line-height: 1.5; }
+    .boot-note b { color: var(--gold); font-weight: 650; }
+    #boot-error { display: none; margin-top: 6px; padding: 9px 10px; border: 1px solid rgba(180, 35, 24, 0.45); background: #fdf0ef; color: var(--red); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; max-width: 420px; text-align: left; width: 100%; }
+    @media (prefers-reduced-motion: reduce) { .dot-pulse { animation: none; opacity: 0.85; } #boot { transition: none; } #boot-fill { transition: none; } }
+  </style>
+  <script>window.__oculumStart = performance.now();</script>
+</head>
+<body>
+  <div id="boot" aria-live="polite">
+    <div class="boot-card">
+      <div class="boot-strip"><span class="dot"></span>OCULUM · STARTUP<span class="right">RUST + RUNE + WEBGPU</span></div>
+      <div class="boot-main">
+        <div class="boot-eye" aria-hidden="true">
+          <svg width="60" height="60" viewBox="0 0 60 60" fill="none">
+            <circle cx="30" cy="30" r="27" fill="#f4f0e8" stroke="#b7c5d2"/>
+            <path d="M8 30c6-9 13-14 22-14s16 5 22 14c-6 9-13 14-22 14S14 39 8 30Z" fill="#ffffff" stroke="#c7d2dd"/>
+            <circle cx="30" cy="30" r="11.5" fill="#8a5a24"/>
+            <circle cx="30" cy="30" r="8.6" fill="#b9833e"/>
+            <circle cx="30" cy="30" r="5" fill="#080b10"/>
+            <circle cx="26.5" cy="26.5" r="2" fill="#eaf7ff"/>
+          </svg>
+        </div>
+        <div class="boot-name">OCULUM</div>
+        <div class="boot-sub">Eye Atlas &amp; Visual-Field Lab</div>
+        <div class="boot-rule"></div>
+        <div class="boot-status"><span class="dot-pulse" id="boot-dot"></span><span id="boot-status">Loading WebAssembly module…</span></div>
+        <div class="boot-progress"><div id="boot-fill"></div></div>
+        <div class="boot-meta"><span id="boot-step">MODULE</span><span id="boot-pct">6%</span></div>
+        <div class="boot-note"><b>Educational visualization only</b> · not a medical device · not a diagnosis<br/>Procedural anatomy &amp; pathophysiology · no external 3D assets</div>
+        <div id="boot-error" role="alert"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module">
+    const boot = document.getElementById('boot');
+    const err = document.getElementById('boot-error');
+    const fill = document.getElementById('boot-fill');
+    const pct = document.getElementById('boot-pct');
+    const step = document.getElementById('boot-step');
+    const statusText = document.getElementById('boot-status');
+    const setProgress = (p, label, stepName) => {
+      fill.style.width = p + '%';
+      pct.textContent = p + '%';
+      if (label) statusText.textContent = label;
+      if (stepName) step.textContent = stepName;
+    };
+    const fail = (e) => {
+      console.error(e);
+      document.getElementById('boot-dot').style.background = '#b42318';
+      err.style.display = 'block';
+      err.textContent = 'OCULUM could not start:\n' + (e && e.message ? e.message : String(e));
+    };
+    window.addEventListener('error', (e) => { if (window.__oculum?.frames) return; boot.classList.remove('gone'); fail(e.error || e.message); });
+    window.addEventListener('unhandledrejection', (e) => { if (window.__oculum?.frames) return; boot.classList.remove('gone'); fail(e.reason); });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    try {
+      setProgress(12, 'Loading WebAssembly JavaScript module…', 'MODULE');
+      // Retry the module fetch a couple of times: navigation from another heavy WebGPU page can
+      // abort the first fetch in some browsers; a fresh fetch succeeds without bugging the user.
+      let mod = null;
+      for (let attempt = 0; attempt < 3 && !mod; attempt++) {
+        try {
+          mod = await import('./app.js');
+        } catch (e) {
+          if (attempt === 2) throw e;
+          await sleep(250 * (attempt + 1));
+        }
+      }
+      setProgress(32, 'Fetching WebAssembly binary (≈6 MB gzip)…', 'WASM');
+      let inited = false;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3 && !inited; attempt++) {
+        try {
+          if (attempt === 0) {
+            await mod.default({ module_or_path: './app_bg.wasm' });
+          } else {
+            // Streaming compilation can be aborted by the browser after a heavy previous page;
+            // fall back to a plain fetch of the bytes and instantiate from the buffer.
+            const resp = await fetch('./app_bg.wasm', { cache: 'no-store' });
+            if (!resp.ok) throw new Error('wasm HTTP ' + resp.status);
+            const bytes = await resp.arrayBuffer();
+            await mod.default({ module_or_path: bytes });
+          }
+          inited = true;
+        } catch (e) {
+          lastErr = e;
+          setProgress(40, 'Retrying WebAssembly start…', 'WASM');
+          await sleep(350 * (attempt + 1));
+        }
+      }
+      if (!inited) throw lastErr || new Error('wasm init failed');
+      setProgress(66, 'Compiling procedural SDF eye shader & field engine…', 'WEBGPU');
+      // Hide the shell once Rune has painted its first frames. The in-app 3D overlay then shows
+      // the animated progress bar until the WebGPU pipeline has finished compiling.
+      const t0 = performance.now();
+      const tick = () => {
+        const elapsed = performance.now() - t0;
+        const frames = window.__oculum?.frames || 0;
+        if (frames > 0) {
+          setProgress(100, 'Ready', 'READY');
+          boot.classList.add('gone');
+          setTimeout(() => boot.remove(), 500);
+          return;
+        }
+        if (elapsed > 16000) {
+          boot.classList.add('gone');
+          setTimeout(() => boot.remove(), 500);
+          return;
+        }
+        const p = Math.min(94, 66 + Math.round(elapsed / 1000 * 4));
+        setProgress(p, 'Waiting for first Rune / WebGPU frame…', 'WEBGPU');
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    } catch (e) {
+      fail(e);
+    }
+  </script>
+</body>
+</html>

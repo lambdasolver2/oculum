@@ -1,0 +1,10 @@
+[package]
+name = "oculum-vision"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+oculum-core.workspace = true
+oculum-optics.workspace = true

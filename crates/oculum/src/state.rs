@@ -1,0 +1,1125 @@
+//! Application state, actions and the guided tour for OCULUM.
+
+use oculum_core::{AnatomyStructure, DdxDomain, EvidenceTier, STRUCTURES};
+use oculum_optics::{OpticsEvaluation, RayTraceResult, evaluate_reduced_eye, trace_fan};
+use oculum_vision::{
+    AuraMode, Eye, MonocularEye, ScenarioFrame, ScenarioId, ScenarioTier, Side,
+    binocular_metrics, field_metrics, format_time_label, frame_for_scenario, scenario_by_id,
+};
+use rune::TextEdit;
+
+use crate::raster::{self, Caches};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Atlas,
+    Vision,
+    Decision,
+    Flashes,
+    Case,
+    Optics,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 6] = [
+        Mode::Atlas,
+        Mode::Vision,
+        Mode::Decision,
+        Mode::Flashes,
+        Mode::Case,
+        Mode::Optics,
+    ];
+    pub const fn id(self) -> &'static str {
+        match self {
+            Mode::Atlas => "atlas",
+            Mode::Vision => "vision",
+            Mode::Decision => "decision",
+            Mode::Flashes => "flashes",
+            Mode::Case => "case",
+            Mode::Optics => "optics",
+        }
+    }
+    pub const fn label(self) -> &'static str {
+        match self {
+            Mode::Atlas => "Atlas",
+            Mode::Vision => "Vision Lab",
+            Mode::Decision => "Differential",
+            Mode::Flashes => "Flashes",
+            Mode::Case => "Case",
+            Mode::Optics => "Optics",
+        }
+    }
+    pub const fn hotkey(self) -> &'static str {
+        match self {
+            Mode::Atlas => "1",
+            Mode::Vision => "2",
+            Mode::Decision => "3",
+            Mode::Flashes => "4",
+            Mode::Case => "5",
+            Mode::Optics => "6",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisionScene {
+    Amsler,
+    Reading,
+    Night,
+    Snellen,
+}
+
+impl VisionScene {
+    pub const ALL: [VisionScene; 4] = [
+        VisionScene::Amsler,
+        VisionScene::Reading,
+        VisionScene::Night,
+        VisionScene::Snellen,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            VisionScene::Amsler => "Amsler grid",
+            VisionScene::Reading => "Reading card",
+            VisionScene::Night => "Night street",
+            VisionScene::Snellen => "Snellen chart",
+        }
+    }
+    pub const fn idx(self) -> usize {
+        match self {
+            VisionScene::Amsler => 0,
+            VisionScene::Reading => 1,
+            VisionScene::Night => 2,
+            VisionScene::Snellen => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraPreset {
+    Home,
+    Anterior,
+    Lateral,
+    Cutaway,
+    Fundus,
+    OpticNerve,
+    Orbit,
+    Pathway,
+}
+
+impl CameraPreset {
+    pub const ALL: [CameraPreset; 8] = [
+        CameraPreset::Home,
+        CameraPreset::Anterior,
+        CameraPreset::Lateral,
+        CameraPreset::Cutaway,
+        CameraPreset::Fundus,
+        CameraPreset::OpticNerve,
+        CameraPreset::Orbit,
+        CameraPreset::Pathway,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            CameraPreset::Home => "Home",
+            CameraPreset::Anterior => "Anterior",
+            CameraPreset::Lateral => "Lateral",
+            CameraPreset::Cutaway => "Cutaway",
+            CameraPreset::Fundus => "Fundus",
+            CameraPreset::OpticNerve => "Optic nerve",
+            CameraPreset::Orbit => "Orbit",
+            CameraPreset::Pathway => "Pathway",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    Performance,
+    Balanced,
+    Cinematic,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 3] = [Quality::Performance, Quality::Balanced, Quality::Cinematic];
+    pub const fn label(self) -> &'static str {
+        match self {
+            Quality::Performance => "Performance",
+            Quality::Balanced => "Balanced",
+            Quality::Cinematic => "Cinematic",
+        }
+    }
+    pub const fn value(self) -> f32 {
+        match self {
+            Quality::Performance => 0.0,
+            Quality::Balanced => 1.0,
+            Quality::Cinematic => 2.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastAction {
+    DisableRay,
+}
+
+pub struct Toast {
+    pub id: u32,
+    pub kind: ToastKind,
+    pub message: String,
+    pub action_label: Option<&'static str>,
+    pub action: Option<ToastAction>,
+    pub expires_at: f64,
+}
+
+pub struct TourStep {
+    pub title: &'static str,
+    pub body: &'static str,
+    pub mode: Mode,
+    pub scenario_id: ScenarioId,
+    pub scenario_t: Option<f64>,
+    pub aura_mode: Option<AuraMode>,
+    pub scenario_eye: Option<MonocularEye>,
+    pub camera_preset: Option<CameraPreset>,
+    pub cutaway: Option<f32>,
+    pub explode: Option<f32>,
+    pub light: Option<f32>,
+    pub accommodation: Option<f32>,
+    pub vision_scene: Option<VisionScene>,
+    pub eye: Option<Eye>,
+    pub scene_fov: Option<i32>,
+    pub axial_length_mm: Option<f64>,
+}
+
+pub const TOUR_STEPS: [TourStep; 11] = [
+    TourStep {
+        title: "A 24 mm universe",
+        body: "This is a right eye at anatomical scale — 1 scene unit is 1 millimetre. Cornea, iris, lens, retina and optic nerve are procedural SDF geometry rendered live by a Rune fragment shader, not a downloaded model. Drag to orbit; click a structure or its label to inspect it.",
+        mode: Mode::Atlas,
+        scenario_id: ScenarioId::Healthy,
+        scenario_t: None,
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: Some(CameraPreset::Home),
+        cutaway: Some(0.0),
+        explode: Some(0.0),
+        light: None,
+        accommodation: None,
+        vision_scene: None,
+        eye: None,
+        scene_fov: None,
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "Light's first surfaces",
+        body: "The tear film and aspheric cornea (43 D of the eye's ~60 D) are the first refractive surfaces. Open the cutaway to see the anterior chamber, iris, lens, ciliary body and zonules — and watch the pupil answer the light slider.",
+        mode: Mode::Atlas,
+        scenario_id: ScenarioId::Healthy,
+        scenario_t: None,
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: Some(CameraPreset::Cutaway),
+        cutaway: Some(0.55),
+        explode: Some(0.0),
+        light: Some(0.5),
+        accommodation: Some(0.35),
+        vision_scene: None,
+        eye: None,
+        scene_fov: None,
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "Retina & its blood supply",
+        body: "Switch to the Fundus camera to look from inside the vitreous at the optic disc, macula and arcuate retinal vessels. The outer retina and fovea depend on the choroid — one of the highest-flow tissues per gram in the body.",
+        mode: Mode::Atlas,
+        scenario_id: ScenarioId::Baseline,
+        scenario_t: Some(2026.0),
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: Some(CameraPreset::Fundus),
+        cutaway: Some(0.0),
+        explode: Some(0.0),
+        light: None,
+        accommodation: None,
+        vision_scene: None,
+        eye: None,
+        scene_fov: None,
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "Ten years of dead pixels",
+        body: "The patient reports ~10 fixed scotomas accumulating over a decade, right eye worse, with a larger new spot mid-2025 and another area in 2026. This model places illustrative scotomas on the same deterministic field engine used by the perimetry maps and the first-person scene.",
+        mode: Mode::Vision,
+        scenario_id: ScenarioId::Baseline,
+        scenario_t: Some(2026.0),
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: None,
+        cutaway: None,
+        explode: None,
+        light: None,
+        accommodation: None,
+        vision_scene: Some(VisionScene::Amsler),
+        eye: Some(Eye::OD),
+        scene_fov: Some(30),
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "When an artery spasms",
+        body: "Retinal migraine / vasospasm is a plausible hypothesis: transient constriction produces shimmer and a negative scotoma lasting 5–10 minutes. Scrub the episode clock from onset to resolution and watch the first-person night street fill with scintillation.",
+        mode: Mode::Vision,
+        scenario_id: ScenarioId::Vasospasm,
+        scenario_t: Some(180.0),
+        aura_mode: None,
+        scenario_eye: Some(MonocularEye::OD),
+        camera_preset: None,
+        cutaway: None,
+        explode: None,
+        light: None,
+        accommodation: None,
+        vision_scene: Some(VisionScene::Night),
+        eye: Some(Eye::OD),
+        scene_fov: Some(60),
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "The shimmering border",
+        body: "A migraine aura is cortical spreading depression over V1: a positive scintillating zig-zag border marches outward at ~2.5°/min in both eyes on the same side (homonymous), leaving a transient negative scotoma. Watch it cross the night street in both eyes.",
+        mode: Mode::Vision,
+        scenario_id: ScenarioId::MigraineAura,
+        scenario_t: Some(1080.0),
+        aura_mode: Some(AuraMode::Aura),
+        scenario_eye: None,
+        camera_preset: None,
+        cutaway: None,
+        explode: None,
+        light: None,
+        accommodation: None,
+        vision_scene: Some(VisionScene::Night),
+        eye: Some(Eye::OU),
+        scene_fov: Some(60),
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "The half-vision morning",
+        body: "On 10 Oct 2026 the patient woke with half his vision gone and spent a day in hospital, calling it 'another migraine aura'. A persistent dense homonymous hemianopia WITHOUT shimmer is a stroke/TIA red flag — this comparator shows why sudden half-field loss needs emergency exclusion.",
+        mode: Mode::Vision,
+        scenario_id: ScenarioId::MigraineAura,
+        scenario_t: Some(1080.0),
+        aura_mode: Some(AuraMode::Tia),
+        scenario_eye: None,
+        camera_preset: None,
+        cutaway: None,
+        explode: None,
+        light: None,
+        accommodation: None,
+        vision_scene: Some(VisionScene::Reading),
+        eye: Some(Eye::OU),
+        scene_fov: Some(60),
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "VZV, Susac & the suspect list",
+        body: "The eye disease began ~10 years before VZV meningitis. VZV retinitis, Susac syndrome (CD8+ T-cell endotheliopathy causing branch retinal artery occlusions), immune photoreceptor injury and mitochondrial failure each explain only parts of the story. The Case tab keeps fit, gaps and discriminating tests side by side.",
+        mode: Mode::Atlas,
+        scenario_id: ScenarioId::Susac,
+        scenario_t: None,
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: Some(CameraPreset::Home),
+        cutaway: Some(0.0),
+        explode: Some(0.0),
+        light: None,
+        accommodation: None,
+        vision_scene: None,
+        eye: None,
+        scene_fov: None,
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "A speculative immune attack",
+        body: "Could persistent viral proteins make the immune system attack rods and cones? No antibody, ERG, FAF or outer-retinal OCT data exist in this case — the scenario is labelled speculative and every lesion is illustrative. Explore the lesion map and the fundus overlay to see the model.",
+        mode: Mode::Atlas,
+        scenario_id: ScenarioId::Immune,
+        scenario_t: Some(2026.0),
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: Some(CameraPreset::Fundus),
+        cutaway: Some(0.0),
+        explode: Some(0.0),
+        light: None,
+        accommodation: None,
+        vision_scene: None,
+        eye: None,
+        scene_fov: None,
+        axial_length_mm: None,
+    },
+    TourStep {
+        title: "How the eye focuses",
+        body: "Exact Snell ray tracing through four spherical surfaces shows how axial length and accommodation move the focus off the retina — and why 1 mm matters. The reduced-eye model turns defocus into a blur circle and approximate acuity.",
+        mode: Mode::Optics,
+        scenario_id: ScenarioId::Healthy,
+        scenario_t: None,
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: None,
+        cutaway: None,
+        explode: None,
+        light: Some(0.68),
+        accommodation: Some(0.0),
+        vision_scene: None,
+        eye: None,
+        scene_fov: None,
+        axial_length_mm: Some(24.0),
+    },
+    TourStep {
+        title: "What the patient sees",
+        body: "The same field engine composites first-person scenes: black pixels are scotomas, gold light is positive shimmer, and the physiological blind spot sits ~15° temporal. Educational only — not a diagnosis, not perimetry and not a medical device.",
+        mode: Mode::Vision,
+        scenario_id: ScenarioId::Baseline,
+        scenario_t: Some(2026.0),
+        aura_mode: None,
+        scenario_eye: None,
+        camera_preset: None,
+        cutaway: None,
+        explode: None,
+        light: None,
+        accommodation: None,
+        vision_scene: Some(VisionScene::Night),
+        eye: Some(Eye::OU),
+        scene_fov: Some(60),
+        axial_length_mm: None,
+    },
+];
+
+pub const MAX_ACCOMMODATION_D: f64 = 9.5;
+
+pub struct AppState {
+    pub mode: Mode,
+    // Atlas
+    pub selected: Option<&'static str>,
+    pub hovered: Option<&'static str>,
+    pub search: TextEdit,
+    pub system_visible: [bool; 6],
+    pub hidden: Vec<&'static str>,
+    pub labels: bool,
+    pub cutaway: f32,
+    pub explode: f32,
+    pub camera: CameraPreset,
+    pub orbit_yaw: f32,
+    pub orbit_pitch: f32,
+    pub drag_yaw: f32,
+    pub drag_pitch: f32,
+    /// Optical magnification: 1.0 = preset framing, >1 zoomed in; wheel / pinch / buttons.
+    pub zoom: f32,
+    pub isolate: bool,
+    pub auto_rotate: bool,
+    pub light: f32,
+    pub accommodation: f32,
+    pub flow: f32,
+    pub quality: Quality,
+    pub ray_tracing: bool,
+    // Scenario
+    pub scenario_id: ScenarioId,
+    pub scenario_t: f64,
+    pub scenario_playing: bool,
+    pub aura_mode: AuraMode,
+    pub aura_side: Side,
+    pub scenario_eye: MonocularEye,
+    pub play_mult: f32,
+    // Vision lab
+    pub eye: Eye,
+    pub vision_scene: VisionScene,
+    pub scene_fov: i32,
+    // Optics
+    pub axial_length_mm: f64,
+    // Case
+    pub hypothesis_filter: Option<EvidenceTier>,
+    // Differential decision tree
+    pub ddx_domain: DdxDomain,
+    pub ddx_eye: u8,
+    pub ddx_time: u8,
+    pub ddx_sign: u8,
+    // Flash-pathophysiology simulation
+    pub flash_mech: usize,
+    pub flash_t: f32,
+    pub flash_playing: bool,
+    pub flash_dirty: bool,
+    // Tour
+    pub tour_step: Option<usize>,
+    pub tour_playing: bool,
+    pub tour_elapsed: f64,
+    // UI
+    pub left_open: bool,
+    pub right_open: bool,
+    pub help_open: bool,
+    pub toasts: Vec<Toast>,
+    pub next_toast_id: u32,
+    // clock / animation
+    pub clock: f64,
+    pub shader_time: f32,
+    pub last_clock: f64,
+    pub play_accum: f64,
+    // derived caches
+    pub vision_dirty: bool,
+    pub optics_dirty: bool,
+    pub frame: Option<ScenarioFrame>,
+    pub caches: Caches,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let mut s = Self {
+            mode: Mode::Atlas,
+            selected: None,
+            hovered: None,
+            search: TextEdit::new(""),
+            system_visible: [true; 6],
+            hidden: Vec::new(),
+            labels: true,
+            cutaway: 0.0,
+            explode: 0.0,
+            camera: CameraPreset::Home,
+            orbit_yaw: 0.0,
+            orbit_pitch: 0.0,
+            drag_yaw: 0.0,
+            drag_pitch: 0.0,
+            zoom: 1.0,
+            isolate: false,
+            auto_rotate: false,
+            light: 0.68,
+            accommodation: 0.0,
+            flow: 0.7,
+            quality: Quality::Balanced,
+            ray_tracing: false,
+            scenario_id: ScenarioId::Healthy,
+            scenario_t: 0.0,
+            scenario_playing: false,
+            aura_mode: AuraMode::Aura,
+            aura_side: Side::Right,
+            scenario_eye: MonocularEye::OD,
+            play_mult: 1.0,
+            eye: Eye::OD,
+            vision_scene: VisionScene::Amsler,
+            scene_fov: 30,
+            axial_length_mm: 24.0,
+            hypothesis_filter: None,
+            ddx_domain: DdxDomain::BloodVascular,
+            ddx_eye: 0,
+            ddx_time: 0,
+            ddx_sign: 0,
+            flash_mech: 0,
+            flash_t: 0.0,
+            flash_playing: true,
+            flash_dirty: true,
+            tour_step: None,
+            tour_playing: false,
+            tour_elapsed: 0.0,
+            left_open: true,
+            right_open: true,
+            help_open: false,
+            toasts: Vec::new(),
+            next_toast_id: 1,
+            clock: 0.0,
+            shader_time: 0.0,
+            last_clock: 0.0,
+            play_accum: 0.0,
+            vision_dirty: true,
+            optics_dirty: true,
+            frame: None,
+            caches: Caches::new(),
+        };
+        s.refresh_optics_if_needed();
+        s
+    }
+
+    /* ---------------------------- scenario helpers --------------------------- */
+
+    pub fn scenario(&self) -> &'static oculum_vision::Scenario {
+        scenario_by_id(self.scenario_id)
+    }
+
+    pub fn time_label(&self) -> String {
+        format_time_label(&self.scenario().time, self.scenario_t)
+    }
+
+    pub fn mark_vision_dirty(&mut self) {
+        self.vision_dirty = true;
+    }
+
+    pub fn refresh_derived_if_needed(&mut self) {
+        if self.vision_dirty && self.mode == Mode::Vision {
+            self.refresh_vision_caches();
+        }
+        if self.optics_dirty && self.mode == Mode::Optics {
+            self.refresh_optics_if_needed();
+        }
+        if self.mode == Mode::Flashes && self.flash_dirty {
+            self.refresh_flash_caches();
+        }
+    }
+
+    pub fn refresh_flash_caches(&mut self) {
+        crate::raster::render_flash_circuit(&self.caches.flash_circuit, self.flash_mech, self.flash_t);
+        crate::raster::render_flash_view(&self.caches.flash_view, self.flash_mech, self.flash_t);
+        self.flash_dirty = false;
+    }
+
+    pub fn set_flash_mech(&mut self, idx: usize) {
+        let idx = idx.min(oculum_core::FLASH_MECHANISMS.len() - 1);
+        if self.flash_mech != idx || self.flash_t > 0.99 {
+            self.flash_mech = idx;
+            self.flash_t = 0.0;
+            self.flash_dirty = true;
+        }
+    }
+
+    pub fn set_flash_t(&mut self, t: f32) {
+        self.flash_t = t.clamp(0.0, 1.0);
+        self.flash_dirty = true;
+    }
+
+    pub fn toggle_flash_play(&mut self) {
+        self.flash_playing = !self.flash_playing;
+    }
+
+    pub fn set_ddx_domain(&mut self, d: DdxDomain) {
+        self.ddx_domain = d;
+    }
+
+    pub fn refresh_vision_caches(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        let t_perf = crate::perf::now();
+        let sc = *self.scenario();
+        let frame = frame_for_scenario(
+            self.scenario_id,
+            self.scenario_t,
+            &oculum_vision::ScenarioFrameOptions {
+                aura_mode: self.aura_mode,
+                side: self.aura_side,
+                eye: Some(self.scenario_eye),
+            },
+        );
+        let _ = sc;
+        let t = self.scenario_t;
+        let m_od = field_metrics(&frame.od, t);
+        let m_os = field_metrics(&frame.os, t);
+        let m_ou = binocular_metrics(&frame.od, &frame.os, t);
+        raster::render_perimetry(&self.caches.perim_od, &frame.od, MonocularEye::OD, t, false);
+        raster::render_perimetry(&self.caches.perim_os, &frame.os, MonocularEye::OS, t, false);
+        raster::render_scene_field(
+            &self.caches.scene_field,
+            &frame.od,
+            &frame.os,
+            self.eye,
+            t,
+            f64::from(self.scene_fov),
+        );
+        self.caches.metrics = Some((m_od, m_os, m_ou));
+        self.frame = Some(frame);
+        self.vision_dirty = false;
+        #[cfg(target_arch = "wasm32")]
+        crate::perf::mark("vision-refresh", crate::perf::now() - t_perf);
+    }
+
+    pub fn refresh_optics_if_needed(&mut self) {
+        if !self.optics_dirty {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let t_perf = crate::perf::now();
+        let trace = self.optics_trace();
+        let ev = self.optics_eval();
+        raster::render_optics_diagram(&self.caches.optics_diagram, &trace);
+        raster::render_blur_preview(&self.caches.optics_blur, &self.caches.optics_snellen, &ev);
+        self.optics_dirty = false;
+        #[cfg(target_arch = "wasm32")]
+        crate::perf::mark("optics-refresh", crate::perf::now() - t_perf);
+    }
+
+    pub fn optics_trace(&self) -> RayTraceResult {
+        let r = pupil_radius_for_light(self.light).clamp(1.25, 4.2) as f64;
+        let mut opts = oculum_optics::TraceOptions::new(self.axial_length_mm, f64::from(self.accommodation), r);
+        opts.ray_count = Some(17);
+        trace_fan(&opts)
+    }
+
+    pub fn optics_eval(&self) -> OpticsEvaluation {
+        let r = pupil_radius_for_light(self.light).clamp(1.25, 4.2) as f64;
+        evaluate_reduced_eye(&oculum_optics::ReducedEyeInput {
+            axial_length_mm: self.axial_length_mm,
+            cornea_power_d: 43.0,
+            lens_power_d: 16.64,
+            accommodation_d: f64::from(self.accommodation) * MAX_ACCOMMODATION_D,
+            pupil_mm: 2.0 * r,
+            age: 30.0,
+        })
+    }
+
+    /* --------------------------------- modes -------------------------------- */
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        if self.mode == mode {
+            return;
+        }
+        let leaving_atlas = self.mode == Mode::Atlas && mode != Mode::Atlas;
+        let stop = matches!(mode, Mode::Case | Mode::Optics | Mode::Decision);
+        self.mode = mode;
+        if leaving_atlas {
+            self.ray_tracing = false;
+        }
+        if stop {
+            self.scenario_playing = false;
+            self.tour_playing = false;
+        }
+        if mode == Mode::Vision {
+            self.vision_dirty = true;
+        }
+        if mode == Mode::Optics {
+            self.optics_dirty = true;
+        }
+        if mode == Mode::Flashes {
+            self.flash_dirty = true;
+            self.flash_playing = true;
+            self.refresh_flash_caches();
+        }
+        if mode == Mode::Flashes || mode == Mode::Decision {
+            self.scenario_playing = false;
+        }
+        self.hovered = None;
+    }
+
+    /* --------------------------------- atlas -------------------------------- */
+
+    pub fn select_structure(&mut self, id: Option<&'static str>) {
+        self.selected = id;
+    }
+
+    pub fn toggle_system(&mut self, idx: usize) {
+        if let Some(v) = self.system_visible.get_mut(idx) {
+            *v = !*v;
+        }
+    }
+
+    pub fn set_all_systems(&mut self, on: bool) {
+        self.system_visible = [on; 6];
+    }
+
+    pub fn toggle_structure_visibility(&mut self, id: &'static str) {
+        if let Some(pos) = self.hidden.iter().position(|x| *x == id) {
+            self.hidden.remove(pos);
+        } else {
+            self.hidden.push(id);
+        }
+    }
+
+    pub fn structure_visible(&self, id: &'static str) -> bool {
+        let st = STRUCTURES.iter().find(|s| s.id == id);
+        if let Some(s) = st {
+            if self.system_visible[s.system as usize] == false {
+                return false;
+            }
+        }
+        !self.hidden.contains(&id)
+    }
+
+    pub fn set_camera(&mut self, preset: CameraPreset) {
+        self.camera = preset;
+        self.orbit_yaw = 0.0;
+        self.orbit_pitch = 0.0;
+        self.zoom = 1.0;
+        self.hovered = None;
+    }
+
+    /// Multiply the current magnification, clamped to a useful macro-to-context range.
+    pub fn zoom_by(&mut self, factor: f32) {
+        if factor.is_finite() && factor > 0.0 {
+            self.zoom = (self.zoom * factor).clamp(0.45, 2.6);
+        }
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.zoom = 1.0;
+    }
+
+    pub fn set_zoom(&mut self, zoom: f32) {
+        if zoom.is_finite() {
+            self.zoom = zoom.clamp(0.45, 2.6);
+        }
+    }
+
+    pub fn toggle_left_panel(&mut self) {
+        self.left_open = !self.left_open;
+    }
+
+    pub fn toggle_right_panel(&mut self) {
+        self.right_open = !self.right_open;
+    }
+
+    pub fn set_aura_side(&mut self, side: Side) {
+        if self.aura_side != side {
+            self.aura_side = side;
+            self.vision_dirty = true;
+        }
+    }
+
+    pub fn set_cutaway(&mut self, v: f32) {
+        self.cutaway = v.clamp(0.0, 1.0);
+    }
+
+    pub fn set_explode(&mut self, v: f32) {
+        self.explode = v.clamp(0.0, 1.0);
+    }
+
+    pub fn set_light(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        if (v - self.light).abs() > 1e-6 {
+            self.light = v;
+            // Optics diagram + blur preview depend on pupil radius, so invalidate their caches.
+            self.optics_dirty = true;
+        }
+    }
+
+    pub fn set_accommodation(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        if (v - self.accommodation).abs() > 1e-6 {
+            self.accommodation = v;
+            self.optics_dirty = true;
+        }
+    }
+
+    pub fn set_flow(&mut self, v: f32) {
+        self.flow = v.clamp(0.0, 1.0);
+    }
+
+    pub fn set_axial_length(&mut self, mm: f64) {
+        let v = mm.clamp(21.0, 27.0);
+        if (v - self.axial_length_mm).abs() > 1e-9 {
+            self.axial_length_mm = v;
+            self.optics_dirty = true;
+        }
+    }
+
+    pub fn apply_optics_preset(&mut self, preset: &str) {
+        let mm = match preset {
+            "myope" => 25.3,
+            "hyperope" => 22.6,
+            _ => 24.0,
+        };
+        self.axial_length_mm = mm;
+        self.accommodation = 0.0;
+        self.optics_dirty = true;
+    }
+
+    pub fn toggle_labels(&mut self) {
+        self.labels = !self.labels;
+    }
+
+    pub fn set_quality(&mut self, q: Quality) {
+        self.quality = q;
+    }
+
+    pub fn push_toast(&mut self, kind: ToastKind, message: impl Into<String>, action_label: Option<&'static str>, action: Option<ToastAction>) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        self.toasts.push(Toast {
+            id,
+            kind,
+            message: message.into(),
+            action_label,
+            action,
+            expires_at: self.clock + 8.0,
+        });
+    }
+
+    pub fn dismiss_toast(&mut self, id: u32) {
+        self.toasts.retain(|t| t.id != id);
+    }
+
+    pub fn run_toast_action(&mut self, id: u32) {
+        let action = self.toasts.iter().find(|t| t.id == id).and_then(|t| t.action);
+        self.dismiss_toast(id);
+        if action == Some(ToastAction::DisableRay) {
+            self.set_ray_tracing(false);
+        }
+    }
+
+    pub fn set_ray_tracing(&mut self, on: bool) {
+        if self.ray_tracing == on {
+            return;
+        }
+        self.ray_tracing = on;
+        if on {
+            self.mode = Mode::Atlas;
+            self.auto_rotate = false;
+            self.scenario_playing = false;
+            self.tour_playing = false;
+            self.push_toast(
+                ToastKind::Info,
+                "Ray-traced mode: heavier real-time reflection + soft-shadow SDF integration. Labels, cutaway and explode still work. Turn it off any time with R if it is slow.",
+                Some("Turn ray tracing off"),
+                Some(ToastAction::DisableRay),
+            );
+        }
+    }
+
+    /* ------------------------------- scenarios ------------------------------ */
+
+    pub fn set_scenario(&mut self, id: ScenarioId) {
+        let sc = scenario_by_id(id);
+        self.scenario_id = id;
+        self.scenario_t = sc.time.default_t;
+        self.aura_mode = AuraMode::Aura;
+        self.scenario_eye = match sc.active_eye_default {
+            Eye::OS => MonocularEye::OS,
+            _ => MonocularEye::OD,
+        };
+        self.eye = sc.active_eye_default;
+        self.scenario_playing = false;
+        self.play_accum = 0.0;
+        self.selected = None;
+        if id == ScenarioId::MigraineAura && self.mode == Mode::Atlas {
+            self.set_camera(CameraPreset::Pathway);
+        }
+        self.vision_dirty = true;
+    }
+
+    pub fn set_scenario_t(&mut self, t: f64) {
+        let sc = self.scenario();
+        self.scenario_t = t.clamp(sc.time.min, sc.time.max);
+        self.vision_dirty = true;
+    }
+
+    pub fn set_aura_mode(&mut self, mode: AuraMode) {
+        self.aura_mode = mode;
+        self.scenario_playing = false;
+        self.vision_dirty = true;
+    }
+
+    pub fn set_scenario_eye(&mut self, eye: MonocularEye) {
+        self.scenario_eye = eye;
+        self.eye = match eye {
+            MonocularEye::OD => Eye::OD,
+            MonocularEye::OS => Eye::OS,
+        };
+        self.vision_dirty = true;
+    }
+
+    pub fn toggle_play(&mut self) {
+        let sc = self.scenario();
+        if sc.time.play_speed <= 0.0 {
+            self.push_toast(ToastKind::Info, "This scenario is static — there is no episode clock to play.", None, None);
+            return;
+        }
+        if matches!(self.mode, Mode::Case | Mode::Optics) {
+            self.push_toast(ToastKind::Info, "Episode playback lives in Atlas and Vision Lab.", None, None);
+            return;
+        }
+        self.scenario_playing = !self.scenario_playing;
+        self.play_accum = 0.0;
+        if self.scenario_playing && self.scenario_t >= sc.time.max {
+            self.scenario_t = sc.time.min;
+            self.vision_dirty = true;
+        }
+    }
+
+    pub fn advance_playback(&mut self, dt: f64) {
+        if !self.scenario_playing {
+            return;
+        }
+        if !matches!(self.mode, Mode::Atlas | Mode::Vision) {
+            return;
+        }
+        let sc = self.scenario();
+        if sc.time.play_speed <= 0.0 {
+            self.scenario_playing = false;
+            return;
+        }
+        let span = sc.time.max - sc.time.min;
+        let mut next = self.scenario_t + sc.time.play_speed * f64::from(self.play_mult) * dt;
+        if next > sc.time.max && span > 0.0 {
+            next = sc.time.min + (next - sc.time.min) % span;
+        }
+        self.scenario_t = next.clamp(sc.time.min, sc.time.max);
+        self.vision_dirty = true;
+    }
+
+    /* ------------------------------ vision lab ------------------------------ */
+
+    pub fn set_eye(&mut self, eye: Eye) {
+        self.eye = eye;
+        self.vision_dirty = true;
+    }
+
+    pub fn set_vision_scene(&mut self, scene: VisionScene) {
+        self.vision_scene = scene;
+        if scene == VisionScene::Amsler {
+            self.scene_fov = 15;
+        } else if self.scene_fov == 15 {
+            self.scene_fov = 60;
+        }
+        self.vision_dirty = true;
+    }
+
+    pub fn set_scene_fov(&mut self, fov: i32) {
+        self.scene_fov = match fov {
+            15 | 30 | 60 | 90 => fov,
+            _ => 60,
+        };
+        self.vision_dirty = true;
+    }
+
+    /* -------------------------------- case ---------------------------------- */
+
+    pub fn set_hypothesis_filter(&mut self, f: Option<EvidenceTier>) {
+        self.hypothesis_filter = f;
+    }
+
+    /* -------------------------------- tour ---------------------------------- */
+
+    pub fn apply_tour_step(&mut self, index: usize, keep_playing: bool) {
+        let Some(step) = TOUR_STEPS.get(index) else { return };
+        let sc = scenario_by_id(step.scenario_id);
+        let scenario_t = step.scenario_t.unwrap_or(sc.time.default_t);
+        let aura_mode = step.aura_mode.unwrap_or(AuraMode::Aura);
+        let scenario_eye = step.scenario_eye.unwrap_or(match sc.active_eye_default {
+            Eye::OS => MonocularEye::OS,
+            _ => MonocularEye::OD,
+        });
+        self.mode = step.mode;
+        self.scenario_id = step.scenario_id;
+        self.scenario_t = scenario_t;
+        self.scenario_playing = false;
+        self.aura_mode = aura_mode;
+        self.scenario_eye = scenario_eye;
+        self.eye = step.eye.unwrap_or(sc.active_eye_default);
+        if let Some(vs) = step.vision_scene {
+            self.vision_scene = vs;
+        }
+        if let Some(fov) = step.scene_fov {
+            self.scene_fov = fov;
+        }
+        if let Some(cp) = step.camera_preset {
+            self.set_camera(cp);
+        }
+        if let Some(c) = step.cutaway {
+            self.cutaway = c;
+        }
+        if let Some(e) = step.explode {
+            self.explode = e;
+        }
+        if let Some(l) = step.light {
+            self.light = l;
+        }
+        if let Some(a) = step.accommodation {
+            self.accommodation = a;
+            self.optics_dirty = true;
+        } else {
+            self.optics_dirty = true;
+        }
+        if let Some(mm) = step.axial_length_mm {
+            self.axial_length_mm = mm;
+            self.optics_dirty = true;
+        }
+        self.selected = None;
+        self.hovered = None;
+        if step.mode != Mode::Atlas {
+            self.ray_tracing = false;
+        }
+        self.tour_step = Some(index);
+        self.tour_playing = keep_playing;
+        self.tour_elapsed = 0.0;
+        self.help_open = false;
+        self.vision_dirty = true;
+        if step.mode == Mode::Vision {
+            self.refresh_vision_caches();
+        }
+        if step.mode == Mode::Optics {
+            self.refresh_optics_if_needed();
+        }
+    }
+
+    pub fn start_tour(&mut self) {
+        let start = self.tour_step.unwrap_or(0);
+        self.apply_tour_step(start, true);
+    }
+
+    pub fn next_tour(&mut self, keep_playing: bool) {
+        let cur = self.tour_step.unwrap_or(0);
+        let next = (cur + 1).min(TOUR_STEPS.len() - 1);
+        self.apply_tour_step(next, keep_playing);
+    }
+
+    pub fn prev_tour(&mut self) {
+        let cur = self.tour_step.unwrap_or(0);
+        let prev = cur.saturating_sub(1);
+        let playing = self.tour_playing;
+        self.apply_tour_step(prev, playing);
+    }
+
+    pub fn toggle_tour_playing(&mut self) {
+        if self.tour_step.is_none() {
+            self.apply_tour_step(0, true);
+            return;
+        }
+        self.tour_playing = !self.tour_playing;
+        self.tour_elapsed = 0.0;
+    }
+
+    pub fn exit_tour(&mut self) {
+        self.tour_step = None;
+        self.tour_playing = false;
+    }
+
+    pub fn help_toggle(&mut self) {
+        self.help_open = !self.help_open;
+    }
+}
+
+pub fn pupil_radius_for_light(light: f32) -> f32 {
+    let t = light.clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    4.0 + (1.25 - 4.0) * s
+}
+
+pub fn evidence_color(tier: ScenarioTier) -> rune::Color {
+    match tier {
+        ScenarioTier::Reference => crate::theme::ACCENT,
+        ScenarioTier::Case => crate::theme::GOLD,
+        ScenarioTier::Plausible => crate::theme::BLUE,
+        ScenarioTier::Speculative => crate::theme::PURPLE,
+        ScenarioTier::Comparator => crate::theme::MUTED,
+    }
+}
+
+pub fn tier_color(tier: EvidenceTier) -> rune::Color {
+    match tier {
+        EvidenceTier::Case => crate::theme::GOLD,
+        EvidenceTier::Plausible => crate::theme::BLUE,
+        EvidenceTier::Speculative => crate::theme::PURPLE,
+        EvidenceTier::Comparator => crate::theme::MUTED,
+    }
+}
+
+pub fn visible_structures(search: &str) -> Vec<&'static AnatomyStructure> {
+    let q = search.trim().to_lowercase();
+    STRUCTURES
+        .iter()
+        .filter(|s| {
+            if q.is_empty() {
+                return true;
+            }
+            s.name.to_lowercase().contains(&q)
+                || s.id.contains(&q)
+                || s.system.id().contains(&q)
+                || s.tags.iter().any(|t| t.to_lowercase().contains(&q))
+                || s.clinical.to_lowercase().contains(&q)
+                || s.description.to_lowercase().contains(&q)
+        })
+        .collect()
+}

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# OCULUM web workflow wrapper (mirrors anomalyco/opencode-rune: Rust -> wasm32 -> wasm-bindgen -> static folder).
+#   scripts/web.sh dev            fast unoptimized wasm build into apps/web/dist
+#   scripts/web.sh build          release size build into apps/web/dist
+#   scripts/web.sh serve [port]   serve apps/web/dist with the Rust oculum-serve binary (default 5199)
+#   scripts/web.sh dev --watch    build + serve with Rune's reload-on-change watcher
+# Extra flags after dev/build are passed straight to Rune's scripts/web-build.sh.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+export PATH="$HOME/.cargo/bin:$PATH"
+out=apps/web/dist
+copy_page() {
+  cp apps/web/index.html "$out/index.html"
+  rm -f "$out/app.d.ts" "$out/app_bg.wasm.d.ts"
+}
+case "${1:-dev}" in
+  dev)
+    shift || true
+    scripts/web-build.sh oculum-web --dev --out "$out" "$@"
+    copy_page
+    ;;
+  build)
+    shift || true
+    scripts/web-build.sh oculum-web --size --out "$out" "$@"
+    copy_page
+    ;;
+  serve)
+    shift || true
+    port="${1:-5199}"
+    if [[ ! -x target/release/oculum-serve && ! -x target/debug/oculum-serve ]]; then
+      echo "building oculum-serve..." >&2
+      cargo build --release -p oculum-serve >&2
+    fi
+    if [[ -x target/release/oculum-serve ]]; then
+      exec target/release/oculum-serve "$port" "$out"
+    else
+      exec target/debug/oculum-serve "$port" "$out"
+    fi
+    ;;
+  *)
+    echo "usage: scripts/web.sh [dev|build|serve] [extra flags]" >&2
+    exit 2
+    ;;
+esac
