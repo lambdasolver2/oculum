@@ -137,7 +137,10 @@ fn selector(b: &Body) -> El {
                 .label(title)
                 .size(width, 43.)
                 .center()
-                .on_press(move |s: &mut AppState| set(&mut s.body, i))
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    set(&mut s.body, i);
+                    tx.instant();
+                })
                 .child(
                     el().size(width, 31.)
                         .radius(16.)
@@ -156,13 +159,17 @@ fn selector(b: &Body) -> El {
 
 pub(super) fn controls(b: &Body, w: f32, h: f32, right: f32) -> El {
     let phone = w < 860.;
-    let mut root = el().absolute(0., 0.).size(w, h).child(
-        row()
-            .absolute(0., if phone { 59. } else { 64. })
-            .w(w)
-            .justify_center()
-            .child(selector(b)),
-    );
+    let mut root = el()
+        .key("slice-controls")
+        .absolute(0., 0.)
+        .size(w, h)
+        .child(
+            row()
+                .absolute(0., if phone { 59. } else { 64. })
+                .w(w)
+                .justify_center()
+                .child(selector(b)),
+        );
     if !phone && b.tools {
         root = root
             .child(chip("Flip slice", false, |s| flip(&mut s.body)).absolute(w - 177., h - 344.));
@@ -183,6 +190,7 @@ pub(super) fn controls(b: &Body, w: f32, h: f32, right: f32) -> El {
     let offset = (hi - cut) / (hi - lo) * length;
     let gold = Color::srgb(0xe5cc92);
     let mut rail = el()
+        .key("slice-level-rail")
         .absolute(x, y)
         .size(width, height)
         .radius(width / 2.)
@@ -216,7 +224,10 @@ pub(super) fn controls(b: &Body, w: f32, h: f32, right: f32) -> El {
                 .fill(CARD)
                 .hover_fill(CARD_HI)
                 .child(phone::chevron(up))
-                .on_press(move |s: &mut AppState| step(&mut s.body, mm)),
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    step(&mut s.body, mm);
+                    tx.instant();
+                }),
         );
     }
     for i in 0..=10 {

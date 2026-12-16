@@ -14,7 +14,11 @@ fn item(label: &'static str, action: impl Fn(&mut AppState) + 'static) -> El {
         .hover_fill(CARD_HI)
         .child(txt(label, 12., 550., TEXT).grow(1.))
         .child(txt("›", 15., 500., MUTED))
-        .on_press(move |s: &mut AppState| {
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            tx.instant();
+            if s.body.imaging_ui.active {
+                imaging::close(&mut s.body);
+            }
             s.body.other = false;
             s.body.tools = false;
             s.body.phone = phone::Sheet::None;
@@ -40,8 +44,11 @@ pub(super) fn more() -> El {
         }))
         .child(rule_line())
         .child(item("Credits and licences", |s| {
+            s.body.adding = false;
+            if s.body.compare_mode {
+                compare::toggle(&mut s.body);
+            }
             s.body.resources = true;
-            s.body.imaging = false;
             s.body.listing = false;
             s.body.phone = phone::Sheet::Library;
         }))

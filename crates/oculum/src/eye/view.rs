@@ -439,13 +439,12 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
 }
 
 pub(crate) fn eye_system(s: &AppState, m: &Metrics) -> El {
-    let mut branch = col().w_full().gap(8.0).pl(10.0)
-        .border_sides([0.0,0.0,0.0,1.0], GOLD.alpha(0.42))
-        .child(eyebrow("2  ·  EYE"))
+    let branch = col().w_full().gap(8.0)
         .child(row().gap(5.).flex_wrap()
-            .child(button("Connections",false,|s|crate::body::connections(s,0)))
-            .child(button("Orbital MRI",false,crate::eye::mri::open)))
-        .child(button("Simulation · patient case", true, |s| s.set_mode(Mode::Simulation)).w_full().h(31.0));
+            .child(crate::body::tree::node("Connections",false,false,|s|crate::body::connections(s,0)))
+            .child(crate::body::tree::node("Orbital MRI",false,false,crate::eye::mri::open))
+            .child(crate::body::tree::node("Simulation · patient case", false,false, |s| s.set_mode(Mode::Simulation))));
+    let mut branch=col().w_full().gap(8.).child(crate::body::tree::level(2,"Eye",branch));
     if !s.micro {
         branch = branch.child(style_switch(s)).child(crate::render_controls(s,m.w));
     } else {

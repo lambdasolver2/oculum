@@ -1,12 +1,20 @@
 //! Linked MR reformats. Data and landmarks: scripts/scans.py.
-use super::chip;
+use super::{Body, chip};
 use crate::{eye::mri::cache::Asset, state::AppState, theme::*};
-use rune::{Color, Drag, El, Phase, Pixels, ScrollSpec, Tx, WheelEvent, col, el, row};
+use rune::{
+    Color, Drag, El, Key, Phase, Pixels, ScrollSpec, TextEdit, Tx, WheelEvent, col, el, row,
+    text_input,
+};
 use std::{cell::RefCell, rc::Rc};
 
 const AXES: [[usize; 3]; 3] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]];
 const PLANES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
-const DIRECTIONS: [&str; 3] = ["R ←   A ↑   → L", "R ←   S ↑   → L", "A ←   S ↑   → P"];
+const OPTIONS_WIDTH: f32 = 1010.;
+const DIRECTIONS: [[&str; 4]; 3] = [
+    ["R", "L", "A", "P"],
+    ["R", "L", "S", "I"],
+    ["A", "P", "S", "I"],
+];
 type Point = [usize; 3];
 
 struct Study {
@@ -117,20 +125,50 @@ pub(super) struct Scans {
     cursor: Point,
     guides: bool,
     contrast: bool,
+    search: TextEdit,
+    expanded: bool,
+    inspector: bool,
+    zoom: u8,
+    focus: Point,
     pending: Option<Rc<Asset<Vec<u8>>>>,
     data: Option<Rc<Vec<u8>>>,
     images: [Pixels; 3],
 }
 
 impl Scans {
-    fn select(&mut self, study: usize) {
+    fn select(&mut self, study: usize, landmark: Option<usize>) {
         self.study = study;
-        let asset = request(study);
-        self.data = asset.ready();
-        self.pending = self.data.is_none().then_some(asset);
         self.plane = 0;
         self.contrast = false;
-        self.locate(STUDIES[study].landmarks[0].1);
+        self.search = TextEdit::default();
+        self.expanded = false;
+        self.inspector = false;
+        self.zoom = 0;
+        self.cursor = STUDIES[study].landmarks[landmark.unwrap_or(0)].1;
+        self.guides = landmark.is_some();
+        self.load();
+    }
+
+    fn load(&mut self) {
+        let asset = request(self.study);
+        self.data = asset.ready();
+        self.pending = self.data.is_none().then_some(asset);
+        self.refresh();
+    }
+
+    fn magnify(&mut self, delta: i8) {
+        self.zoom = self.zoom.saturating_add_signed(delta).min(6);
+        self.focus = self.cursor;
+    }
+
+    fn set_plane(&mut self, plane: usize) {
+        self.plane = plane;
+        self.focus = self.cursor;
+    }
+
+    fn step(&mut self, delta: f32) {
+        let axis = AXES[self.plane][2];
+        self.slice(axis, self.cursor[axis] as f32 + delta);
     }
 
     fn locate(&mut self, point: Point) {
@@ -164,14 +202,24 @@ impl Scans {
         }
     }
 
-    fn panel(&self, plane: usize, w: f32, h: f32) -> El {
+    fn panel(&self, w: f32, h: f32) -> El {
+        let plane = self.plane;
         let study = &STUDIES[self.study];
         let [a, b, c] = AXES[plane];
         let extent = |axis: usize| study.dims[axis] as f32 * study.mm[axis];
-        let scale = ((w - 8.) / extent(a)).min((h - 32.) / extent(b));
+        let scale =
+            ((w - 12.) / extent(a)).min((h - 16.) / extent(b)) * 1.25_f32.powi(self.zoom.into());
         let (iw, ih) = (scale * extent(a), scale * extent(b));
+        let origin = |axis: usize, space: f32, size: f32| {
+            if size <= space {
+                (space - size) / 2.
+            } else {
+                (space / 2. - (self.focus[axis] as f32 + 0.5) * study.mm[axis] * scale)
+                    .clamp(space - size, 0.)
+            }
+        };
         let mut image = el()
-            .absolute((w - iw) / 2., 12. + (h - ih) / 2.)
+            .absolute(origin(a, w, iw), origin(b, h, ih))
             .size(iw, ih)
             .pixels(&self.images[plane])
             .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
@@ -201,40 +249,164 @@ impl Scans {
                 }
             }
         }
-        el().size(w, h)
-            .fill(Color::srgb(0x030405))
-            .radius(12.)
+        let mut panel = el()
+            .size(w, h)
+            .fill(Color::srgb(0))
+            .radius(18.)
+            .clip_rounded(18.)
             .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
                 let v = &mut s.body.scans;
                 if e.dy != 0. {
-                    v.slice(c, v.cursor[c] as f32 + e.dy.signum());
+                    if e.mods.cmd || e.mods.ctrl {
+                        v.magnify(e.dy.signum() as i8);
+                    } else {
+                        v.step(e.dy.signum());
+                    }
                     tx.instant();
                 }
                 true
             })
-            .child(
-                row()
-                    .absolute(9., 6.)
-                    .w(w - 18.)
-                    .justify_between()
-                    .child(txt(
-                        format!("{}  {}", PLANES[plane], self.cursor[c] + 1),
-                        11.,
-                        600.,
-                        TEXT,
-                    ))
-                    .child(txt(DIRECTIONS[plane], 10., 550., GOLD)),
-            )
-            .child(image)
+            .child(image);
+        for (label, (x, y)) in DIRECTIONS[plane].into_iter().zip([
+            (16., h / 2.),
+            (w - 16., h / 2.),
+            (w / 2., 18.),
+            (w / 2., h - 18.),
+        ]) {
+            panel = panel.child(
+                el().absolute(x - 9., y - 9.)
+                    .size(18., 18.)
+                    .center()
+                    .child(txt(label, 10.5, 700., Color::srgb(0xd0bb92))),
+            );
+        }
+        if w >= 540. && h >= 260. {
+            let other = if plane == 0 { 1 } else { 0 };
+            let [u, v, _] = AXES[other];
+            let factor = 78. / extent(u).max(extent(v));
+            let (tw, th) = (extent(u) * factor, extent(v) * factor);
+            let pos = (self.cursor[c] as f32 + 0.5) * study.mm[c] * factor;
+            let line = if c == u {
+                el().absolute(pos, 0.).size(1.5, th)
+            } else {
+                el().absolute(0., pos).size(tw, 1.5)
+            };
+            panel = panel.child(
+                el().absolute(12., h - 96.)
+                    .size(84., 84.)
+                    .center()
+                    .radius(10.)
+                    .border(1., BORDER)
+                    .fill(Color::srgb(0))
+                    .role("button")
+                    .label(PLANES[other])
+                    .focusable(true)
+                    .on_press(move |s: &mut AppState| s.body.scans.set_plane(other))
+                    .child(
+                        el().size(tw, th)
+                            .pixels(&self.images[other])
+                            .child(line.fill(GOLD)),
+                    ),
+            );
+        }
+        let zoom = |title, delta| {
+            chip(title, false, move |s| s.body.scans.magnify(delta))
+                .size(34., 34.)
+                .px(0.)
+        };
+        let mut expand = el()
+            .size(36., 34.)
+            .radius(9.)
+            .fill(PANEL)
+            .border(1., BORDER_HI)
+            .hover_fill(CARD_HI)
+            .role("button")
+            .focusable(true)
+            .label(if self.expanded {
+                "Restore viewer"
+            } else {
+                "Expand viewer"
+            })
+            .on_press(|s: &mut AppState| s.body.scans.expanded = !s.body.scans.expanded);
+        for x in [10., 20.] {
+            for y in [9., 19.] {
+                let dx = if (x == 10.) == self.expanded { 4.5 } else { 0. };
+                let dy = if (y == 9.) == self.expanded { 4.5 } else { 0. };
+                expand = expand
+                    .child(el().absolute(x + dx, y).size(1.5, 6.).fill(TEXT))
+                    .child(el().absolute(x, y + dy).size(6., 1.5).fill(TEXT));
+            }
+        }
+        panel.child(
+            row()
+                .absolute(w - 126., h - 45.)
+                .gap(5.)
+                .child(zoom("−", -1).label("Zoom out"))
+                .child(zoom("+", 1).label("Zoom in"))
+                .child(expand),
+        )
     }
 
-    fn controls(&self, w: f32) -> El {
+    fn controls(&self, w: f32, show_options: bool) -> El {
         let study = &STUDIES[self.study];
-        let mut jumps = row().w(w).flex_wrap().gap(5.);
-        for &(name, p) in study.landmarks {
-            jumps = jumps.child(chip(name, self.cursor == p && self.guides, move |s| {
-                s.body.scans.locate(p)
-            }));
+        let axis = AXES[self.plane][2];
+        let selected = study
+            .landmarks
+            .iter()
+            .find(|(_, p)| self.guides && *p == self.cursor);
+        let query = self.search.text.trim().to_lowercase();
+        let mut jumps = col().w(w);
+        let mut found = 0;
+        for (i, &(name, p)) in study.landmarks.iter().enumerate() {
+            if !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            found += 1;
+            let active = self.cursor == p && self.guides;
+            let dot = [
+                BLUE,
+                PURPLE,
+                GREEN,
+                RED,
+                AMBER,
+                Color::srgb(0x66cfdc),
+                Color::srgb(0xd38fde),
+            ][i];
+            jumps = jumps.child(
+                row()
+                    .w(w)
+                    .h(34.)
+                    .center_y()
+                    .gap(9.)
+                    .px(6.)
+                    .radius(8.)
+                    .fill(if active { CARD_HI } else { PANEL })
+                    .hover_fill(CARD_HI)
+                    .role("button")
+                    .focusable(true)
+                    .label(name)
+                    .child(el().size(9., 9.).radius(5.).fill(dot))
+                    .child(txt(name, 12., if active { 650. } else { 450. }, TEXT).grow(1.))
+                    .child(txt(
+                        format!("{}", p[axis] + 1),
+                        11.,
+                        550.,
+                        if self.cursor[axis] == p[axis] {
+                            GOLD
+                        } else {
+                            MUTED
+                        },
+                    ))
+                    .on_press(move |s: &mut AppState| {
+                        let v = &mut s.body.scans;
+                        v.inspector = false;
+                        v.focus = p;
+                        v.locate(p);
+                    }),
+            );
+        }
+        if found == 0 {
+            jumps = jumps.child(para("No matching landmarks.", 12., MUTED));
         }
         let (source, url, note) = if self.study == 0 {
             (
@@ -261,171 +433,348 @@ impl Scans {
                     let _ = tx.open_url(url);
                 })
         };
-        col().w(w).gap(10.)
-            .child(eyebrow("JUMP TO LANDMARK"))
-            .child(jumps)
-            .child(para(note,12.,PANEL_TEXT))
-            .child(para("Drag to move the crosshair across planes. Use the slider or mouse wheel to change slices.",11.,MUTED))
+        let mut controls=col().w(w).gap(12.)
+            .child(col().w(w).padding(14.).gap(7.).fill(CARD).border(1.,BORDER).radius(14.)
+                .child(section_title(selected.map_or("Choose a landmark",|(name,_)|*name)))
+                .child(para("Drag to place the crosshair. Scroll or use ↑ ↓ to change slices. A, C and S switch planes. Use + and − to zoom.",12.,PANEL_TEXT)))
+            .child(text_input(&self.search,style(12.,450.)).key("mr-search").label("Search MRI landmarks")
+                .placeholder("Search for a landmark…",MUTED).single_line().size(w,40.).padding(10.)
+                .radius(12.).fill(CARD).border(1.,BORDER_HI).color(TEXT)
+                .on_edit(|s:&mut AppState|&mut s.body.scans.search))
+            .child(row().w(w).px(6.).justify_between().child(eyebrow(format!("LANDMARKS  {found}"))).child(eyebrow("SLICE")))
+            .child(jumps);
+        if show_options {
+            controls = controls.child(self.options());
+        }
+        controls
             .child(rule_line())
-            .child(para("Teaching images · Approximate landmarks. R/L = right/left, A/P = front/back, S = superior.",11.,MUTED))
+            .child(para(note,12.,PANEL_TEXT))
+            .child(para("Approximate landmarks · R/L = right/left, A/P = front/back, S/I = superior/inferior.",11.,MUTED))
             .child(link(source,url))
             .child(link("Adapted under CC BY 4.0 ↗","https://creativecommons.org/licenses/by/4.0/"))
             .child(el().h(12.))
     }
+
+    fn options(&self) -> El {
+        row()
+            .gap(6.)
+            .child(chip("Crosshair", self.guides, |s| {
+                s.body.scans.guides = !s.body.scans.guides
+            }))
+            .child(chip("High contrast", self.contrast, |s| {
+                let v = &mut s.body.scans;
+                v.contrast = !v.contrast;
+                v.refresh();
+            }))
+    }
+
+    fn scrubber(&self, w: f32) -> El {
+        let axis = AXES[self.plane][2];
+        let count = STUDIES[self.study].dims[axis];
+        let index = self.cursor[axis];
+        let caption = if w < 400. {
+            format!("{} / {}", index + 1, count)
+        } else {
+            format!("{} · {} / {}", PLANES[self.plane], index + 1, count)
+        };
+        let step = |label, delta| {
+            chip(label, false, move |s| s.body.scans.step(delta))
+                .size(34., 32.)
+                .px(0.)
+        };
+        let travel = (w - if w < 400. { 166. } else { 228. }).max(1.);
+        let x = travel * index as f32 / (count - 1) as f32;
+        let track = el()
+            .key("mr-slice")
+            .role("slider")
+            .label("MRI slice")
+            .focusable(true)
+            .range_value((index + 1) as f64, 1., count as f64)
+            .range_step(1.)
+            .a11y_value(caption.clone())
+            .size(travel + 16., 34.)
+            .on_step(|s: &mut AppState, n: i32, tx| {
+                s.body.scans.step(n as f32);
+                tx.instant();
+            })
+            .on_set_value(move |s: &mut AppState, n: f64, _| {
+                s.body.scans.slice(axis, n as f32 - 1.)
+            })
+            .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                if d.phase != Phase::Up {
+                    s.body
+                        .scans
+                        .slice(axis, (d.x - 8.) / travel * (count - 1) as f32);
+                    tx.instant();
+                }
+            })
+            .child(el().absolute(8., 16.).size(travel, 2.).fill(BORDER_HI))
+            .child(
+                el().absolute(8., 16.)
+                    .size(x, 2.)
+                    .fill(Color::srgb(0xd0bb92)),
+            )
+            .child(
+                el().absolute(x, 9.)
+                    .size(16., 16.)
+                    .radius(8.)
+                    .fill(Color::srgb(0xd0bb92)),
+            );
+        row()
+            .w(w)
+            .h(42.)
+            .center_y()
+            .justify_between()
+            .child(step("‹", -1.).label("Previous slice"))
+            .child(track)
+            .child(step("›", 1.).label("Next slice"))
+            .child(txt(caption, 10.5, 550., MUTED))
+    }
+
+    fn header(&self, w: f32, phone: bool, short: bool) -> (El, f32) {
+        let study = &STUDIES[self.study];
+        let inline = !phone && w >= 770.;
+        let compact = short && w >= 590.;
+        let stacked = w < 480.;
+        let height = if compact {
+            48.
+        } else if inline {
+            84.
+        } else if stacked {
+            146.
+        } else {
+            110.
+        };
+        let mut head = el().size(w, height);
+        if !compact {
+            head = head
+                .child(
+                    eyebrow(
+                        ["T1 · 1 MM", "AXIAL SPACING · 6 MM", "AXIAL SPACING · 7 MM"][self.study],
+                    )
+                    .absolute(3., 4.),
+                )
+                .child(
+                    txt(
+                        format!("{} MRI", study.name),
+                        if inline { 31. } else { 22. },
+                        750.,
+                        TEXT,
+                    )
+                    .absolute(3., 22.),
+                );
+        }
+        if phone {
+            head = head.child(
+                chip(
+                    if self.inspector {
+                        "Show scan"
+                    } else {
+                        "Landmarks"
+                    },
+                    self.inspector,
+                    |s| s.body.scans.inspector = !s.body.scans.inspector,
+                )
+                .absolute(w - 100., if compact { 4. } else { 14. })
+                .w(100.),
+            );
+        }
+        let group = || {
+            row()
+                .padding(3.)
+                .radius(20.)
+                .fill(PANEL)
+                .border(1., BORDER)
+                .center_y()
+        };
+        let mut studies = group();
+        let mut planes = group();
+        let tab = |label, active, action: Box<dyn Fn(&mut AppState)>| {
+            chip(label, active, action)
+                .h(31.)
+                .px(0.)
+                .w(if stacked { (w - 8.) / 3. } else { 74. })
+                .fill(if active { TEXT } else { PANEL })
+                .border(0., PANEL)
+        };
+        for (i, item) in STUDIES.iter().enumerate() {
+            studies = studies.child(tab(
+                item.name,
+                self.study == i,
+                Box::new(move |s| s.body.scans.select(i, None)),
+            ));
+        }
+        for (i, name) in PLANES.into_iter().enumerate() {
+            planes = planes.child(tab(
+                name,
+                self.plane == i,
+                Box::new(move |s| s.body.scans.set_plane(i)),
+            ));
+        }
+        let options = w >= OPTIONS_WIDTH;
+        let right = if options {
+            w - 236.
+        } else if compact && phone {
+            w - 110.
+        } else {
+            w
+        };
+        if options {
+            head = head.child(
+                self.options()
+                    .absolute(right + 10., if compact { 4. } else { 36. }),
+            );
+        }
+        let y = if compact {
+            0.
+        } else if inline {
+            33.
+        } else {
+            58.
+        };
+        head = head
+            .child(studies.absolute(if inline { right - 470. } else { 0. }, y))
+            .child(planes.absolute(
+                if stacked { 0. } else { right - 230. },
+                if stacked { y + 42. } else { y },
+            ));
+        (head, height)
+    }
 }
 
-pub(super) fn open(s: &mut AppState) {
+fn enter(s: &mut AppState, study: usize, landmark: Option<usize>) {
     let b = &mut s.body;
     b.resources = false;
     b.listing = false;
     b.question = None;
     b.phone = Default::default();
     b.scans.active = true;
-    b.scans.select(0);
+    b.scans.select(study, landmark);
+}
+
+pub(super) fn open(s: &mut AppState) {
+    enter(s, 0, None);
+}
+
+pub(super) fn find(query: &str) -> Vec<(&'static str, usize, usize)> {
+    let query = query.trim().to_lowercase();
+    let mut hits = Vec::new();
+    for (i, study) in STUDIES.iter().enumerate() {
+        for (j, &(name, _)) in study.landmarks.iter().enumerate() {
+            if name.to_lowercase().contains(&query) {
+                hits.push((name, i, j));
+            }
+        }
+    }
+    hits
+}
+
+pub(super) fn jump(s: &mut AppState, study: usize, landmark: usize) {
+    if STUDIES
+        .get(study)
+        .is_some_and(|v| landmark < v.landmarks.len())
+    {
+        enter(s, study, Some(landmark));
+    }
+}
+
+pub(super) fn key(b: &mut Body, k: &Key) -> bool {
+    let v = &mut b.scans;
+    if !v.active {
+        return false;
+    }
+    match k {
+        Key::Escape if v.expanded => v.expanded = false,
+        Key::Escape if v.inspector => v.inspector = false,
+        Key::Left | Key::Up => v.step(-1.),
+        Key::Right | Key::Down => v.step(1.),
+        Key::Text(t) => match t.to_ascii_lowercase().as_str() {
+            "a" => v.set_plane(0),
+            "c" => v.set_plane(1),
+            "s" => v.set_plane(2),
+            "+" | "=" => v.magnify(1),
+            "-" => v.magnify(-1),
+            "0" => v.zoom = 0,
+            "f" => {
+                v.expanded = !v.expanded;
+                v.inspector = false;
+            }
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
 }
 
 pub(super) fn view(s: &AppState, w: f32, h: f32) -> El {
     let v = &s.body.scans;
-    let wide = w >= 730.;
-    let width = if wide { w - 302. } else { w - 24. };
-    let height = if wide {
-        (h - 236.).max(180.)
+    let phone = w < 820.;
+    let pad = if v.expanded {
+        4.
+    } else if phone {
+        10.
     } else {
-        (h - 304.).min(width * 1.25).max(162.)
+        20.
     };
-    let mut studies = row().gap(5.);
-    for (i, study) in STUDIES.iter().enumerate() {
-        studies = studies.child(chip(study.name, i == v.study, move |s| {
-            s.body.scans.select(i)
-        }));
+    let side = if phone || v.expanded {
+        0.
+    } else {
+        (w * 0.23).clamp(280., 340.)
+    };
+    let width = w - 2. * pad - side - if side > 0. { 16. } else { 0. };
+    let mut root = el().size(w, h).fill(BG);
+    let top = if v.expanded {
+        4.
+    } else {
+        let (header, height) = v.header(width, phone, h < 340.);
+        root = root.child(header.absolute(pad, 4.));
+        height + 4.
+    };
+    let show_inspector = phone && v.inspector && !v.expanded;
+    if side > 0. || show_inspector {
+        let (x, y, iw) = if phone {
+            (pad, top, width)
+        } else {
+            (w - pad - side, 4., side)
+        };
+        let ih = (h - y - 10.).max(1.);
+        root = root.child(
+            el().absolute(x, y)
+                .size(iw, ih)
+                .fill(PANEL)
+                .radius(18.)
+                .border(1., BORDER)
+                .clip_rounded(18.)
+                .child(scrollable(
+                    "mr-side".into(),
+                    col()
+                        .size(iw, ih)
+                        .padding(14.)
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(v.controls(iw - 30., width < OPTIONS_WIDTH)),
+                )),
+        );
+        if show_inspector {
+            return root;
+        }
     }
+    let height = (h - top - 48.).max(64.);
     if let Some(asset) = &v.pending {
-        let status = asset.loading(
-            STUDIES[v.study].name,
-            |s| {
-                let scans = &mut s.body.scans;
-                scans.select(scans.study);
-            },
-            |s| {
-                s.body.scans.active = false;
-                s.body.left = true;
-            },
+        return root.child(
+            el().absolute(pad, top)
+                .size(width, height)
+                .child(asset.loading(
+                    STUDIES[v.study].name,
+                    |s| s.body.scans.load(),
+                    |s| {
+                        s.body.scans.active = false;
+                        s.body.left = true;
+                    },
+                )),
         );
-        return col()
-            .size(w, h)
-            .fill(BG)
-            .padding(12.)
-            .child(studies)
-            .child(status.h(h - 70.));
     }
-    let mut planes = row().gap(5.);
-    for (i, name) in PLANES.into_iter().enumerate() {
-        planes = planes.child(chip(name, i == v.plane, move |s| s.body.scans.plane = i));
-    }
-    let panels = if width >= 650. && height >= 350. {
-        let side = (width * 0.31).min(330.);
-        let sh = (height - 8.) / 2.;
-        row()
-            .gap(8.)
-            .child(v.panel(v.plane, width - side - 8., height))
-            .child(
-                col()
-                    .gap(8.)
-                    .child(v.panel((v.plane + 1) % 3, side, sh))
-                    .child(v.panel((v.plane + 2) % 3, side, sh)),
-            )
-    } else {
-        v.panel(v.plane, width, height)
-    };
-    let axis = AXES[v.plane][2];
-    let count = STUDIES[v.study].dims[axis];
-    let index = v.cursor[axis];
-    let slider = stepped_slider(
-        "mr-slice",
-        "Slice",
-        index as f32,
-        0.,
-        (count - 1) as f32,
-        format!("{} / {}", index + 1, count),
-        width - 94.,
-        1.,
-        |s| {
-            let v = &s.body.scans;
-            v.cursor[AXES[v.plane][2]] as f32
-        },
-        |s, n| {
-            let v = &mut s.body.scans;
-            v.slice(AXES[v.plane][2], n);
-        },
-    );
-    let step = |label: &'static str, delta: f32| {
-        chip(label, false, move |s| {
-            let v = &mut s.body.scans;
-            v.slice(axis, v.cursor[axis] as f32 + delta);
-        })
-        .size(40., 38.)
-    };
-    let mut main = col()
-        .w(width)
-        .gap(8.)
-        .child(studies)
-        .child(planes)
-        .child(panels)
-        .child(
-            row()
-                .gap(7.)
-                .center_y()
-                .child(step("−", -1.))
-                .child(slider)
-                .child(step("+", 1.)),
-        )
-        .child(
-            row()
-                .gap(6.)
-                .child(chip("Crosshair", v.guides, |s| {
-                    s.body.scans.guides = !s.body.scans.guides
-                }))
-                .child(chip("High contrast", v.contrast, |s| {
-                    let v = &mut s.body.scans;
-                    v.contrast = !v.contrast;
-                    v.refresh();
-                })),
-        );
-    let title = STUDIES[v.study]
-        .landmarks
-        .iter()
-        .find(|(_, p)| v.guides && *p == v.cursor)
-        .map_or_else(
-            || format!("MRI  ·  {}", STUDIES[v.study].name),
-            |(name, _)| format!("MRI  ·  {name}"),
-        );
-    let mut root = el().size(w, h).fill(BG).child(
-        row()
-            .absolute(12., 9.)
-            .w(w - 24.)
-            .justify_between()
-            .center_y()
-            .child(chip("← Explore", false, |s| {
-                s.body.scans.active = false;
-                s.body.left = true;
-            }))
-            .child(txt(title, 12., 650., TEXT)),
-    );
-    let scroll = |x, width| {
-        col()
-            .absolute(x, 50.)
-            .size(width, h - 50.)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-    };
-    if wide {
-        root = root.child(scrollable(
-            "mr-side".into(),
-            scroll(w - 278., 278.).child(v.controls(258.)),
-        ));
-    } else {
-        main = main.child(v.controls(width));
-    }
-    root.child(scrollable("mr-view".into(), scroll(12., width).child(main)))
+    root.child(v.panel(width, height).absolute(pad, top))
+        .child(v.scrubber(width).absolute(pad, top + height))
 }

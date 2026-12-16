@@ -85,11 +85,14 @@ async function open() {
       '--use-angle=vulkan', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
   });
   page = await browser.newPage({ viewport, deviceScaleFactor: 1, serviceWorkers: 'block' });
-  await page.route('**/version.json*', route => route.abort());
+  await page.route('**/version.json*', route => route.fulfill({ json:{build:'capture'} }));
   page.setDefaultTimeout(timeout);
   page.on('pageerror', e => errors.push(e.message.slice(0, 500)));
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.locator('#boot').waitFor({ state: 'detached' });
+  await page.locator('#boot').waitFor({ state: 'detached',timeout:90000 }).catch(async e=>{
+    const boot=await page.locator('#boot').innerText({timeout:2000}).catch(()=>'');
+    throw Error(`${e.message.slice(0,100)} ${boot.slice(-240)}`);
+  });
 }
 
 const text = label => page.getByText(label, { exact: true }).first();
@@ -105,26 +108,34 @@ async function click(target) {
   await page.mouse.click(x, y);
 }
 
-const menus = {
-  ct: /^CT · regional studies/, mri: /^MRI · brain/, xray: /^X-ray · regional studies/,
-  plates: /^Historical atlas/,
-};
+const menus = {ct:'CT',mri:'MRI',xray:'Chest X-ray'};
 async function enter(group) {
-  if (await button('← Index').isVisible()) await click('← Index');
-  if (await button('← Explore').isVisible()) await click('← Explore');
-  if (!await button(menus[group]).isVisible()) await click('Imaging');
-  await click(button(menus[group]));
-  await button('← Explore').waitFor();
+  if (await button('← Index').isVisible()) {
+    await click('← Index');
+    await button('← Explore').waitFor();
+  }
+  if (await button('← Explore').isVisible()) {
+    await click('← Explore');
+    await button('Imaging').waitFor();
+  }
+  if(group==='plates'){
+    await click('Other');
+    await click("Dissection · historical atlas");
+    await button('← Explore').waitFor();
+    return;
+  }
+  if(!await button('CT').isVisible()) await click('Imaging');
+  await click(menus[group]);
 }
 
 async function select({ group, index, title, region, projection, number },start) {
-  if (group === 'ct' && index) {
+  if (group === 'ct') {
     await click(button(/^CT · .*▾$/));
     await text('CHOOSE A CT STUDY').waitFor();
     await click(page.getByText(title).first());
   } else if (group === 'mri') {
     await click(title);
-  } else if (group === 'xray' && index) {
+  } else if (group === 'xray') {
     if(start) {
       await click(region);
       if(xray.find(x=>x.region===region).projection!==projection) await click(projection);
@@ -181,11 +192,24 @@ function measure({ png, group }) {
 }
 
 const hash = data => createHash('sha256').update(data).digest('hex');
-const seen = new Set();
+const seen = new Set(scenes.flatMap(s=>s.status==='passed' && s.stats ? [s.stats.imageHash]:[]));
 async function capture(scene) {
   const { group, label } = scene;
-  await text(label).waitFor();
-  if (group === 'ct') await text('Crosshair').waitFor();
+  let observed=text(label);
+  if(group==='ct') {
+    observed=button(label);
+    await page.getByRole('slider',{name:'Slice',exact:true}).first().waitFor();
+  } else if(group==='mri') {
+    observed=text(`${scene.title} MRI`);
+    await page.getByRole('slider',{name:'MRI slice'}).first().waitFor();
+  } else if(group==='xray'){
+    const caption=scene.title==='Chest PA'?'Chest radiograph, posteroanterior view':
+        scene.label.startsWith('Lumbar')?'Lumbar spine, lateral view':
+        scene.label.startsWith('Cervical')?`Cervical spine, ${scene.projection.toLowerCase()}`:
+        `${scene.region} radiograph, ${scene.projection} view`;
+    observed=text(caption);
+  }
+  await observed.waitFor();
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const deadline = Date.now() + timeout;
@@ -195,8 +219,8 @@ async function capture(scene) {
     const imageHash = hash(pixels);
     scene.stats = { varied, edges, imageHash };
     if (varied > 1800 && edges > 400 && !seen.has(imageHash)) {
-      scene.observed = (await text(label).innerText()).replace(/\s+/g, ' ').trim();
-      if (scene.observed !== label) throw Error(`Expected ${label}, saw ${scene.observed}`);
+      scene.observed = group==='ct'?await observed.getAttribute('aria-label')||await observed.innerText():(await observed.innerText()).replace(/\s+/g, ' ').trim();
+      if (!scene.observed) throw Error(`Missing study label: ${label}`);
       seen.add(imageHash);
       return png;
     }
@@ -214,18 +238,22 @@ try {
     const first=!last || last.group!==scene.group || last.index!==scene.index-1;
     const { group, index, title } = scene;
     const start = Date.now();
-    let png, entered = index > 0;
+    let png;
     try {
+      if(!page) await open();
       if (first) await enter(group);
-      entered = true;
       await select(scene,first);
-      last=scene;
       png = await capture(scene);
       scene.status = 'passed';
+      last=scene;
     } catch (e) {
       scene.status = 'failed';
       scene.error = e.message.slice(0, 600);
       png = await page.screenshot({ timeout: 5000 }).catch(() => null);
+      // Re-enter through the menu after a failed transfer or a lost context.
+      last=null;
+      await browser?.close().catch(()=>{});
+      page=null;
     }
     if (png) {
       const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -236,7 +264,6 @@ try {
     scene.ms = Date.now() - start;
     save();
     console.log(`${group}/${index} ${title}: ${scene.error ?? scene.status} (${scene.ms} ms)`);
-    if (!entered || page.isClosed()) break;
   }
 } catch (e) {
   errors.push(e.message.slice(0, 600));

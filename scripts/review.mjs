@@ -91,7 +91,7 @@ async function sweep() {
     console.log(JSON.stringify(manifest, null, 2));
     return;
   }
-  if (counts.systems !== 196 || counts.movements !== 105 || counts.skeleton !== 32) {
+  if (counts.systems !== 193 || counts.movements !== 105 || counts.skeleton !== 32) {
     throw Error('Unexpected review coverage; check --list against the scene menus');
   }
   if (prior && (prior.url !== url || prior.viewport.width !== viewport.width ||

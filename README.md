@@ -33,8 +33,9 @@ nine labelled tissues from [MR-Eye](https://doi.org/10.5281/zenodo.13325371).
 | Navigation | What to try |
 |---|---|
 | Skeleton → Bones by region → Spine | Explore 26 bones against translucent context. Change Layers scope, inspect L3, reveal landmarks or isolate a bone. |
-| Compare | Select two structures in the scene or search by name. Distances are between the centres of model bounds. |
-| Imaging | [13 CT crops](apps/web/anatomy/volumes/README.md), [11 radiographs](apps/web/anatomy/radiograph/README.md), [brain, abdominal and hip MRI](apps/web/anatomy/scans/README.md), two orbital templates and MRI recognition practice. The studies are independent, not a registered patient series. |
+| Add | Search the right panel and use + to add a structure. Hide, isolate or remove additions while keeping the original scene. |
+| Compare | Choose two structures on the model or search either slot. The camera frames the pair in gold and cyan. Distance estimates use model bounds. |
+| Imaging | [13 CT crops](apps/web/anatomy/volumes/README.md), [11 radiographs](apps/web/anatomy/radiograph/README.md), [brain, abdominal and hip MRI](apps/web/anatomy/scans/README.md), an [Open Knee(s) teaching specimen](apps/web/anatomy/exams/README.md), and six [Visible Human cryosections](apps/web/anatomy/sections/README.md). The studies are independent, not a registered patient series. The knee specimen is not a diagnosis of normality. |
 | Library | Search meshes and FMA concepts, follow their relationships and open the model. |
 | Other → Quiz / Plates | Follow anatomy lessons, practise identification and review errors, or explore 17 numbered plates. |
 | Other → Voxel anatomy | Explore, slice and excavate six [labelled voxel models](apps/web/anatomy/voxels/README.md) generated from atlas geometry. |

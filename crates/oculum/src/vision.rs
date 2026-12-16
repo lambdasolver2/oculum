@@ -4,7 +4,7 @@
 use oculum_vision::{
     AuraMode, Eye, FieldMetrics, MonocularEye, ScenarioId, Side, scenario_by_id,
 };
-use rune::{Color, Cx, El, ElementShader, ScrollSpec, col, el, row};
+use rune::{Color, Cx, El, ElementShader, ScrollSpec, Tx, col, el, row};
 
 use crate::eye::view::scenario_list;
 use crate::raster::{PERIM_H, PERIM_W, SCENE_H, SCENE_W};
@@ -12,6 +12,43 @@ use crate::state::{AppState, Mode, VisionScene, evidence_color};
 use crate::theme::*;
 
 const VISION_WGSL: &str = include_str!("vision.wgsl");
+
+mod engine;
+pub(crate) use engine::Lab;
+use engine::visible;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use engine::refresh_native;
+
+pub(crate) fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    { engine::poll(s, t, tx) }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if s.mode != Mode::Vision || !s.vision_dirty {
+            return false;
+        }
+        if s.scenario_playing && t - s.last_vision_refresh < 0.25 {
+            tx.wake_after(std::time::Duration::from_millis(32));
+            return false;
+        }
+        refresh_native(s);
+        s.last_vision_refresh = t;
+        true
+    }
+}
+
+fn pending(s: &AppState, surface: El, w: f32) -> El {
+    let surface = surface.center();
+    if s.vision.failed {
+        return surface.child(button("Retry field model", false, |s| s.vision.failed = false));
+    }
+    let width = (w * 0.62).min(180.);
+    let x = width * 0.72 * (s.clock as f32 * 1.6 % 2. - 1.).abs();
+    surface.child(col().gap(9.).center()
+        .child(txt("Computing field model…", 11., 600., Color::WHITE))
+        .child(el().size(width, 4.).fill(MUTED.alpha(0.35))
+            .child(el().absolute(x, 0.).size(width * 0.28, 4.).fill(ACCENT))))
+}
 
 fn seg_button(label: &'static str, active: bool, f: impl Fn(&mut AppState) + 'static) -> El {
     el()
@@ -33,7 +70,10 @@ fn seg_button(label: &'static str, active: bool, f: impl Fn(&mut AppState) + 'st
             600.0,
             if active { BG } else { PANEL_TEXT },
         ).shrink().wrap())
-        .on_press(move |s: &mut AppState| f(s))
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            f(s);
+            tx.instant();
+        })
 }
 
 /* -------------------------------------------------------------------------- */
@@ -137,9 +177,14 @@ fn vision_left(s: &AppState, m: &Metrics) -> El {
 
 fn scene_card(s: &AppState, w: f32, phone: bool) -> El {
     let idx = s.vision_scene.idx();
-    let shader = ElementShader::new(VISION_WGSL)
-        .texture(&s.caches.scene_base[idx])
-        .texture(&s.caches.scene_field);
+    let surface = el().key("scene-canvas").w(w).h(w * SCENE_H as f32 / SCENE_W as f32)
+        .radius(2.0).clip_rounded(2.0).fill(Color::BLACK).border(1.0, BORDER);
+    let base = &s.caches.scene_base[idx];
+    let scene = match visible(s) {
+        Some(frame) if base.size().0 > 1 =>
+            surface.shader(ElementShader::new(VISION_WGSL).texture(base).texture(&frame.field)),
+        _ => pending(s, surface, w),
+    };
     let mut tabs1 = row().w_full().gap(4.0);
     let mut tabs2 = row().w_full().gap(4.0);
     for scene in VisionScene::ALL {
@@ -186,17 +231,7 @@ fn scene_card(s: &AppState, w: f32, phone: bool) -> El {
             row()
                 .w_full()
                 .justify_center()
-                .child(
-                    el()
-                        .key("scene-canvas")
-                        .w(w)
-                        .h(w * SCENE_H as f32 / SCENE_W as f32)
-                        .radius(2.0)
-                        .clip_rounded(2.0)
-                        .fill(Color::BLACK)
-                        .border(1.0, BORDER)
-                        .shader(shader),
-                ),
+                .child(scene),
         );
     if phone {
         let label = format!("Scenario: {} ▾", s.scenario().short_title);
@@ -295,7 +330,9 @@ fn controls_card(s: &AppState) -> El {
                 .child(flex_para(item.label, 10.5, PANEL_TEXT)),
         );
     }
-    let frame_caption = s.frame.as_ref().map(|f| f.caption.clone()).unwrap_or_default();
+    let (frame_time, frame_caption) = visible(s)
+        .map(|f| (f.maps.time.clone(), f.maps.caption.clone()))
+        .unwrap_or_else(|| (s.time_label(), String::new()));
     let body = col()
         .w_full()
         .gap(7.0)
@@ -319,7 +356,7 @@ fn controls_card(s: &AppState) -> El {
                 .radius(2.0)
                 .fill(GOLD_BG.alpha(0.65))
                 .border(1.0, GOLD.alpha(0.22))
-                .child(txt(format!("EPISODE CAPTION · {}", s.time_label()), 10.5, 700.0, GOLD).w_full().wrap())
+                .child(txt(format!("EPISODE CAPTION · {frame_time}"), 10.5, 700.0, GOLD).w_full().wrap())
                 .child(para(frame_caption, 11.5, TEXT)),
         );
     section_card("ACTIVE PATHOPHYSIOLOGY", Some(badge("field engine", MUTED)), body)
@@ -341,7 +378,7 @@ fn metric_tile(label: &'static str, value: String, sub: &'static str, color: Col
 
 fn metrics_card(s: &AppState) -> El {
     let grid = el().w_full().min_w(0.0).auto_fit_columns(132.0).gap(6.0);
-    let grid = if let Some((od, os, ou)) = s.caches.metrics {
+    let grid = if let Some((od, os, ou)) = visible(s).map(|f| f.maps.metrics) {
         grid.child(metric_tile("RIGHT EYE · OD", format!("{:.2}%", od.central30_loss_pct), "central 30° loss", GOLD))
             .child(metric_tile("LEFT EYE · OS", format!("{:.2}%", os.central30_loss_pct), "central 30° loss", BLUE))
             .child(metric_tile("BINOCULAR · OU", format!("{:.2}%", ou.central30_loss_pct), "central 30° loss", ACCENT_INK))
@@ -349,7 +386,7 @@ fn metrics_card(s: &AppState) -> El {
             .child(metric_tile("POSITIVE GLOW", format!("{:.2} / {:.2}", ou.peak_glow, ou.mean_glow), "peak / mean", AMBER))
             .child(metric_tile("MODELLED LESIONS", format!("{} / {}", od.lesion_count, os.lesion_count), "OD / OS", PANEL_TEXT))
     } else {
-        grid.child(txt("Computing field model…", 10.2, 500.0, MUTED))
+        grid.child(txt(if s.vision.failed { "Field model unavailable" } else { "Computing field model…" }, 10.2, 500.0, MUTED))
     };
     let body = col()
         .w_full()
@@ -384,7 +421,12 @@ fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMe
             )
         })
         .unwrap_or_default();
-    let img = if is_od { &s.caches.perim_od } else { &s.caches.perim_os };
+    let surface = el().size(img_w, img_w * PERIM_H as f32 / PERIM_W as f32)
+        .radius(2.0).clip_rounded(2.0).fill(STAGE).border(1.0, BORDER);
+    let map = match visible(s) {
+        Some(frame) => surface.pixels(if is_od { &frame.maps.od } else { &frame.maps.os }),
+        None => pending(s, surface, img_w),
+    };
     let right = txt(metric, 10.5, 650.0, accent);
     let body = col()
         .w_full()
@@ -393,15 +435,7 @@ fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMe
             row()
                 .w_full()
                 .justify_center()
-                .child(
-                    el()
-                        .size(img_w, img_w * PERIM_H as f32 / PERIM_W as f32)
-                        .radius(2.0)
-                        .clip_rounded(2.0)
-                        .fill(STAGE)
-                        .border(1.0, BORDER)
-                        .pixels(img),
-                ),
+                .child(map),
         )
         .child(para(foot, 11.0, MUTED));
     col()
@@ -428,7 +462,7 @@ fn vision_stage(s: &AppState, m: &Metrics) -> El {
     } else {
         (cw - 20.0).max(200.0)
     };
-    let (m_od, m_os) = match s.caches.metrics {
+    let (m_od, m_os) = match visible(s).map(|f| f.maps.metrics) {
         Some((od, os, _)) => (Some(od), Some(os)),
         None => (None, None),
     };

@@ -3,8 +3,7 @@
 use oculum_core::{AnatomyStructure, DdxDomain, EvidenceTier, STRUCTURES};
 use oculum_optics::{OpticsEvaluation, RayTraceResult, evaluate_reduced_eye, trace_fan};
 use oculum_vision::{
-    AuraMode, Eye, MonocularEye, ScenarioFrame, ScenarioId, ScenarioTier, Side,
-    binocular_metrics, field_metrics, format_time_label, frame_for_scenario, scenario_by_id,
+    AuraMode, Eye, MonocularEye, ScenarioId, ScenarioTier, Side, format_time_label, scenario_by_id,
 };
 use rune::TextEdit;
 
@@ -614,7 +613,7 @@ pub struct AppState {
     // derived caches
     pub vision_dirty: bool,
     pub optics_dirty: bool,
-    pub frame: Option<ScenarioFrame>,
+    pub vision: crate::vision::Lab,
     pub caches: Caches,
 }
 
@@ -713,7 +712,7 @@ impl AppState {
             play_accum: 0.0,
             vision_dirty: true,
             optics_dirty: true,
-            frame: None,
+            vision: Default::default(),
             caches: Caches::new(),
         }
     }
@@ -729,6 +728,7 @@ impl AppState {
     }
 
     pub fn mark_vision_dirty(&mut self) {
+        self.vision.new_sequence();
         self.vision_dirty = true;
     }
 
@@ -773,38 +773,10 @@ impl AppState {
     }
 
     pub fn refresh_vision_caches(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::vision::refresh_native(self);
         #[cfg(target_arch = "wasm32")]
-        let t_perf = crate::perf::now();
-        let sc = *self.scenario();
-        let frame = frame_for_scenario(
-            self.scenario_id,
-            self.scenario_t,
-            &oculum_vision::ScenarioFrameOptions {
-                aura_mode: self.aura_mode,
-                side: self.aura_side,
-                eye: Some(self.scenario_eye),
-            },
-        );
-        let _ = sc;
-        let t = self.scenario_t;
-        let m_od = field_metrics(&frame.od, t);
-        let m_os = field_metrics(&frame.os, t);
-        let m_ou = binocular_metrics(&frame.od, &frame.os, t);
-        raster::render_perimetry(&self.caches.perim_od, &frame.od, MonocularEye::OD, t, false);
-        raster::render_perimetry(&self.caches.perim_os, &frame.os, MonocularEye::OS, t, false);
-        raster::render_scene_field(
-            &self.caches.scene_field,
-            &frame.od,
-            &frame.os,
-            self.eye,
-            t,
-            f64::from(self.scene_fov),
-        );
-        self.caches.metrics = Some((m_od, m_os, m_ou));
-        self.frame = Some(frame);
-        self.vision_dirty = false;
-        #[cfg(target_arch = "wasm32")]
-        crate::perf::mark("vision-refresh", crate::perf::now() - t_perf);
+        { self.vision_dirty = true; }
     }
 
     pub fn refresh_optics_if_needed(&mut self) {
@@ -869,7 +841,7 @@ impl AppState {
             self.scenario_playing = false;
         }
         if mode == Mode::Vision {
-            self.vision_dirty = true;
+            self.mark_vision_dirty();
         }
         if mode == Mode::Optics {
             self.optics_dirty = true;
@@ -1055,7 +1027,12 @@ impl AppState {
             return;
         }
         self.micro = on;
-        if on && self.cell_stress==0 {self.cell_playing=true;}
+        if on {
+            self.auto_rotate=false;
+            self.slider_active=false;
+            self.interact_until=0.;
+            if self.cell_stress==0 {self.cell_playing=self.cell_2d;}
+        }
         self.pan = [0.0, 0.0];
         self.orbit_yaw = 0.0;
         self.orbit_pitch = 0.0;
@@ -1081,7 +1058,7 @@ impl AppState {
         self.set_dimension_2d(k.guide_2d);
         self.cell_selected=None;
         self.cell_hovered=None;
-        self.cell_playing=true;
+        self.cell_playing=i!=0 || self.cell_2d;
         self.orbit_yaw=0.;
         self.orbit_pitch=0.;
         self.labels=false;
@@ -1104,6 +1081,7 @@ impl AppState {
         // The Cells scale keeps its own 2D flag so the eye camera is never disturbed by it.
         if self.micro {
             self.cell_2d = two_d;
+            if self.cell_stress==0 {self.cell_playing=two_d;}
             self.pan = [0.0, 0.0];
             self.zoom = 1.0;
             return;
@@ -1177,7 +1155,7 @@ impl AppState {
     pub fn set_aura_side(&mut self, side: Side) {
         if self.aura_side != side {
             self.aura_side = side;
-            self.vision_dirty = true;
+            self.mark_vision_dirty();
         }
     }
 
@@ -1325,19 +1303,19 @@ impl AppState {
                 self.scenario_playing = true;
             }
         }
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     pub fn set_scenario_t(&mut self, t: f64) {
         let sc = self.scenario();
         self.scenario_t = t.clamp(sc.time.min, sc.time.max);
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     pub fn set_aura_mode(&mut self, mode: AuraMode) {
         self.aura_mode = mode;
         self.scenario_playing = false;
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     pub fn set_scenario_eye(&mut self, eye: MonocularEye) {
@@ -1346,7 +1324,7 @@ impl AppState {
             MonocularEye::OD => Eye::OD,
             MonocularEye::OS => Eye::OS,
         };
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     pub fn toggle_play(&mut self) {
@@ -1363,7 +1341,7 @@ impl AppState {
         self.play_accum = 0.0;
         if self.scenario_playing && self.scenario_t >= sc.time.max {
             self.scenario_t = sc.time.min;
-            self.vision_dirty = true;
+            self.mark_vision_dirty();
         }
     }
 
@@ -1383,6 +1361,7 @@ impl AppState {
         let mut next = self.scenario_t + sc.time.play_speed * f64::from(self.play_mult) * dt;
         if next > sc.time.max && span > 0.0 {
             next = sc.time.min + (next - sc.time.min) % span;
+            self.vision.new_sequence();
         }
         self.scenario_t = next.clamp(sc.time.min, sc.time.max);
         self.vision_dirty = true;
@@ -1392,7 +1371,7 @@ impl AppState {
 
     pub fn set_eye(&mut self, eye: Eye) {
         self.eye = eye;
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     pub fn set_vision_scene(&mut self, scene: VisionScene) {
@@ -1402,7 +1381,7 @@ impl AppState {
         } else if self.scene_fov == 15 {
             self.scene_fov = 60;
         }
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     pub fn set_scene_fov(&mut self, fov: i32) {
@@ -1410,7 +1389,7 @@ impl AppState {
             15 | 30 | 60 | 90 => fov,
             _ => 60,
         };
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
     }
 
     /* -------------------------------- case ---------------------------------- */
@@ -1480,7 +1459,8 @@ impl AppState {
         self.tour_playing = keep_playing;
         self.tour_elapsed = 0.0;
         self.help_open = false;
-        self.vision_dirty = true;
+        self.mark_vision_dirty();
+        #[cfg(not(target_arch = "wasm32"))]
         if step.mode == Mode::Vision {
             self.refresh_vision_caches();
         }

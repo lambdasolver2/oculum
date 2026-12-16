@@ -3,7 +3,7 @@
 
 use oculum_optics::{OpticsEvaluation, RayTraceResult, SurfaceName};
 use oculum_vision::{
-    Eye, FieldMetrics, FieldModel, MonocularEye, evaluate_eye, evaluate_field, sample_field_bounds,
+    Eye, FieldModel, MonocularEye, evaluate_eye, evaluate_field, sample_field_bounds,
 };
 use rune::Pixels;
 
@@ -336,11 +336,7 @@ impl Canvas {
 /* -------------------------------------------------------------------------- */
 
 pub struct Caches {
-    pub perim_od: Pixels,
-    pub perim_os: Pixels,
     pub scene_base: [Pixels; 4],
-    pub scene_field: Pixels,
-    pub metrics: Option<(FieldMetrics, FieldMetrics, FieldMetrics)>,
     pub optics_diagram: Pixels,
     pub optics_blur: Pixels,
     pub optics_snellen: Vec<u8>,
@@ -350,17 +346,19 @@ pub struct Caches {
 
 impl Caches {
     pub fn new() -> Self {
-        let mut bases: Vec<Pixels> = Vec::new();
-        for scene in VisionScene::ALL {
-            bases.push(render_scene_base(scene));
-        }
-        let bases: [Pixels; 4] = bases.try_into().map_err(|_| ()).expect("four scene bases");
+        let bases = VisionScene::ALL.map(|scene| {
+            let px = Pixels::new();
+            #[cfg(not(target_arch = "wasm32"))]
+            px.set((2 * SCENE_W) as u32, (2 * SCENE_H) as u32, render_scene_base(scene));
+            #[cfg(target_arch = "wasm32")]
+            if scene == VisionScene::Night {
+                // Simulation may bind this texture before the worker returns.
+                px.set(1, 1, vec![8, 10, 16, 255]);
+            }
+            px
+        });
         Self {
-            perim_od: Pixels::new(),
-            perim_os: Pixels::new(),
             scene_base: bases,
-            scene_field: Pixels::new(),
-            metrics: None,
             optics_diagram: Pixels::new(),
             optics_blur: Pixels::new(),
             optics_snellen: make_snellen_base(),
@@ -374,7 +372,7 @@ impl Caches {
 /* Perimetry                                                                  */
 /* -------------------------------------------------------------------------- */
 
-pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, t_sec: f64, _compact: bool) {
+pub fn render_perimetry(model: &FieldModel, eye: MonocularEye, t_sec: f64) -> Vec<u8> {
     // Rendered at 2x (and a 2x denser field grid) so scotoma edges stay crisp on HiDPI screens.
     let w = (PERIM_W * 2) as i32;
     let h = (PERIM_H * 2) as i32;
@@ -552,7 +550,7 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
     cv.text(eye.as_str(), 16, 12, 4, Rgb::new(246.0, 180.0, 91.0), 0.95, 0);
     cv.text("BLIND SPOT", bx as i32, (by - bry - 22.0) as i32, 2, amber, 0.78, 1);
 
-    cv.write_to(pixels);
+    cv.px
 }
 
 /* -------------------------------------------------------------------------- */
@@ -560,13 +558,12 @@ pub fn render_perimetry(pixels: &Pixels, model: &FieldModel, eye: MonocularEye, 
 /* -------------------------------------------------------------------------- */
 
 pub fn render_scene_field(
-    pixels: &Pixels,
     od: &FieldModel,
     os: &FieldModel,
     eye: Eye,
     t_sec: f64,
     half_fov_deg: f64,
-) {
+) -> Vec<u8> {
     let n = FIELD_N;
     let fov = half_fov_deg.max(1.0);
     let mut out = vec![0_u8; n * n * 4];
@@ -584,7 +581,7 @@ pub fn render_scene_field(
             out[i + 3] = if s.in_field { 255 } else { 0 };
         }
     }
-    pixels.set(n as u32, n as u32, out);
+    out
 }
 
 /* -------------------------------------------------------------------------- */
@@ -802,7 +799,7 @@ fn draw_snellen_scene(cv: &mut Canvas) {
     cv.text("20/200 → 20/20", s / 2, (s as f32 * 0.905) as i32, 1, Rgb::new(45.0, 48.0, 55.0), 0.65, 1);
 }
 
-fn render_scene_base(scene: VisionScene) -> Pixels {
+pub fn render_scene_base(scene: VisionScene) -> Vec<u8> {
     // Rasterised at 2x so the first-person scene stays sharp when composited full-size.
     let mut cv = Canvas::new_scaled(SCENE_W, SCENE_H, [8, 10, 16], 2);
     match scene {
@@ -811,9 +808,7 @@ fn render_scene_base(scene: VisionScene) -> Pixels {
         VisionScene::Night => draw_night(&mut cv),
         VisionScene::Snellen => draw_snellen_scene(&mut cv),
     }
-    let px = Pixels::new();
-    px.set(cv.w as u32, cv.h as u32, cv.px);
-    px
+    cv.px
 }
 
 /* -------------------------------------------------------------------------- */

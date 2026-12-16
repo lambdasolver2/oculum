@@ -50,19 +50,20 @@ def slug(path):
 def evidence(module, label, *, pattern=None, partial=False, path=None, after=""):
     """Require a source match even for curated aliases. Never search the entire repo."""
     text = source(module)
-    start = text.index(after)
+    start = text.find(after)
+    if start < 0:
+        return None
     hit = re.compile(pattern or re.escape(f'"{label}"')).search(text, start)
     if hit:
-        line = text.count("\n", 0, hit.start()) + 1
-        return ("partial" if partial else "code", path or label, module + ".rs", line)
+        return ("partial" if partial else "code", path or label, module + ".rs")
 
 
 def add(section, path, match=None):
     key = slug(path)
     check(key not in ROWS, f"Duplicate path or ID: {path}")
-    status, local, file, line = match or ("gap", None, None, None)
+    status, local, file = match or ("gap", None, None)
     ROWS[key] = dict(id=key, section=section, path=path, static=status, oculum=local,
-                     source=file, line=line, reference=[], qa=[])
+                     source=file, reference=[], qa=[])
     return key
 
 
@@ -73,68 +74,97 @@ def shot(key, name):
 
 
 def organ_menu():
-    """Read the rustfmt-skipped Item arrays, including their two shared subtrees."""
+    """Follow Item constructors by nesting, regardless of whitespace or inline groups."""
     text = source(SYSTEMS)
-    arrays = dict(re.findall(r"const (\w+): &\[Item\] = &\[(.*?)\n\];", text, re.S))
-    cranial = text.split("const fn cranial_nerves", 1)[1].split("]}", 1)[0]
-    menus = re.search(r"const SYSTEM_MENUS: .*? = \[(.*?)\];", text, re.S)[1]
+    arrays = dict(re.findall(r"const\s+(\w+)\s*:\s*&\[Item\]\s*=\s*&\[(.*?)\];", text, re.S))
+    cranial = re.search(r"fn cranial_nerves\b[^{]*\{(.*?)\}", text, re.S)[1]
+    menus = re.search(r"const SYSTEM_MENUS\s*:[^=]+=\s*\[(.*?)\];", text, re.S)[1]
     result = {}
+    pages = defaultdict(list)
+    for group, title in illustrated_pages():
+        pages[group].append(title)
+    groups = list(pages)
+
+    def walk(body, parent):
+        # Ignore comments and quoted matching rules (some contain unpaired parentheses).
+        tokens = re.findall(r'//[^\n]*|"(?:\\.|[^"\\])*"|\w+|[()]', body)
+        tokens = [t for t in tokens if not t.startswith("//")]
+        path = list(parent)
+        groups_at = []
+        depth = 0
+        for i, token in enumerate(tokens):
+            if token == "(":
+                depth += 1
+            elif token == ")":
+                depth -= 1
+                if groups_at and groups_at[-1] == depth:
+                    groups_at.pop()
+                    path.pop()
+            elif token == "Group":
+                groups_at.append(depth)
+                path.append(json.loads(tokens[i + 2]))
+            elif token in arrays:
+                walk(arrays[token], path)
+            elif token == "cranial_nerves":
+                # The caller's Scene argument supplies the group-specific overview.
+                walk(cranial, path)
+            elif token in ("Scene", "Eye", "Illustration"):
+                if token == "Illustration":
+                    group = groups[int(tokens[i + 2])]
+                    check(group in path, f"Unexpected illustration group {group} in {path}")
+                    label = pages[group][int(tokens[i + 3])]
+                else:
+                    label = json.loads(tokens[i + 2])
+                # systems::short_label and the few descriptive overview buttons.
+                short = label
+                if label.endswith(" overview") or label.startswith("Overview ·") or label in {
+                    "Upper limb arteries", "Lower limb arteries", "Upper limb nerves", "Lower limb nerves"
+                }:
+                    short = "Overview"
+                elif path[-1] in ("Cranial nerves", "Brainstem and cranial nerves"):
+                    short = label.split(" · ")[0]
+                key = tuple(s.casefold() for s in [*path, short])
+                check(key not in result, f"Duplicate system destination {key}")
+                result[key] = (token, SEP.join([*path[1:], label]))
+        check(depth == 0 and not groups_at, f"Unbalanced menu in {parent}")
+
     for system, name in zip(("Heart and vessels", "CNS", "PNS", "Respiratory",
                              "Digestive", "Urogenital", "Endocrine"),
                             re.findall(r"\w+", menus), strict=True):
-        stack = [system]
-        for line in arrays[name].splitlines():
-            if line.strip() == "]),":
-                stack.pop()
-                continue
-            group = re.search(r'Group\("([^"]+)"', line)
-            if group:
-                stack.append(group[1])
-            shared = "cranial_nerves(" in line or "FEMALE_SCENES" in line
-            if shared:
-                line += cranial if "cranial_nerves(" in line else arrays["FEMALE_SCENES"]
-            for label in re.findall(r'(?:Scene|Eye)\("([^"]+)"', line):
-                result[tuple(stack + [label])] = label
-            if shared:
-                stack.pop()
-        check(stack == [system], f"Unbalanced {name} menu")
+        walk(arrays[name], [system])
     return result
 
 
-ALIASES = {
-    "Arteries/Upper limb/Overview": "Upper limb arteries",
-    "Arteries/Lower limb/Overview": "Lower limb arteries",
+# Explicit prior-build paths only. Never infer matches from scene index or a bare leaf.
+PRIOR_TITLES = {
     "Brain/Blood supply": "Brain blood supply",
     "Brainstem and cranial nerves/Overview": "Brainstem overview",
     "Cavernous sinus/Roof and oculomotor triangle": "Roof · oculomotor nerve",
-    "Orbit and eye movements/Gaze": "Gaze · orbit",
     "Orbit and eye movements/Muscles": "Eye muscles",
     "Orbit and eye movements/Vessels": "Orbital vessels",
     "Ear and hearing/From ear canal to cochlea": "Hearing overview",
     "Ear and hearing/Ear canal and eardrum": "Right eardrum",
-    "Upper limb/Overview": "Upper limb nerves",
-    "Lower limb/Overview": "Lower limb nerves",
     "Lobule and alveolus/Air and blood": "Air and blood · lung",
     "Intestinal wall/Whole loop": "Whole loop · jejunum",
     "Liver and pancreas/Liver, stomach, pancreas and vessels": "Liver, stomach and vessels",
     "Hepatic lobule/Portal tract": "Portal tract · vessels and ducts",
     "Hepatic lobule/Blood flow": "Blood flow · hepatic vessels",
     "Genital": "Genital · male",
-    "Kidneys and urinary tract/Overview": "Urinary tract overview",
+    "Ear and hearing/Cochlea/Cochlear innervation": "Cochlear innervation",
 }
 
 
 @cache
 def illustrated_pages():
-    """Keep the PAGES slices in sync with micro::pages, including both Lobules."""
+    """Resolve the actual slices in micro::pages, including both Lobules."""
     groups = re.findall(r'"([^"]+)"', re.search(
         r"const GROUPS\s*:.*?=\s*\[(.*?)\];", source("body/micro"), re.S)[1])
     pages = {}
-    for group, (name, selection) in zip(groups, [
-        ("detail", slice(2)), ("detail", slice(2, None)), ("ear", slice(None)),
-        ("lung", slice(None)), ("digestive", slice(4)), ("digestive", slice(4, None)),
-        ("kidney", slice(None)),
-    ], strict=True):
+    slices = re.findall(r"(\d+|_)\s*=>\s*&?(\w+)::PAGES(?:\[(\d*)\.\.(\d*)\])?",
+                        source("body/micro").split("fn pages", 1)[1].split("}", 1)[0])
+    for i, (index, name, start, end) in enumerate(slices):
+        group = groups[i if index == "_" else int(index)]
+        selection = slice(int(start or 0), int(end) if end else None)
         module = "body/micro/" + name
         block = re.search(r"const PAGES\s*:.*?=\s*&\[(.*?)\];", source(module), re.S)[1]
         for title in re.findall(r'"([^"]+)"', block)[selection]:
@@ -146,7 +176,8 @@ def illustrated_pages():
 
 def atlas_match(parts, organs):
     system, *parents, leaf = parts
-    if parents and (parents[0], leaf) in illustrated_pages():
+    kind, local = organs.get(tuple(s.casefold() for s in parts), (None, None))
+    if kind == "Illustration" or (system == "Skeleton" and parents and (parents[0], leaf) in illustrated_pages()):
         return illustrated_pages()[parents[0], leaf]
     if parts == [system, "Overview"]:
         return evidence(BODY, system, path=system + " → Overview")
@@ -164,25 +195,21 @@ def atlas_match(parts, organs):
             return evidence(MOVE, leaf)
         pattern = rf'"{parents[0]}",\s*&\[(?:(?!\n        \],)[\s\S])*?"{leaf}"'
         return evidence(REGIONS, leaf, pattern=pattern)
-    branch = "/".join(parts[1:])
-    label = ALIASES.get(branch, parents[-1] + " overview" if leaf == "Overview" else leaf)
-    if re.fullmatch("[IVX]+", leaf):
-        label = next((x for x in organs.values() if x.startswith(leaf + " · ")), leaf)
-    if "Cochlea" in parents and leaf == "Cochlear innervation":
-        parents.pop()
-    if (system, *parents, label) not in organs:
+    if not kind:
         return None
     partial = (parents and parents[-1] in {"Openings", "Myotomes", "Lobule and alveolus",
                "Hepatic lobule", "Intestinal wall"}) or leaf in {
                    "Gaze", "Roof and oculomotor triangle", "From ear canal to cochlea",
                    "Ear canal and eardrum", "Liver, stomach, pancreas and vessels"}
-    return evidence(SYSTEMS, label, pattern=rf'(?:Scene|Eye)\("{re.escape(label)}"',
-                    partial=partial, path=SEP.join(parents + [label]))
+    return ("partial" if partial else "code", local, SYSTEMS + ".rs")
 
 
 def atlas():
     text = (DOC / "3d-atlas.md").read_text().split("## System and scene directory")[1]
     organs = organ_menu()
+    tree = source(BODY).split("fn system_tree", 1)[1]
+    for branch in ("tree::skeleton", "muscles::tree", "systems::menu"):
+        check(branch in tree, f"Check shared system tree dispatch: {branch}")
     for system, size, body in re.findall(r"### (.*?) — (\d+)\n(.*?)(?=\n##)", text, re.S):
         menus = re.findall(r"^\| (.*?) \| (\d+) \| (.*?) \|$", body, re.M)
         if system == "Endocrine":
@@ -201,7 +228,10 @@ def atlas():
                 for leaf in leaves:
                     parts = parent + [leaf]
                     key = add("3D · " + system, SEP.join(parts), atlas_match(parts, organs))
-                    if (menu, leaf) in illustrated_pages():
+                    item = organs.get(tuple(s.casefold() for s in parts))
+                    if item:
+                        ROWS[key]["item"] = item[0]
+                    if (ROWS[key]["source"] or "").startswith("body/micro/"):
                         ROWS[key]["illustration"] = dict(group=menu, title=leaf)
                     if parts == [system, "Overview"]:
                         shot(key, "skeleton" if system == "Skeleton" else system.replace(" ", "-"))
@@ -306,6 +336,8 @@ def movements():
         if n in (1, 4, 7, 13, 18, 22, 28, 32):
             parent = slug(path.rsplit(SEP, 1)[0])
             ROWS[tab]["shared"] = next(f for f, key in EXPECTED.items() if key == parent)
+            if code and next(name for g, name in motions if g == group) == label:
+                ROWS[tab]["default_for"] = parent
         if 7 <= n <= 12:
             continue
         kind = "phase" if n <= 6 else "chapter"
@@ -356,7 +388,7 @@ def workspace():
         ("Scene tools", BODY, "Scene tools", "tools"),
         ("Scene tools → Dissect", MENU, "Dissect", ""),
         ("Scene tools → Recentre", MENU, "Recentre on the front view", ""),
-        ("Scene bar → Add", BODY, "Add a structure", "tree-add"),
+        ("Scene bar → Add", BODY, "Add", "tree-add"),
         ("Scene bar → Compare", BODY, "Compare", "compare"),
         ("Scene bar → Structures", BODY, "Structures in the scene", "structure-list tree-structures"),
         ("Scene bar → Layer dropdown", BODY, "Structures in the scene", "tree-layer-dropdown"),
@@ -403,37 +435,40 @@ def workspace():
 
 
 def study_catalog():
-    """Mirror imaging.mjs --list; indices restart at zero for each modality."""
+    """Keep the per-modality driver identities separate from the displayed captions."""
     catalog = {}
     counts = Counter()
 
-    def register(group, title, label, match, **details):
+    def register(group, title, label, *, prior_label=None, **details):
         index = counts[group]
         counts[group] += 1
-        line = text.count("\n", 0, match.start()) + 1
         check((group, title) not in catalog, f"Ambiguous local study: {group}/{title}")
         catalog[group, title] = dict(group=group, index=index, title=title, label=label,
-                                     source=module + ".rs", line=line, **details)
+                                     prior_label=prior_label or label, source=module + ".rs", **details)
 
     module = "body/volumes/points"
     text = source(module)
     for m in re.finditer(r'title:\s*"([^"]+)"', text):
-        register("ct", m[1], f"CT · {m[1]} ▾", m)
+        register("ct", m[1], f"CT · {m[1]} ▾")
     module = "body/scans"
     text = source(module)
     for m in re.finditer(r'name:\s*"([^"]+)"[^}]*?landmarks:\s*&\[\s*\("([^"]+)"', text):
-        register("mri", m[1], f"MRI · {m[2]}", m)
+        register("mri", m[1], f"{m[1]} MRI", prior_label=f"MRI · {m[2]}")
     module = "body/radiograph/collection"
     text = source(module)
     for m in re.finditer(r'region:\s*"([^"]+)",\s*projection:\s*"([^"]+)",\s*file:\s*"([^"]+)"', text):
         region, view, file = m.groups()
         area = "Cervical" if file in ("flexion", "extension") else region
-        label = "Lumbar · Lateral" if file == "lumbar" else f"{area} · {view}"
-        register("xray", f"{region} {view}", label, m, region=region, projection=view)
+        prior = "Lumbar · Lateral" if file == "lumbar" else f"{area} · {view}"
+        label = {"chest": "Chest radiograph, posteroanterior view",
+                 "lumbar": "Lumbar spine, lateral view",
+                 "flexion": "Cervical spine, flexion", "extension": "Cervical spine, extension"
+                 }.get(file, f"{region} radiograph, {view} view")
+        register("xray", f"{region} {view}", label, prior_label=prior, region=region, projection=view)
     module = "body/archive/catalog"
     text = source(module)
     for m in re.finditer(r'plate!\(\s*(\d+),\s*"([^"]+)",\s*"([^"]+)"', text):
-        register("plates", m[3], f"{m[2].upper()} / FIG. {m[1]}", m, number=m[1])
+        register("plates", m[3], f"{m[2].upper()} / FIG. {m[1]}", number=m[1])
     check(counts == {"ct": 13, "mri": 3, "xray": 11, "plates": 48},
           f"Check imaging catalog against scripts/imaging.mjs: {counts}")
     return catalog
@@ -442,12 +477,16 @@ def study_catalog():
 def imaging(catalog):
     def study_row(section, path, group, title, description, partial=True):
         entry = catalog[group, title]
-        key = add(section, path, ("partial" if partial else "code", description,
-                                  entry["source"], entry["line"]))
+        key = add(section, path, ("partial" if partial else "code", description, entry["source"]))
         ROWS[key]["study"] = entry
 
-    add("Imaging", "Imaging", evidence(BODY, "Imaging"))
-    add("Imaging", "Imaging → CT", evidence(BODY, "CT · regional studies", partial=True))
+    layout = "body/imaging"
+    add("Imaging", "Imaging", evidence(layout, "Imaging"))
+    add("Imaging", "Imaging → Search", evidence(layout, "Search for a structure", partial=True))
+    for tab in ("CT", "MRI", "Chest X-ray", "Normal exams", "Real sections"):
+        add("Imaging", "Imaging → " + tab, evidence(layout, tab, after="const TABS",
+            partial=True, path={"Normal exams": "Normal exams → Knee MRI",
+                                "Real sections": "Real sections → selected axial cuts"}.get(tab)))
     for region, *_ in table("imaging", "| Region → exam", "### MRI"):
         # Separate CT crops are not a single contrast-enhanced CAP study.
         if region in ("CAP", "Parenchyma"):
@@ -455,17 +494,18 @@ def imaging(catalog):
             study_row("Imaging", "Imaging → CT → " + region, "ct", label, "CT crop → " + label)
         else:
             add("Imaging", "Imaging → CT → " + region)
-    add("Imaging", "Imaging → MRI", evidence(BODY, "MRI · brain, abdomen and hip", partial=True))
-    add("Imaging", "Imaging → Chest X-ray", evidence(BODY, "X-ray · regional studies", partial=True))
-    choices("Imaging", "Imaging", "Search; Real sections; Normal exams")
-    choices("Imaging", "Imaging → Real sections", "Axial; Coronal; Sagittal; Fusion")
+    add("Imaging", "Imaging → Real sections → Axial",
+        evidence("body/sections", "Selected axial cryosections", pattern=r"AXIAL\s*·\s*CRYOSECTION", partial=True))
+    choices("Imaging", "Imaging → Real sections", "Coronal; Sagittal; Fusion")
     choices("Imaging", "Imaging → Real sections → Fusion", "Blend; Curtain; Toggle")
     choices("Imaging", "Imaging → MRI → Brain → T1", "Structures; Subdivisions; Tracts; Territories")
     for region in ("CT → Facial skeleton → Cone beam CT", "CT → Facial skeleton → Micro-CT",
                    "CT → Brain → Circle of Willis", "CT → Lower limb CTA", "MRI → Brain → TOF angio"):
         add("Imaging", "Imaging → " + region + " → 3D view")
-    choices("Imaging", "Imaging → Real sections → Go to",
-            "Head; Neck; Thorax; Abdomen; Pelvis; Thighs; Knees; Legs; Feet")
+    for region in ("Head", "Neck", "Thorax", "Abdomen", "Pelvis", "Thighs", "Knees", "Legs", "Feet"):
+        label = "Chest" if region == "Thorax" else region
+        add("Imaging", "Imaging → Real sections → Go to → " + region,
+            evidence("body/sections/plates", label, pattern=rf'region:\s*"{label}"', partial=True))
     choices("Imaging", "Imaging → Real sections → Fusion", "CT; T1 MRI; T2 MRI")
     study_row("Imaging", "Imaging → MRI → Brain → T1", "mri", "Brain", "MRI → Brain (OASIS T1 template)")
     choices("Imaging", "Imaging → MRI", "Brain → TOF angio; Spine; Knee; Sequences")
@@ -473,13 +513,18 @@ def imaging(catalog):
             "T1; T1 gadolinium; T2; FLAIR; Diffusion; ADC; SWI; TOF; The 3-step method")
     for view in ("PA", "Lateral"):
         study_row("Imaging", "Imaging → Chest X-ray → " + view, "xray", "Chest " + view,
-                  "X-ray · regional studies → Chest → " + view, partial=False)
-        choices("Imaging", "Imaging → Chest X-ray → " + view, "Fissures; Quiz")
+                  "Chest X-ray → Chest → " + view, partial=False)
+        add("Imaging", f"Imaging → Chest X-ray → {view} → Fissures")
+        add("Imaging", f"Imaging → Chest X-ray → {view} → Quiz",
+            evidence("body/radiograph", "Quiz", partial=True))
     for region, mri, ct, _ in table("imaging", "| Region | MRI |", "## Structure"):
         for name, count in (("MRI", mri), ("CT arthrography", ct)):
-            if (region, name) == ("Hip", "MRI"):
+            if (region, name) == ("Knee", "MRI"):
+                add("Normal exams", "Imaging → Normal exams → Knee → MRI",
+                    evidence("body/exams", "Knee MRI", partial=True, path="Knee MRI (teaching specimen)"))
+            elif (region, name) == ("Hip", "MRI"):
                 study_row("Normal exams", "Imaging → Normal exams → Hip → MRI", "mri", "Right hip",
-                          "MRI → Right hip (regional example; normality not established)")
+                          "MRI → Right hip (separate study outside Normal exams)")
             elif count != "—":
                 add("Normal exams", f"Imaging → Normal exams → {region} → {name}")
     add("Regional scenes", "Other → Imaging / 3D",
@@ -500,7 +545,7 @@ def imaging(catalog):
     choices("Regional scenes", "Other → Imaging / 3D → Brain → Deep nuclei",
             "About; Quiz; Reconstruction; Anatomical model")
     add("Dissection", "Other → Dissection",
-        evidence(BODY, "Historical atlas · Gray’s Anatomy", partial=True))
+        evidence(MENU, "Dissection · historical atlas", partial=True, path="Other → Dissection · historical atlas (Gray)"))
     choices("Dissection", "Other → Dissection",
             "Labelled; All; Head and neck; Upper limb; Thorax; Abdomen and pelvis; Lower limb; "
             "Back and spine; Bassett 35-1; Bassett 3-6; Bassett 35-1 → Quiz; Bassett 35-1 → Numbered drawing")
@@ -618,8 +663,8 @@ def quiz():
     local_units = (SRC / "body/learning/path.txt").read_text().splitlines()
     for group, topics in units.items():
         for title, local in zip(topics.split("; "), aliases[group], strict=True):
-            match = next((("partial", line[3:], "body/learning/path.txt", i)
-                          for i, line in enumerate(local_units, 1)
+            match = next((("partial", line[3:], "body/learning/path.txt")
+                          for line in local_units
                           if line.startswith("#") and line[3:] == local), None)
             add("Anatomy units", anatomy + " → Path → " + group + SEP + title, match)
     choices("Quiz groups", anatomy + " → Free play",
@@ -696,12 +741,15 @@ def sweep_targets(rows):
                 elif parts[1] != "Movements" and row["path"] not in with_views:
                     # The review title omits Arm/Forearm/Thigh/Leg disclosures.
                     bind("muscles", f"{parts[1]} / {local}", key)
-            elif row["static"] == "code" or parts[-1] == local.split(SEP)[-1]:
-                # systems::review walks Scene, not Eye or Note. Exclude approximate
-                # topic aliases (e.g. Hearing overview vs ear canal to cochlea).
-                if source(SYSTEMS).splitlines()[row["line"] - 1].lstrip().startswith("Eye("):
-                    continue
+            elif row.get("item") == "Scene":
                 bind("systems", " / ".join([system, *local.split(SEP)]), key)
+                previous = PRIOR_TITLES.get("/".join(parts[1:]))
+                if previous:
+                    # The prior menu placed Cochlear innervation directly under Ear and hearing.
+                    parent = parts[:-1]
+                    if previous == "Cochlear innervation":
+                        parent = parent[:-1]
+                    bind("systems", " / ".join([*parent, previous]), key)
         elif section == "Muscle views" and row["source"] == REGIONS + ".rs":
             parent = slug(SEP.join(parts[:-1]))
             # Only the documented default view is also the parent scene.
@@ -709,7 +757,10 @@ def sweep_targets(rows):
             bind("muscles", f"{parts[1]} / {parts[-2]} / {local}", *keys)
         elif section == "Motion tabs":
             for pose in ("start", "mid", "end"):
-                bind("movements", f"{parts[-2]} / {local} / {pose}", key)
+                keys = [key]
+                if pose == "start" and "default_for" in row:
+                    keys.append(row["default_for"])
+                bind("movements", f"{parts[-2]} / {local} / {pose}", *keys)
         elif section == "Layer switches":
             bind("layers", layer_titles.get(parts[-1], parts[-1]), key)
     for title, key in [("Right femur", "inspector-femur-landmarks"), ("Vertebra L3", "inspector-l3")]:
@@ -746,8 +797,12 @@ def attach_sweep(data, file, blocked):
     scenes = sweep["scenes"]
     targets = sweep_targets(ROWS)
     pairs = Counter((s["group"], s["title"]) for s in scenes)
+    prior = ("systems", "CNS / Brain / Brain blood supply") in pairs
+    provenance = "prior build" if prior else "build unspecified"
     counts = Counter()
     skipped = []
+    unmapped = []
+    by_group = defaultdict(Counter)
     for row in data["rows"]:
         row["gpu_captures"] = []
     for index, scene in enumerate(scenes):
@@ -763,23 +818,36 @@ def attach_sweep(data, file, blocked):
             counts["rejected"] += 1
             skipped.append(dict(index=index, reason=str(error)))
             continue
-        if pairs[pair] != 1 or pair not in targets:
+        # Two catalogs expose a Right femur. Both inspect that named landmark
+        # target; retain both independent records without inferring the mesh pack.
+        if pair not in targets or (pairs[pair] != 1 and pair != ("landmarks", "Right femur")):
             counts["unmapped"] += 1
+            by_group[pair[0]]["unmapped"] += 1
+            unmapped.append(dict(index=index, group=pair[0], title=pair[1], screenshot=scene["screenshot"]))
             continue
         counts["mapped"] += 1
+        by_group[pair[0]]["mapped"] += 1
         for key in targets[pair]:
-            ROWS[key]["gpu_captures"].append(scene)
+            row = ROWS[key]
+            renamed = pair[0] == "systems" and pair[1] != " / ".join(
+                [row["path"].split(SEP)[0], *row["oculum"].split(SEP)])
+            row["gpu_captures"].append(dict(scene, provenance=provenance, prior_title=renamed))
     data["sweep"] = dict(file=str(file), viewport=sweep["viewport"], url=sweep["url"],
                          counts={k: counts[k] for k in ("mapped", "unmapped", "rejected", "failed", "pending")},
-                         rejected=skipped)
+                         provenance=provenance, by_group=by_group, unmapped=unmapped, rejected=skipped)
 
 
 def imaging_capture(record, entry, folder, image_hashes):
     """Validate the driver's recorded label and image measurements, not clinical content."""
-    for field in ("index", "label", "number", "region", "projection"):
+    for field in ("index", "number", "region", "projection"):
         if field in entry:
             check(record[field] == entry[field], f"Study {field} mismatch")
-    check(record["observed"] == entry["label"], "Unexpected displayed label")
+    # Resumed manifests can keep a legacy selector while observing the new caption.
+    # Require both to belong to this exact study, not merely to be nonempty.
+    labels = {entry["label"], entry["prior_label"]}
+    if entry["group"] == "ct":
+        labels.add(entry["title"])  # visible header, distinct from the selector's aria-label
+    check(record["label"] in labels and record["observed"] in labels, "Unexpected study label")
     stats = record["stats"]
     check(stats["varied"] > 1800 and stats["edges"] > 400, "Insufficient image variation")
     fingerprint = stats["imageHash"]
@@ -810,6 +878,8 @@ def attach_supplement(data, kind, file, blocked):
             status = record["status"]
             if status == "failed" or (studies and status == "pending"):
                 entry["status"] = status
+                if record.get("error"):
+                    entry["error"] = record["error"].splitlines()[0]
                 continue
             check(status == "passed" and not record.get("error"), "Invalid capture status")
             if studies:
@@ -822,6 +892,9 @@ def attach_supplement(data, kind, file, blocked):
             check(sha not in blocked and sha not in seen, "Reference or reused screenshot")
             if studies:
                 check(sha == record["sha256"], "Study SHA-256 mismatch")
+                entry.update(observed=record["observed"], manifest_label=record["label"])
+                entry["prior_caption"] = (entry["prior_label"] != entry["label"]
+                                          and record["observed"] == entry["prior_label"])
             seen.add(sha)
             entry.update(status="passed", screenshot=record["screenshot"], sha256=sha)
         except (KeyError, OSError, TypeError, ValueError) as error:
@@ -923,17 +996,29 @@ are repo-relative.""")
             print(f"\n`--{kind} {cell(run['file'])}`: {counts}.")
             if run["rejected"] or run.get("errors"):
                 print(f"{len(run['rejected'])} rejected records; {len(run.get('errors', []))} driver errors. See `--json`.")
-    print("\n| Local catalog | Study | Expected viewer label | Supplemental capture |")
-    print("|---|---|---|---|")
+    print("""
+The shared [Imaging workspace](../../crates/oculum/src/body/imaging.rs) now has CT,
+MRI, Chest X-ray, Normal exams and Real sections tabs. Gray figures open from
+Other → Dissection. The 75-study manifest covers CT, MRI, films and Gray figures,
+not the knee teaching exam or the separate cryosections. Resumed runs can reuse
+prior-build captures. The recorded label is shown separately from the current
+title or selector. Matching text alone does not date a capture.
+
+| Local catalog | Study | Current title / selector | Observed in capture | Supplemental capture |
+|---|---|---|---|---|""")
     for entry in data["studies"]:
         group = entry["group"]
         name = {"ct": "CT", "mri": "MRI", "xray": "X-ray", "plates": "Gray"}[group]
-        url = f"../../crates/oculum/src/{entry['source']}#L{entry['line']}"
+        url = f"../../crates/oculum/src/{entry['source']}"
         capture = entry.get("status", "—")
+        observed = "—"
         if capture == "passed":
             capture = f"`{entry['screenshot']}`"
+            observed = cell(entry["observed"]) + (" (prior caption)" if entry["prior_caption"] else "")
+        elif entry.get("error"):
+            capture += " · " + cell(entry["error"])
         anchor = f"study-{group}-{entry['index']}"
-        print(f'| <a id="{anchor}"></a>{name} | [{entry["title"]}]({url}) | {entry["label"]} | {capture} |')
+        print(f'| <a id="{anchor}"></a>{name} | [{entry["title"]}]({url}) | {entry["label"]} | {observed} | {capture} |')
 
 
 def report(data):
@@ -948,20 +1033,32 @@ def report(data):
     scenes = [row for row in data["rows"] if row["section"].startswith("3D · ")]
     scene_counts = Counter(row["static"] for row in scenes)
     sweep = data.get("sweep")
+    gpu_heading = f"GPU captures ({sweep['provenance']})" if sweep else ""
     supplements = "imaging" in data or "illustrations" in data
     totals = Counter(entry["group"] for entry in data["studies"])
+    highlights = []
+    if sweep:
+        counts = sweep["counts"]
+        highlights.append(f"- {gpu_heading}: {counts['mapped']} mapped, {counts['unmapped']} unmapped.")
+    if "imaging" in data:
+        counts = data["imaging"]["counts"]
+        highlights.append(f"- Imaging manifest: {counts.get('passed', 0)} of {len(data['studies'])} studies passed, "
+                          f"{counts.get('failed', 0)} failed.")
+    highlights.append(f"- Separate reviewer QA: {results['pass']} passed, {results['fail']} failed, {results['blocked']} blocked.")
+    summary = "\n".join(highlights)
     print(f"""# Easy Anat navigation and screen evidence
 
 **{desktops} desktop and {len(photos) - desktops} phone reference captures.**
-OCULUM QA supplied: **{results['pass']} individual screenshot passes**, {results['fail']} failed,
-{results['blocked']} blocked. The {len(data['oculum_captures'])} archived OCULUM phone images are listed separately below.
+The {len(data['oculum_captures'])} archived OCULUM phone images are listed separately below.
+
+{summary}
 
 The [3D directory](3d-atlas.md) has 323 selectable paths under Explore → 3D view:
-**{scene_counts['code']} code matches, {scene_counts['partial']} partial matches and {scene_counts['gap']} gaps**.
+**{scene_counts['code']} code matches, {scene_counts['partial']} partial matches and {scene_counts['gap']} unmatched paths** in the static inventory.
 Of the partial matches, **{sum('illustration' in row for row in scenes)} are illustrated sections**, not full 3D scenes.
+{sum(bool(r['reference']) for r in scenes)} of the 323 paths have assigned reference photos.
 The separate local catalog contains {totals['ct']} CT studies, {totals['mri']} MRI studies,
 {totals['xray']} X-rays and {totals['plates']} historical Gray figures.
-{sum(bool(r['reference']) for r in scenes)} of those paths have assigned reference photos.
 The [48 muscle destinations](muscles.md) are included once in those 323.
 [Motion tabs and steps](movements.md), disclosures, layer switches, [imaging](imaging.md)
 and [learning](learning.md) have separate rows. A row is a named path or state, not necessarily
@@ -986,7 +1083,7 @@ camera positions or slider values are inferred.
 ## Summary
 
 | Inventory | Rows | Photographed rows | Code | Partial | Gap | Rows with a QA pass |""" +
-          (" Rows with GPU captures |" if sweep else ""))
+          (f" Rows with {gpu_heading} |" if sweep else ""))
     print("|---|---:|---:|---:|---:|---:|---:|" + ("---:|" if sweep else ""))
     for name, rows in sections.items():
         count = Counter(r["static"] for r in rows)
@@ -998,21 +1095,39 @@ camera positions or slider values are inferred.
         counts = sweep["counts"]
         viewport = sweep["viewport"]
         covered = sum(bool(r["gpu_captures"]) for r in data["rows"])
+        renamed = sum(c["prior_title"] for r in scenes for c in r["gpu_captures"])
         print(f"""
-## Direct GPU captures
+## Direct {gpu_heading}
 
 `--sweep {cell(sweep['file'])}` · {viewport['width']} × {viewport['height']}.
-**{counts['mapped']} individual captures mapped to {covered} rows**;
+**{counts['mapped'] + counts['unmapped']} validated captures**: {counts['mapped']} mapped to {covered} rows;
 {counts['unmapped']} valid but unmapped, {counts['rejected']} rejected,
 {counts['failed']} failed, {counts['pending']} pending.
+{sum(bool(r['gpu_captures']) for r in scenes)} of the 323 system paths have associated captures,
+including {renamed} mapped using earlier titles.
 
 The [driver](../../scripts/review.mjs) commands the [Rust scene loader](../../crates/oculum/src/body/review.rs)
 directly. A filename means the loader reported a nonempty GPU ID buffer without unexpected
-IDs and the screenshot matched its recorded SHA-256. It does **not** verify the click path,
-visual quality, or parity with Easy Anat. Static partial matches remain partial.
-Default muscle views share a capture with their scene; motion poses apply only to their tab,
-never to individual chapters or phases. Filenames are relative to the sweep manifest.
-Only unambiguous group/title matches are shown. See `--json` for rejected records.""")
+IDs and the screenshot matched its recorded SHA-256. These captures do **not** verify the
+current build, click path, visual quality or parity with Easy Anat. The shared
+[system tree](../../crates/oculum/src/body.rs) uses [skeleton](../../crates/oculum/src/body/tree.rs),
+[muscle](../../crates/oculum/src/body/muscles.rs) and [organ](../../crates/oculum/src/body/systems.rs)
+menus. Mappings use group and path, including explicit earlier titles shown beside
+changed entries. Earlier titles may cover only part of the current topic.
+Default muscle views share a capture with their scene. A category shares its first
+motion's start pose, never an inferred chapter or phase. Both right-femur landmark
+records are retained. Filenames are relative to the sweep manifest.
+
+| Loader group | Mapped captures | No specific reference match |
+|---|---:|---:|""")
+        for group, stats in sweep["by_group"].items():
+            print(f"| {cell(group)} | {stats['mapped']} | {stats['unmapped']} |")
+        if sweep["unmapped"]:
+            print("\n<details><summary>Unmapped captures (no reference credit)</summary>\n")
+            print("| Group | Recorded title | File |\n|---|---|---|")
+            for item in sweep["unmapped"]:
+                print(f"| {cell(item['group'])} | {cell(item['title'])} | `{item['screenshot']}` |")
+            print("\n</details>")
     supplemental_report(data)
     print("""
 ## Archived OCULUM phone captures
@@ -1039,7 +1154,7 @@ before the redirect for reviewed runs. QA uses an array of objects with `id`,
 `status` (`pass`, `fail`, `blocked`), `screenshot` (required for pass; repo-relative
 or absolute) and optional `note` for viewport, revision or findings. Repeat `--qa`
 for additional batches. Use the same input files to reproduce the QA columns.
-Optional local captures: `--imaging .tmp/imaging/manifest.json` and
+Optional local captures: `--sweep .tmp/review/results.json`, `--imaging .tmp/imaging/manifest.json` and
 `--illustrations .tmp/illustrations/results.json`.
 
 The script parses the atlas, muscle, motion, layer and selected study tables;
@@ -1050,13 +1165,13 @@ See [preset limits](organ-system-coverage.md), [mesh audit](coverage.md) and
     for name, rows in sections.items():
         print(f"\n## {name}\n")
         print("| Reference path or state | Reference | Static OCULUM | OCULUM QA |" +
-              (" Direct GPU capture |" if sweep else "") + (" Supplemental only |" if supplements else ""))
+              (f" {gpu_heading} |" if sweep else "") + (" Supplemental only |" if supplements else ""))
         print("|---|---|---|---|" + "---|" * (bool(sweep) + supplements))
         for row in rows:
             photos = "<br>".join(f"`{s.removeprefix('desktop/')}`" for s in row["reference"])
             static = "gap"
             if row["source"]:
-                url = f"../../crates/oculum/src/{row['source']}#L{row['line']}"
+                url = f"../../crates/oculum/src/{row['source']}"
                 static = f"[{row['static']}]({url}) · {row['oculum']}"
             qa = []
             for result in row["qa"]:
@@ -1068,7 +1183,8 @@ See [preset limits](organ-system-coverage.md), [mesh audit](coverage.md) and
                 qa.append(status)
             line = f"| {row['path']} | {photos or '—'} | {static} | {'<br>'.join(qa) or '—'} |"
             if sweep:
-                images = "<br>".join(f"`{s['screenshot']}`" for s in row["gpu_captures"])
+                images = "<br>".join((cell(s["title"]) + " · " if s["prior_title"] else "") +
+                                     f"`{s['screenshot']}`" for s in row["gpu_captures"])
                 line += f" {images or '—'} |"
             if supplements:
                 item = row.get("study") or row.get("illustration")

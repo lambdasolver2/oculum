@@ -63,6 +63,9 @@ jobs:
           test -s apps/web/dist/app.js
           test -s apps/web/dist/app_bg.wasm
           test -s apps/web/dist/render.js
+          test -s apps/web/dist/vision.js
+          test "$(find apps/web/dist/anatomy/sections -name '*.rgb' | wc -l)" -eq 6
+          test "$(find apps/web/dist/anatomy/exams -name '*.bin' | wc -l)" -eq 3
           test -s apps/web/dist/offline.txt
           test "$(find apps/web/dist/anatomy/volumes -name '*.ctz' | wc -l)" -eq 12
           test "$(find apps/web/dist/anatomy/archive -name '*.idx' | wc -l)" -eq 48

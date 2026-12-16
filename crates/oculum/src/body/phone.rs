@@ -16,6 +16,7 @@ pub(super) enum Sheet {
     List,
     Layers,
     Compare,
+    Add,
 }
 
 macro_rules! outline {
@@ -92,6 +93,7 @@ fn current(b: &Body) -> Sheet {
         Sheet::Library | Sheet::Imaging if !b.resources => Sheet::None,
         Sheet::List if !b.listing => Sheet::None,
         Sheet::Compare if !b.compare_mode => Sheet::None,
+        Sheet::Add if !b.adding => Sheet::None,
         Sheet::Detail if b.selected.is_none() => Sheet::None,
         Sheet::Quiz if b.question.is_none() => Sheet::None,
         Sheet::Movement if b.muscle.motion.is_none() => Sheet::None,
@@ -107,7 +109,6 @@ fn open(s: &mut AppState, mode: Sheet) {
     let b = &mut s.body;
     b.phone = mode;
     b.resources = matches!(mode, Sheet::Library | Sheet::Imaging);
-    b.imaging = mode == Sheet::Imaging;
     b.listing = mode == Sheet::List;
     b.adding = false;
     if mode == Sheet::Compare && !b.compare_mode {
@@ -135,7 +136,10 @@ fn target(label: &'static str, action: impl Fn(&mut AppState) + 'static) -> El {
         .h(44.)
         .radius(22.)
         .press_fill(CARD_HI)
-        .on_press(action)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            action(s);
+            tx.instant();
+        })
 }
 
 fn nav(mode: Sheet, w: f32, y: f32) -> El {
@@ -161,6 +165,10 @@ fn nav(mode: Sheet, w: f32, y: f32) -> El {
             _ => page == mode,
         };
         bar = bar.child(tab(label, glyph, active, w, move |s| {
+            if page == Sheet::Imaging {
+                imaging::open(s);
+                return;
+            }
             if page == Sheet::Library {
                 library::open(s);
                 return;
@@ -315,8 +323,8 @@ fn scene_controls(b: &Body, w: f32) -> El {
         .child(
             target("Add to scene", add_to_scene)
                 .w(44.)
-                .fill(ACCENT_DIM)
-                .child(icon(&SEARCH, 17.).color(GOLD)),
+                .fill(if b.adding { ACCENT_DIM } else { CARD })
+                .child(icon(&SEARCH, 17.).color(if b.adding { GOLD } else { TEXT })),
         )
         .child(
             target("Compare", |s| open(s, Sheet::Compare))
@@ -328,8 +336,8 @@ fn scene_controls(b: &Body, w: f32) -> El {
 }
 
 fn add_to_scene(s: &mut AppState) {
-    open(s, Sheet::Systems);
-    s.body.adding = true;
+    open(s, Sheet::Add);
+    add::open(s);
 }
 
 fn shortcuts(s: &AppState, w: f32, y: f32, tools: bool) -> El {
@@ -448,7 +456,13 @@ fn tools(s: &AppState) -> El {
             }
         }));
     }
-    menu.child(item("Add to scene", &SEARCH, add_to_scene).fill(ACCENT_DIM))
+    menu.child(
+        item("Add to scene", &SEARCH, add_to_scene).fill(if s.body.adding {
+            ACCENT_DIM
+        } else {
+            CARD
+        }),
+    )
 }
 
 fn more() -> El {
@@ -484,19 +498,12 @@ fn more() -> El {
         .child(rule_line())
         .child(item("Layers", &STACK, |s| open(s, Sheet::Layers)))
         .child(item("Scene tools", &TOOLS, |s| open(s, Sheet::Tools)))
-        .child(views)
         .child(zoom)
+        .child(views)
 }
 
-fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
-    let popup = mode == Sheet::Tools;
-    // Keep room for the longest attribution link and the scroll thumb.
-    let width = match mode {
-        Sheet::Tools => (w - 20.).min(280.),
-        Sheet::Library => (w - 16.).max(320.).min(w),
-        _ => w - 16.,
-    };
-    let height = match mode {
+fn drawer_height(mode: Sheet, bottom: f32, b: &Body) -> f32 {
+    match mode {
         Sheet::Tools => {
             236. + 44. * (usize::from(b.plane != 0) + usize::from(!b.hidden.is_empty())) as f32
         }
@@ -504,7 +511,16 @@ fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
         Sheet::More => bottom - 58.,
         _ => bottom * 0.74 + 1.,
     }
-    .min(bottom - 8.);
+    .min(bottom - 8.)
+}
+fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
+    let popup = mode == Sheet::Tools;
+    let width = match mode {
+        Sheet::Tools => (w - 20.).min(280.),
+        Sheet::Library => (w - 16.).max(320.).min(w),
+        _ => w - 16.,
+    };
+    let height = drawer_height(mode, bottom, b);
     let mut panel = col()
         .key(format!("phone-panel-{mode:?}"))
         .absolute(
@@ -527,9 +543,10 @@ fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
                 .w_full()
                 .min_h(44.)
                 .child(el().size(38., 5.).radius(3.).fill(DIM))
-                .on_drag(|s: &mut AppState, d: &mut Drag, _: &mut Tx| {
+                .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
                     if matches!(d.phase, Phase::Up) && !d.cancelled() && d.dy > 24. {
                         dismiss(s);
+                        tx.instant();
                     }
                 }),
         );
@@ -561,7 +578,7 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
         .absolute(0., 0.)
         .size(w, h)
         .child(header(s));
-    if b.plane != 0 {
+    if b.plane != 0 && !b.compare_mode {
         controls = controls.child(slice::controls(b, w, h, 0.));
     } else if b.system != 0 || b.only.is_some() || b.orbit {
         controls = controls.child(scene_controls(b, w));
@@ -576,9 +593,11 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
         Sheet::Systems => Some(explore(s)),
         Sheet::Layers => Some(tree::layers(b)),
         Sheet::Compare => Some(compare::panel(b)),
+        Sheet::Add => Some(add::panel(b)),
         Sheet::Detail => b.selected.map(|i| details(b, i)),
         Sheet::Tools => Some(tools(s)),
-        Sheet::Library | Sheet::Imaging => Some(resources(mode == Sheet::Imaging)),
+        Sheet::Library => Some(credits()),
+        Sheet::Imaging => None,
         Sheet::List => Some(structure_list(b)),
         Sheet::Quiz => b.question.map(|_| learning::view(b)),
         Sheet::Movement => b.muscle.motion.map(|_| muscles::controller(b)),
@@ -590,9 +609,21 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
             .child(
                 el().absolute(0., 0.)
                     .key("phone-scrim")
-                    .size(w, bottom)
+                    // Leave the scroll viewport out of the dismiss target:
+                    // a swipe may start in the gap between two menu items.
+                    .size(
+                        w,
+                        if popup {
+                            bottom
+                        } else {
+                            bottom - 8. - drawer_height(mode, bottom - 8., b)
+                        },
+                    )
                     .fill(BG.alpha(0.12))
-                    .on_press(dismiss),
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        dismiss(s);
+                        tx.instant();
+                    }),
             )
             .child(drawer(
                 mode,
@@ -660,13 +691,16 @@ mod tests {
             tap(&mut rt, "Previous slice");
             assert_eq!(rt.state.body.cut, axial - 3.);
             tap(&mut rt, "Coronal");
-            let b=&rt.state.body;
-            let (front,back)=b.visible().iter().fold((f32::NEG_INFINITY,f32::INFINITY),|(hi,lo),&id|{
-                let bounds=catalog().parts[id].bounds;
-                (hi.max(bounds[1][2]),lo.min(bounds[0][2]))
-            });
-            let posterior_mm=(front+back)*500.-(b.pivot[2]*1000.+b.cut);
-            assert!((posterior_mm-25.).abs()<=0.5);
+            let b = &rt.state.body;
+            let (front, back) =
+                b.visible()
+                    .iter()
+                    .fold((f32::NEG_INFINITY, f32::INFINITY), |(hi, lo), &id| {
+                        let bounds = catalog().parts[id].bounds;
+                        (hi.max(bounds[1][2]), lo.min(bounds[0][2]))
+                    });
+            let posterior_mm = (front + back) * 500. - (b.pivot[2] * 1000. + b.cut);
+            assert!((posterior_mm - 25.).abs() <= 0.5);
             tap(&mut rt, "Axial");
             assert_eq!(rt.state.body.cut, axial - 3.);
             tap(&mut rt, "Sagittal");
@@ -685,6 +719,7 @@ mod tests {
             tap(&mut rt, "Compare");
             assert_eq!(current(&rt.state.body), Sheet::Compare);
             tap(&mut rt, "Other");
+            assert_eq!(current(&rt.state.body), Sheet::More);
             let (w, h) = rt.viewport();
             rt.touch(1, TouchPhase::Started, w / 2., h - 90., time + 0.2);
             rt.touch(1, TouchPhase::Moved, w / 2., h - 130., time + 0.25);
@@ -692,10 +727,16 @@ mod tests {
             rt.touch(1, TouchPhase::Ended, w / 2., 200., time + 0.4);
             rt.settle_all();
             rt.frame(1. / 60.);
+            let zoom = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.label.as_deref() == Some("Zoom in"))
+                .expect("Zoom in after scrolling Other");
             assert!(
-                rt.elements()
-                    .iter()
-                    .any(|e| e.label.as_deref() == Some("Zoom in") && e.visible[3] >= 44.)
+                zoom.visible[3] >= 44.,
+                "zoom target on {w}: {:?} visible {:?}",
+                zoom.rect,
+                zoom.visible
             );
         }
     }

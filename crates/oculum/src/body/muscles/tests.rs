@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn rendered_muscle_disclosures_and_motion_buttons() {
+    let mut rt = rune::Runtime::new(
+        AppState::new(),
+        |s, _| col().w(242.).child(system_tree(&s.body)),
+        (242., 2400.),
+        rune::Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.click_by_role("button", "Muscles");
+    rt.click_by_role_in("tree-level-2", "button", "Movements");
+    for (i, name) in GROUPS.iter().enumerate() {
+        rt.click_by_role_in("tree-level-3", "button", name);
+        assert_eq!(MOTIONS[rt.state.body.muscle.motion.unwrap()].0, i);
+    }
+    rt.click_by_role_in("tree-level-2", "button", "Attachments");
+    assert_eq!(rt.state.body.muscle.scene, Some("Attachments"));
+    for (g, (title, scenes)) in REGIONAL.iter().enumerate() {
+        rt.click_by_role_in("tree-level-2", "button", title);
+        for (i, (name, _)) in scenes.iter().enumerate() {
+            let depth = if let Some((first, group)) = disclosure(g, i) {
+                if first == i {
+                    rt.click_by_role_in("tree-level-3", "button", group);
+                }
+                4
+            } else {
+                3
+            };
+            rt.click_by_role_in(&format!("tree-level-{depth}"), "button", name);
+            assert_eq!(rt.state.body.muscle.preset, Some((g, i)));
+            for (v, option) in views(name).iter().enumerate() {
+                rt.click_by_role_in(&format!("tree-level-{}", depth + 1), "button", option);
+                assert_eq!(rt.state.body.muscle.view, v);
+            }
+        }
+    }
+}
+
+#[test]
 fn regional_views_resolve_against_the_packed_catalog() {
     let mut b = Body::new();
     b.load_system(1);

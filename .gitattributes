@@ -1,4 +1,5 @@
 *.gray binary
+*.rgb binary
 *.idx binary
 *.ctz binary
 *.mesh binary

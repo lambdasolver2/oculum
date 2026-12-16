@@ -542,7 +542,7 @@ fn eye_context(_s: &AppState) -> El {
         ))
 }
 
-fn fit_stage(s: &AppState, m: &Metrics) -> (f32, f32) {
+pub(crate) fn fit_stage(s: &AppState, m: &Metrics) -> (f32, f32) {
     let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
     let bar_h = if m.center_w < 500. { 170. } else { 152. } - if s.cell_stress == 0 { 33. } else { 0. };
     let bar_y = (m.main_h - 6. - bar_h).max(120.);
@@ -624,8 +624,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let (aspect, bar_y) = fit_stage(s, m);
     let narrow = m.center_w < 640.;
     let active = (s.cell_playing && !two_d(s)) || s.pointer_drag || s.auto_rotate || s.interact_until > 0.0;
-    let draft = active
-        || (!two_d(s) && crate::eye::view::refine_pending(cx, crate::eye::view::scene_sig(s, aspect)));
+    let draft = active;
     let budget = raster_budget(s, cx, draft, active);
     #[cfg(target_arch="wasm32")]
     let (surface,status)=crate::eye::tiles::retina::surface(s,cx,m.w,m.main_h,aspect,draft,budget);

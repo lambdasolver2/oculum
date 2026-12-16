@@ -67,7 +67,7 @@ const GROUPS: [&str; 7] = [
     "Hepatic lobule",
     "Kidney structure",
 ];
-fn pages(g: usize) -> &'static [&'static str] {
+pub(super) fn pages(g: usize) -> &'static [&'static str] {
     match g {
         0 => &detail::PAGES[..2],
         1 => &detail::PAGES[2..],
@@ -106,25 +106,6 @@ pub(super) fn open(s: &mut AppState, group: usize, page: usize) {
     s.body.phone = phone::Sheet::None;
     s.body.other = false;
     s.body.hover = None;
-}
-pub(super) fn links(title: &str) -> Option<El> {
-    let group = GROUPS.iter().position(|&s| s == title)?;
-    let mut choices = row().w_full().flex_wrap().gap(4.);
-    for (i, &name) in pages(group).iter().enumerate() {
-        choices = choices.child(
-            chip(name, false, move |s| open(s, group, i))
-                .px(7.)
-                .h(30.)
-                .radius(8.),
-        );
-    }
-    Some(
-        col()
-            .w_full()
-            .gap(6.)
-            .child(eyebrow("ILLUSTRATED SECTIONS"))
-            .child(choices),
-    )
 }
 pub(super) fn advance(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     let dt = (t - b.last_frame).clamp(0., 0.12) as f32;

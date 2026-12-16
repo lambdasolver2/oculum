@@ -453,7 +453,7 @@ fn disclose(b: &mut Body, layer: usize) {
         toggle(b, layer);
     }
 }
-fn node(
+pub(crate) fn node(
     label: impl Into<String>,
     selected: bool,
     leaf: bool,
@@ -466,30 +466,64 @@ fn node(
         _ => CARD,
     };
     el().role("button")
+        .key(format!("tree-node-{label}"))
         .focusable(true)
         .label(label.clone())
         .px(if leaf { 7. } else { 9. })
-        .h(if leaf { 26. } else { 28. })
+        .min_h(if leaf { 26. } else { 28. })
+        .max_w(174.)
+        .py(4.)
         .radius(7.)
         .center_y()
         .fill(bg)
         .hover_fill(if selected { bg } else { CARD_HI })
         .border(1., if selected { bg } else { BORDER })
-        .child(txt(
-            label,
-            if leaf { 9.8 } else { 10.3 },
-            if selected { 650. } else { 500. },
-            if selected && leaf {
-                BG
-            } else if selected {
-                ACCENT_INK
-            } else {
-                PANEL_TEXT
-            },
-        ))
-        .on_press(action)
+        .child(
+            txt(
+                label,
+                if leaf { 9.8 } else { 10.3 },
+                if selected { 650. } else { 500. },
+                if selected && leaf {
+                    BG
+                } else if selected {
+                    ACCENT_INK
+                } else {
+                    PANEL_TEXT
+                },
+            )
+            .min_w(0.)
+            .max_w(if leaf { 128. } else { 132. })
+            .wrap(),
+        )
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            action(s);
+            tx.instant();
+        })
 }
-fn level(depth: usize, title: &str, items: El) -> El {
+pub(super) fn group(
+    title: &'static str,
+    count: usize,
+    open: bool,
+    depth: usize,
+    action: impl Fn(&mut AppState) + 'static,
+) -> El {
+    let suffix = if count == 0 {
+        String::new()
+    } else {
+        format!("{count} ")
+    };
+    node(title, open, false, action)
+        .px(7.)
+        .gap(5.)
+        .max_w(if depth == 2 { 181. } else { 168. })
+        .child(txt(
+            format!("{suffix}{}", if open { "⌃" } else { "⌄" }),
+            9.,
+            600.,
+            if open { GOLD } else { MUTED },
+        ))
+}
+pub(crate) fn level(depth: usize, title: &str, items: El) -> El {
     let ink = Color::srgb(0xc8ad76);
     let mut line = rune::Shape::new().line([0., 12.], [9., 12.], 1., rune::LineCap::Butt, ink);
     for y in (0..500).step_by(4) {
@@ -501,21 +535,30 @@ fn level(depth: usize, title: &str, items: El) -> El {
             ink.alpha(0.7),
         );
     }
-    col().w_full().pl(10. + (depth - 2) as f32 * 14.).child(
-        col()
-            .w_full()
-            .pl(14.)
-            .py(6.)
-            .gap(7.)
-            .clip_rounded(0.)
-            .child(if depth == 2 {
-                el().absolute(0., 0.).w(1.).h_full().fill(ink.alpha(0.58))
-            } else {
-                rune::canvas(line).absolute(0., 0.).size(10., 500.)
-            })
-            .child(eyebrow(format!("{depth}  ·  {}", title.to_uppercase())).color(ink))
-            .child(items),
-    )
+    col()
+        .key(format!("tree-level-{depth}"))
+        .w_full()
+        .pl(10. + (depth - 2).min(4) as f32 * 14.)
+        .child(
+            col()
+                .w_full()
+                .pl(14.)
+                .py(6.)
+                .gap(7.)
+                .clip_rounded(0.)
+                .child(if depth == 2 {
+                    el().absolute(0., 0.).w(1.).h_full().fill(ink.alpha(0.58))
+                } else {
+                    rune::canvas(line).absolute(0., 0.).size(10., 500.)
+                })
+                .child(
+                    eyebrow(format!("{depth}  ·  {}", title.to_uppercase()))
+                        .w_full()
+                        .wrap()
+                        .color(ink),
+                )
+                .child(items),
+        )
 }
 #[cfg(all(feature = "review", target_arch = "wasm32"))]
 pub(super) fn review(cases: &mut review::Cases) {
@@ -568,27 +611,16 @@ fn leaves(b: &Body, names: &[&'static str]) -> El {
             }));
             continue;
         }
-        let title = if group.is_empty() {
-            label.to_owned()
+        row = row.child(if group.is_empty() {
+            node(label, b.tree.scene == Some(name), true, move |s| {
+                choose(&mut s.body, name);
+                s.dissect = false;
+            })
         } else {
-            format!("{name}  {}  {}", group.len(), if open { "⌃" } else { "⌄" })
-        };
-        row = row.child(
-            node(
-                title,
-                b.tree.scene == Some(name) || open,
-                group.is_empty(),
-                move |s| {
-                    if !group.is_empty() {
-                        s.body.tree.branch = (!open).then_some(name);
-                    } else {
-                        choose(&mut s.body, name);
-                        s.dissect = false;
-                    }
-                },
-            )
-            .label(label),
-        );
+            self::group(name, group.len(), open, 3, move |s| {
+                s.body.tree.branch = (!open).then_some(name)
+            })
+        });
     }
     row
 }
@@ -605,19 +637,12 @@ pub fn skeleton(b: &Body) -> El {
     let menus = ["Bones by region", "Joints", "Tooth structure"];
     for (i, name) in menus.into_iter().enumerate() {
         let expanded = b.subsection == i + 1;
-        choices = choices.child(
-            node(name, expanded, false, move |s| {
-                s.body.subsection = if expanded { 0 } else { i + 1 };
-                s.body.tree.branch = None;
-            })
-            .child(txt(if expanded { "⌃" } else { "⌄" }, 9., 550., MUTED).pl(4.)),
-        );
+        choices = choices.child(group(name, 0, expanded, 2, move |s| {
+            s.body.subsection = if expanded { 0 } else { i + 1 };
+            s.body.tree.branch = None;
+        }));
     }
-    let mut tree = col()
-        .w_full()
-        .gap(10.)
-        .child(system_picker(b))
-        .child(level(2, "Skeleton", choices));
+    let mut tree = col().w_full().gap(7.).child(level(2, "Skeleton", choices));
     if b.subsection > 0 {
         let names = match b.subsection {
             1 => REGIONAL,
@@ -648,7 +673,16 @@ pub fn skeleton(b: &Body) -> El {
             tree = tree.child(level(4, group, leaves(b, children(b.subsection, group))));
         }
     }
-    if b.mask() & 1 != 0 && (b.tree.scene.is_some() || b.mask() != 1) {
+    tree
+}
+
+pub(super) fn panel(b: &Body, content: El) -> El {
+    let mut tree = col()
+        .w_full()
+        .gap(10.)
+        .child(system_picker(b))
+        .child(content);
+    if b.mask() & 1 != 0 && (b.tree.scene.is_some() || b.mask() != 1 || b.system == 1) {
         let value = b.bone_opacity;
         tree = tree.child(
             row()
@@ -1147,6 +1181,54 @@ pub fn layers(b: &Body) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skeleton_controls_reach_every_scene() {
+        let mut rt = rune::Runtime::new(
+            AppState::new(),
+            |s, _| col().w(242.).child(system_tree(&s.body)),
+            (242., 2200.),
+            rune::Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let mut visited = 0;
+        for (i, (label, items)) in [
+            ("Bones by region", REGIONAL),
+            ("Joints", JOINTS),
+            ("Tooth structure", DENTAL),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rt.click_by_role_in("tree-level-2", "button", label);
+            for &name in items {
+                let nested = children(i + 1, name);
+                let leaf = |n: &'static str| match n {
+                    "Spinal joints" => "Spine",
+                    "Pelvic joints" => "Pelvis",
+                    s if s.ends_with(" overview") || s.ends_with(" joints") => "Overview",
+                    _ => n,
+                };
+                rt.click_by_role_in("tree-level-3", "button", leaf(name));
+                if nested.is_empty() {
+                    if matches!(name, "Enamel, dentine, cementum" | "Pulp and canals") {
+                        assert!(rt.state.body.micro.active);
+                        rt.state.body.micro.active = false;
+                    } else {
+                        assert_eq!(rt.state.body.tree.scene, Some(name));
+                    }
+                    visited += 1;
+                } else {
+                    for &target in nested {
+                        rt.click_by_role_in("tree-level-4", "button", leaf(target));
+                        assert_eq!(rt.state.body.tree.scene, Some(target));
+                        visited += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(visited, 34);
+    }
 
     #[test]
     fn spine_scopes_survive_zoom_and_dissection() {

@@ -9,12 +9,17 @@ use rune::{
 };
 use serde::Deserialize;
 use std::sync::OnceLock;
+mod add;
 mod archive;
 mod compare;
+#[cfg(test)]
+mod controls;
+mod exams;
 #[cfg(target_arch = "wasm32")]
 mod film;
 #[cfg(target_arch = "wasm32")]
 mod gpu;
+mod imaging;
 mod landmarks;
 mod learning;
 mod library;
@@ -30,9 +35,10 @@ mod radiograph;
 #[cfg(all(feature = "review", target_arch = "wasm32"))]
 mod review;
 mod scans;
+mod sections;
 mod slice;
 mod systems;
-mod tree;
+pub(crate) mod tree;
 mod volumes;
 mod voxels;
 
@@ -243,6 +249,11 @@ const REGIONS: [(&str, f32, f32); 8] = [
     ("Lower limbs", 0.452, 0.60),
 ];
 pub struct Body {
+    add: add::Added,
+    pair: compare::Pair,
+    imaging_ui: imaging::Workspace,
+    exams: exams::Exams,
+    sections: sections::Sections,
     live_motion: bool,
     slice: slice::State,
     micro: micro::Study,
@@ -273,14 +284,13 @@ pub struct Body {
     adding: bool,
     listing: bool,
     compare_mode: bool,
-    pair_search: TextEdit,
     subsection: usize,
+    path: Vec<&'static str>,
     pointer: [f32; 2],
     disclosure: u8,
     landmarks: bool,
     labels: landmarks::Labels,
     colored: bool,
-    imaging: bool,
     pub active: bool,
     pixels: Pixels,
     ids: Vec<u8>,
@@ -322,6 +332,11 @@ impl Body {
             scans: Default::default(),
             slice: Default::default(),
             live_motion: false,
+            add: Default::default(),
+            pair: Default::default(),
+            imaging_ui: Default::default(),
+            exams: Default::default(),
+            sections: Default::default(),
             micro: Default::default(),
             voxels: Default::default(),
             practice: Default::default(),
@@ -342,14 +357,13 @@ impl Body {
             adding: false,
             listing: false,
             compare_mode: false,
-            pair_search: TextEdit::new(""),
             subsection: 0,
+            path: Vec::new(),
             pointer: [0.0; 2],
             disclosure: 1,
             landmarks: false,
             labels: Default::default(),
             colored: false,
-            imaging: false,
             active: true,
             pixels: Pixels::new(),
             ids: vec![],
@@ -455,6 +469,8 @@ impl Body {
         self.hover = None;
     }
     fn load_system(&mut self, index: usize) {
+        self.add = Default::default();
+        self.path.clear();
         self.slice = Default::default();
         if self.system != index {
             self.phone = phone::Sheet::None;
@@ -577,7 +593,7 @@ impl Body {
         })
     }
     fn visible(&self) -> Vec<usize> {
-        self.only.clone().unwrap_or_else(|| {
+        let mut ids = self.only.clone().unwrap_or_else(|| {
             catalog()
                 .parts
                 .iter()
@@ -593,7 +609,11 @@ impl Body {
                     .then_some(i)
                 })
                 .collect()
-        })
+        });
+        if self.previous.is_none() {
+            add::extend(self, &mut ids);
+        }
+        ids
     }
     fn restore(&mut self) {
         self.muscle = Default::default();
@@ -642,7 +662,11 @@ struct Scene {
 }
 
 pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
+    if b.imaging_ui.active {
+        return imaging::key(b, k);
+    }
     match k {
+        Key::Escape if b.adding => b.adding = false,
         Key::Escape if b.micro.active => b.micro.active = false,
         _ if b.micro.active => return false,
         Key::Escape if b.offline => b.offline = false,
@@ -679,6 +703,7 @@ pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
         Key::Escape if b.resources || b.listing => {
             b.resources = false;
             b.listing = false;
+            tx.instant();
         }
         Key::Escape if b.plane != 0 => slice::set(b, 0),
         Key::Escape if b.previous.is_some() => b.back(),
@@ -735,6 +760,11 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     let width = ((w * factor / 64.0).ceil() as u32).clamp(1, 48) * 64;
     let height = (h * factor).clamp(1.0, 1800.0) as u32;
     let mut visible = b.visible();
+    if b.compare_mode {
+        visible.extend(compare::ids(b));
+        visible.sort_unstable();
+        visible.dedup();
+    }
     if visible.iter().any(|&i| catalog().parts[i].pack() == 36) {
         // The FMA ureters include the collecting systems. Keep those meshes
         // out of the depth buffer when dedicated renal pelves are requested.
@@ -773,7 +803,7 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         } else {
             b.hover.map_or(0, |i| i + 1) as f32
         },
-        if b.only.as_ref().is_some_and(|v| v.len() == 1) {
+        if b.compare_mode || b.only.as_ref().is_some_and(|v| v.len() == 1) {
             0.0
         } else {
             b.selected.map_or(0, |i| i + 1) as f32
@@ -800,7 +830,7 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         motion[0],
         motion[1],
         motion[2],
-        motion[3],
+        if b.compare_mode { 1. } else { motion[3] },
     ];
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     (
@@ -809,9 +839,9 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         mask,
         view.map(f32::to_bits),
         &b.hidden,
-        &b.only,
+        &visible,
         context,
-        b.compare,
+        (b.compare_mode, b.compare, b.selected),
         b.opacity.map(f32::to_bits),
     )
         .hash(&mut hash);
@@ -916,7 +946,13 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         } else {
             0
         };
-        colors[i + 1] = (segment << 24)
+        let ghost = if b.compare_mode && b.compare != Some(i) && b.selected != Some(i) {
+            0x8000_0000
+        } else {
+            0
+        };
+        colors[i + 1] = ghost
+            | (segment << 24)
             | if b.compare_mode && b.compare == Some(i) {
                 0xf6c868
             } else if b.compare_mode && b.selected == Some(i) {
@@ -1028,7 +1064,10 @@ fn chip(title: impl Into<String>, active: bool, action: impl Fn(&mut AppState) +
             600.0,
             if active { BG } else { PANEL_TEXT },
         ))
-        .on_press(action)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            action(s);
+            tx.instant();
+        })
 }
 fn sheet(x: f32, y: f32, w: f32, h: f32, contents: El) -> El {
     col()
@@ -1060,7 +1099,22 @@ fn heading(title: &str, close: impl Fn(&mut AppState) + 'static) -> El {
         .justify_between()
         .center_y()
         .child(eyebrow(title.to_owned()))
-        .child(chip("×", false, close))
+        .child(
+            el().key("close-panel")
+                .role("button")
+                .label("Close panel")
+                .focusable(true)
+                .size(32., 32.)
+                .center()
+                .radius(16.)
+                .fill(CARD)
+                .hover_fill(CARD_HI)
+                .child(txt("×", 14., 600., TEXT))
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    close(s);
+                    tx.instant();
+                }),
+        )
 }
 const SYSTEMS: [(&str, u32, &str); 9] = [
     (
@@ -1133,6 +1187,7 @@ pub(crate) fn open_eye(s: &mut AppState) {
 }
 
 pub(crate) fn show_body(s: &mut AppState) {
+    imaging::close(&mut s.body);
     crate::picking::leave(s);
     s.dissect = false;
     s.auto_rotate = false;
@@ -1310,16 +1365,36 @@ pub(crate) fn mri_model(s: &mut AppState, female: bool) {
 }
 fn system_tree(b: &Body) -> El {
     if b.orbit {
-        let mut menu = col()
-            .w_full()
-            .gap(8.)
+        let mut menu = col().w_full().gap(8.);
+        let mut links = row().w_full().gap(5.).flex_wrap();
+        for (i, name) in [
+            "Eye muscles",
+            "Orbital blood supply",
+            "Motor & sensory nerves",
+            "Both eyes → chiasm",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            links = links.child(tree::node(name, b.subsection == i, true, move |s| {
+                connections(s, i)
+            }));
+        }
+        links = links
+            .child(tree::node(
+                "Orbital MRI",
+                false,
+                false,
+                crate::eye::mri::open,
+            ))
+            .child(tree::node("Whole eye · 3D / 2D", false, false, open_eye));
+        menu = menu
             .child(system_picker(b))
-            .child(eyebrow("2  ·  EYE CONNECTIONS"));
+            .child(tree::level(2, "Eye connections", links));
         if b.subsection >= 4 {
             let female = b.subsection == 5;
             let prefix = if female { "MR-female" } else { "MR-male" };
-            menu=menu.child(section_title(if female{"MR-Eye · female"}else{"MR-Eye · male"}))
-                .child(para("Right orbit · surfaces from 1 mm consensus labels. Toggle tissues to inspect deeper structures.",10.2,MUTED));
+            let mut tissues = row().w_full().gap(5.).flex_wrap();
             for (i, p) in catalog()
                 .parts
                 .iter()
@@ -1327,7 +1402,7 @@ fn system_tree(b: &Body) -> El {
                 .filter(|(_, p)| p.id.starts_with(prefix))
             {
                 let active = b.only.as_ref().is_some_and(|ids| ids.contains(&i));
-                menu = menu.child(button(&p.name, active, move |s| {
+                tissues = tissues.child(tree::node(&p.name, active, true, move |s| {
                     let group = s.body.only.get_or_insert_with(Vec::new);
                     if active {
                         group.retain(|&id| id != i);
@@ -1337,52 +1412,23 @@ fn system_tree(b: &Body) -> El {
                     s.body.selected = None;
                 }));
             }
-            return menu
+            return menu.child(tree::level(3,if female{"MR-Eye · female"}else{"MR-Eye · male"},tissues))
+                .child(para("Right orbit · surfaces from 1 mm consensus labels. Toggle tissues to inspect deeper structures.",10.2,MUTED))
                 .child(button("2D MRI slices", false, move |s| {
                     crate::eye::mri::open_group(s, female)
-                }))
-                .child(button("3D eye connections", false, |s| connections(s, 0)))
-                .child(button("Whole eye", false, open_eye));
+                }));
         }
-        for (i, name) in [
-            "Eye muscles",
-            "Orbital blood supply",
-            "Motor & sensory nerves",
-            "Both eyes → chiasm",
-        ]
-        .iter()
-        .enumerate()
-        {
-            menu = menu.child(button(*name, i == b.subsection, move |s| connections(s, i)));
-        }
-        return menu.child(button("Whole eye · 3D / 2D",false,open_eye))
-            .child(button("Orbital MRI",false,crate::eye::mri::open))
+        return menu
             .child(para("Z-Anatomy · right orbit. Clear media omitted to expose the iris. Select a structure for detail.",10.0,MUTED));
     }
-    if b.system == 1 {
-        return muscles::tree(b);
-    }
-    if b.system == 0 {
-        return tree::skeleton(b);
-    }
-    col()
-        .w_full()
-        .gap(11.0)
-        .child(system_picker(b))
-        .child(systems::menu(b))
-        .child(rule_line())
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .center_y()
-                .h(28.0)
-                .role("button")
-                .label("Layers")
-                .child(txt("LAYERS", 10.2, 650.0, MUTED))
-                .child(txt(if b.layers { "−" } else { "›" }, 14.0, 600.0, MUTED))
-                .on_press(|s: &mut AppState| s.body.layers = !s.body.layers),
-        )
+    tree::panel(
+        b,
+        match b.system {
+            0 => tree::skeleton(b),
+            1 => muscles::tree(b),
+            _ => systems::menu(b),
+        },
+    )
 }
 
 fn explore(s: &AppState) -> El {
@@ -1396,14 +1442,7 @@ fn explore(s: &AppState) -> El {
                 text_input(&b.search, style(11.5, 450.0))
                     .key("body-search")
                     .label("Search anatomy")
-                    .placeholder(
-                        if b.adding {
-                            "Add a structure"
-                        } else {
-                            "Search for a scene"
-                        },
-                        MUTED,
-                    )
+                    .placeholder("Search for a scene", MUTED)
                     .single_line()
                     .grow(1.0)
                     .min_w(0.0)
@@ -1419,10 +1458,9 @@ fn explore(s: &AppState) -> El {
     );
     let q = b.search.text.trim().to_lowercase();
     if !q.is_empty() {
-        if !b.adding
-            && ["eye", "eyes", "ocular", "ophthalmology"]
-                .iter()
-                .any(|term| term.starts_with(&q))
+        if ["eye", "eyes", "ocular", "ophthalmology"]
+            .iter()
+            .any(|term| term.starts_with(&q))
         {
             list = list.child(chip("Eye · 3D, sections & cells", false, open_eye));
         }
@@ -1487,17 +1525,11 @@ fn explore(s: &AppState) -> El {
                     .child(txt(context, 9.0, 500.0, MUTED))
                     .on_press(move |s: &mut AppState| {
                         s.body.resources = false;
-                        let mut ids = if group {
+                        let ids = if group {
                             catalog().concepts[i].elements.clone()
                         } else {
                             vec![i]
                         };
-                        if s.body.adding {
-                            ids.extend(s.body.visible());
-                            ids.sort_unstable();
-                            ids.dedup();
-                            s.body.adding = false;
-                        }
                         s.body.isolate(ids);
                         if s.sound {
                             crate::picking::tick();
@@ -1787,8 +1819,26 @@ fn study_note(name: &str) -> Option<&'static str> {
     })
 }
 fn scene_bar(b: &Body, w: f32) -> El {
+    let scene = if b.orbit {
+        "Orbit"
+    } else {
+        b.tree
+            .scene
+            .or(b.muscle.scene)
+            .unwrap_or(SYSTEMS[b.system].0)
+    };
+    let title_w = (scene.chars().count() as f32 * 7. + 24.).clamp(
+        if b.system == 0 && b.tree.scene.is_some() {
+            132.
+        } else {
+            90.
+        },
+        (w - 244.).clamp(134., 228.),
+    );
     let mut bar = row()
-        .gap(6.0)
+        .key("scene-toolbar")
+        .max_w(w)
+        .gap(7.0)
         .center_y()
         .padding(6.0)
         .radius(26.0)
@@ -1797,32 +1847,21 @@ fn scene_bar(b: &Body, w: f32) -> El {
         .shadow(4.0, 16.0, BG.alpha(0.55))
         .child(
             col()
+                .key("scene-name")
                 .px(7.0)
-                .max_w(146.)
+                .w(title_w)
+                .min_w(title_w)
                 .child(eyebrow(if b.system == 0 && b.tree.scene.is_some() {
                     "BONES BY REGION"
                 } else {
                     "SCENE"
                 }))
-                .child(
-                    txt(
-                        if b.orbit {
-                            "Orbit"
-                        } else {
-                            b.tree
-                                .scene
-                                .or(b.muscle.scene)
-                                .unwrap_or(SYSTEMS[b.system].0)
-                        },
-                        10.8,
-                        650.0,
-                        TEXT,
-                    )
-                    .max_w(132.)
-                    .single_line(),
-                ),
+                .child(txt(scene, 10.8, 650.0, TEXT).w_full().wrap()),
         );
-    let compact = w < 1320.0 || b.selected.is_some() || b.resources || b.listing;
+    let compact = w < 1000.;
+    // Reserve room for the title and all actions before placing optional
+    // layer shortcuts. The complete layer list remains in the left drawer.
+    let mut remaining = w - title_w - 264.;
     let order: &[usize] = if b.orbit {
         &[12, 1, 15, 3, 4, 0]
     } else if b.system == 1 {
@@ -1843,9 +1882,13 @@ fn scene_bar(b: &Body, w: f32) -> El {
             _ => title,
         };
         let active = b.mask() & (1 << i) != 0;
-        if (w < 1080.0 || (compact && idx >= 4)) && !active {
+        let cost = if compact { 54. } else { 65. }
+            + (title.chars().count() as f32 + if active { 0. } else { 2. })
+                * if compact { 6.5 } else { 8. };
+        if cost > remaining {
             continue;
         }
+        remaining -= cost;
         bar = bar.child(
             row()
                 .h(36.0)
@@ -1879,23 +1922,35 @@ fn scene_bar(b: &Body, w: f32) -> El {
     }
     bar.child(
         el().role("button")
+            .key("scene-add")
             .focusable(true)
             .h(32.0)
             .px(13.0)
             .center()
             .radius(16.0)
-            .fill(ACCENT_DIM)
-            .border(1.0, GOLD.alpha(0.44))
-            .child(txt("+  Add", 10.7, 600.0, ACCENT_INK))
+            .fill(if b.adding { ACCENT_DIM } else { CARD })
+            .hover_fill(if b.adding { ACCENT_DIM } else { CARD_HI })
+            .border(1.0, if b.adding { GOLD.alpha(0.55) } else { BORDER })
+            .label("Add")
+            .child(txt(
+                "+  Add",
+                10.7,
+                600.0,
+                if b.adding { ACCENT_INK } else { PANEL_TEXT },
+            ))
             .on_press(|s: &mut AppState, tx: &mut Tx| {
-                s.body.left = true;
-                s.body.adding = true;
-                s.body.search = TextEdit::new("");
-                s.body.page = 0;
-                tx.focus_when_shown("body-search", true);
+                tx.instant();
+                if s.body.adding {
+                    s.body.adding = false;
+                    return;
+                }
+                add::open(s);
+                tx.focus_when_shown("add-search", true);
+                tx.instant();
             }),
     )
     .child(chip("Compare", b.compare_mode, |s| {
+        s.body.adding = false;
         compare::toggle(&mut s.body)
     }))
     .child(
@@ -1907,6 +1962,7 @@ fn scene_bar(b: &Body, w: f32) -> El {
             },
             b.listing,
             |s| {
+                s.body.adding = false;
                 s.body.listing = !s.body.listing;
                 s.body.resources = false;
             },
@@ -2134,24 +2190,10 @@ fn details(b: &Body, i: usize) -> El {
     } else if let Some(text) = study_note(&p.name) {
         info = info.child(disclosure(b, 1, "APPLIED ANATOMY", lead(text)));
     }
-    if let Some(other) = b.compare {
-        let q = &catalog().parts[other];
-        info = info
-            .child(eyebrow("COMPARE"))
-            .child(para(&q.name, 11.0, TEXT))
-            .child(
-                row()
-                    .gap(5.0)
-                    .child(button("Show pair", false, move |s| {
-                        s.body.isolate(vec![other, i])
-                    }))
-                    .child(button("Clear", false, |s| s.body.compare = None)),
-            );
-    } else {
-        info = info.child(button("Compare with another structure", false, move |s| {
-            s.body.compare = Some(i)
-        }));
-    }
+    info = info.child(button("Compare with another structure", false, |s| {
+        compare::toggle(&mut s.body);
+        s.body.phone = phone::Sheet::Compare;
+    }));
     info = info.child(disclosure(b, 2, "SYSTEM CONTEXT", lead(layer.3)));
     let dims = [0, 1, 2].map(|k| (p.bounds[1][k] - p.bounds[0][k]) * 1000.0);
     info=info.child(disclosure(b,4,"REFERENCE MESH",
@@ -2257,41 +2299,7 @@ fn femur_labels(b: &Body, w: f32, h: f32) -> El {
     }
     layer.child(rune::canvas(lines).absolute(0., 0.).size(w, h))
 }
-fn resources(imaging: bool) -> El {
-    if imaging {
-        let mut panel=col().w_full().gap(13.0).child(heading("IMAGING",|s|s.body.resources=false))
-            .child(section_title("Anatomical sections"))
-        .child(chip("Slice this model",false,|s|{slice::set(&mut s.body,2);s.body.resources=false;}))
-        .child(chip("CT · regional studies",false,volumes::open))
-        .child(chip("MRI · brain, abdomen and hip",false,scans::open))
-        .child(chip("X-ray · regional studies",false,radiograph::open))
-        .child(chip("MR-Eye · T1 and 3D surfaces",false,crate::eye::mri::open))
-        .child(chip("Imaging quiz · orbital MRI",false,practice::open))
-        .child(chip("Voxel anatomy",false,voxels::open))
-        .child(chip("Historical atlas · Gray’s Anatomy",false,archive::open))
-            .child(rule_line()).child(eyebrow("EXTERNAL COLLECTIONS"))
-            .child(lead("Open the corresponding collection at Easy Anat. Clinical scans are separate from the model."));
-        for (title, url) in [
-            (
-                "CT & MRI · regional scenes ↗",
-                "https://easyanat.com/scenes-radio",
-            ),
-            ("Anatomy library ↗", "https://easyanat.com/bibliotheque"),
-            ("Dissection ↗", "https://easyanat.com/dissection"),
-            ("Voxel anatomy ↗", "https://easyanat.com/vue-pixel"),
-        ] {
-            panel = panel.child(
-                txt(title, 11.5, 550., ACCENT_INK)
-                    .role("button")
-                    .focusable(true)
-                    .py(7.)
-                    .on_press(move |_: &mut AppState, tx: &mut Tx| {
-                        let _ = tx.open_url(url);
-                    }),
-            );
-        }
-        return panel;
-    }
+fn credits() -> El {
     let mut content=col().w_full().gap(14.0).child(heading("LIBRARY & CREDITS",|s|s.body.resources=false))
         .child(section_title("Z-Anatomy & BodyParts3D"))
         .child(para("Detail meshes: Z-Anatomy by Gauthier Kervyn, adapted by Easy Anat and repacked for OCULUM. CC BY-SA 4.0. Cranial nerves: University of Dundee, CAHID, CC BY 4.0.",10.8,PANEL_TEXT))
@@ -2301,6 +2309,14 @@ fn resources(imaging: bool) -> El {
         .child(para("CT · TotalSegmentator v2.0.1, Jakob Wasserthal, University Hospital Basel (2023), CC BY 4.0. Cropped, reoriented and quantized for the viewer.",10.4,MUTED))
         .child(para("MRI · OASIS30 ANTs by B. B. Avants and N. J. Tustison via TemplateFlow; TotalSegmentator MRI by J. Wasserthal and T. Akinci D’Antonoli. CC BY 4.0. Cropped, scaled and annotated for study.",10.4,MUTED));
     for (name, url) in [
+        (
+            "Open Knee(s) · CC BY 4.0",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/exams/README.md",
+        ),
+        (
+            "Visible Human · NLM",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/sections/README.md",
+        ),
         (
             "CT source and changes",
             "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/volumes/README.md",
@@ -2382,11 +2398,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     if b.library.active {
         return workspace(library::view(s, w, h));
     }
-    if b.volumes.active {
-        return workspace(volumes::view(s, cx, w, h));
-    }
-    if b.scans.active {
-        return workspace(scans::view(s, w, h));
+    if b.imaging_ui.active {
+        return workspace(imaging::view(s, cx, w, h));
     }
     if b.voxels.active {
         return workspace(voxels::view(s, cx, w, h));
@@ -2396,9 +2409,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     }
     if b.archive.active {
         return workspace(archive::view(s, w, h));
-    }
-    if b.radiograph.active {
-        return workspace(radiograph::view(s, w, h));
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -2572,6 +2582,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         return phone::view(root, s, w, h);
     }
     let bar = row()
+        .key("view-switch")
         .gap(2.0)
         .center_y()
         .padding(4.0)
@@ -2600,11 +2611,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             })
             .fill(CARD_HI),
         )
-        .child(chip("Imaging", b.resources && b.imaging, |s| {
-            s.body.resources = !s.body.resources || !s.body.imaging;
-            s.body.imaging = true;
-            s.body.listing = false;
-        }))
+        .child(chip("Imaging", false, imaging::open))
         .child(chip("Library", false, library::open))
         .child(chip("Other", b.other, |s| s.body.other = !s.body.other))
         .child(if w >= 1140. {
@@ -2613,6 +2620,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             el()
         });
     let header = row()
+        .key("atlas-header")
         .absolute(0.0, 0.0)
         .w_full()
         .h(64.0)
@@ -2692,7 +2700,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 })),
         );
     }
-    let rw = if small {
+    let rw = if b.adding {
+        360.
+    } else if b.compare_mode {
+        340.
+    } else if small {
         260.0
     } else if w < 1320.0 {
         318.0
@@ -2700,24 +2712,44 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         390.0
     };
     let right_panel = b.compare_mode
+        || b.adding
         || b.listing
         || b.resources
         || b.selected.is_some()
         || b.muscle.motion.is_some();
-    if b.question.is_none() && b.muscle.motion.is_none() && !(b.orbit && b.subsection >= 4) {
+    if !b.compare_mode
+        && b.question.is_none()
+        && b.muscle.motion.is_none()
+        && !(b.orbit && b.subsection >= 4)
+    {
         let start = if b.left { side + 30.0 } else { 30.0 };
-        let end = if right_panel { rw + 30.0 } else { 0.0 };
+        // Add opens below this bar. Do not recenter the user's target or
+        // change the available shortcuts when its panel appears.
+        let end = if right_panel && !b.adding { rw + 30.0 } else { 0.0 };
         if w - start - end > 440.0 {
             root = root.child(
                 row()
+                    .key("scene-toolbar-anchor")
                     .absolute(start, if b.plane == 0 { 65. } else { 112. })
                     .w(w - start - end)
                     .justify_center()
-                    .child(scene_bar(b, w - start - end + 300.)),
+                    .child(scene_bar(b, w - start - end)),
             );
         }
     }
-    if b.listing {
+    if b.adding {
+        let top=if b.plane==0{122.}else{170.};
+        root = root.child(
+            sheet(
+                w - rw - 20.,
+                top,
+                rw,
+                (h-top-26.).clamp(180.,690.),
+                add::panel(b),
+            )
+            .key("add-panel"),
+        );
+    } else if b.listing {
         root = root.child(sheet(
             w - rw - 20.0,
             84.0,
@@ -2726,25 +2758,20 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             structure_list(b),
         ));
     } else if b.resources {
-        root = root.child(sheet(
-            w - rw - 20.0,
-            84.0,
-            rw,
-            panel_h.min(530.0),
-            resources(b.imaging),
-        ));
+        root = root.child(
+            sheet(w - rw - 20.0, 84.0, rw, panel_h.min(530.0), credits()).key("credits-panel"),
+        );
     } else if b.compare_mode {
-        root = root.child(sheet(
-            w - rw - 20.,
-            84.,
-            rw,
-            panel_h.min(if b.pair_search.text.is_empty() {
-                420.
-            } else {
-                680.
-            }),
-            compare::panel(b),
-        ));
+        root = root.child(
+            sheet(
+                w - rw - 20.,
+                84.,
+                rw,
+                panel_h.min(compare::height(b)),
+                compare::panel(b),
+            )
+            .key("compare-panel"),
+        );
     } else if let Some(i) = b.selected.filter(|_| b.question.is_none()) {
         root = root.child(sheet(
             w - rw - 20.0,
@@ -2755,6 +2782,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         ));
     }
     if b.muscle.motion.is_some()
+        && !b.adding
         && !b.listing
         && !b.resources
         && !b.compare_mode
@@ -2846,7 +2874,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     let caption = if b.plane != 0 {
         "↑ ↓  Next slice    ·    Shift-drag for precision    ·    Click to identify".into()
     } else if b.compare_mode {
-        "Compare · choose two structures, then Show pair".into()
+        "Compare · pick two structures or search in either slot".into()
     } else if let Some(group) = b
         .only
         .as_ref()
@@ -2874,7 +2902,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     } else {
         "Drag to rotate    ·    Scroll to zoom    ·    Shift-drag to pan".into()
     };
-    if b.plane != 0 {
+    if b.plane != 0 && !b.compare_mode {
         root = root.child(slice::controls(
             b,
             w,
@@ -2909,27 +2937,32 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     }
     root = root
         .child(
-            row().absolute(w - 63.0, h - 82.0).child(
-                el().role("button")
-                    .focusable(true)
-                    .label("Scene tools")
-                    .size(42., 42.)
-                    .radius(21.)
-                    .center()
-                    .fill(if b.tools { TEXT } else { CARD })
-                    .border(1., BORDER_HI)
-                    .hover_fill(if b.tools { TEXT } else { CARD_HI })
-                    .child(rune::canvas(grid).size(19., 19.))
-                    .on_press(|s: &mut AppState| s.body.tools = !s.body.tools),
-            ),
+            row()
+                .key("scene-tools-anchor")
+                .absolute(w - 63.0, h - 82.0)
+                .child(
+                    el().role("button")
+                        .focusable(true)
+                        .label("Scene tools")
+                        .size(42., 42.)
+                        .radius(21.)
+                        .center()
+                        .fill(if b.tools { TEXT } else { CARD })
+                        .border(1., BORDER_HI)
+                        .hover_fill(if b.tools { TEXT } else { CARD_HI })
+                        .child(rune::canvas(grid).size(19., 19.))
+                        .on_press(|s: &mut AppState| s.body.tools = !s.body.tools),
+                ),
         )
         .child(
             row()
+                .key("scene-gesture-hint")
                 .absolute(0.0, h - 62.0)
                 .w_full()
                 .justify_center()
                 .child(
                     row()
+                        .key("scene-gesture-pill")
                         .px(15.)
                         .h(32.)
                         .center_y()
@@ -2937,13 +2970,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                         .fill(BG.alpha(0.72))
                         .child(
                             txt(caption, 11.4, 550., PANEL_TEXT)
+                                .key("scene-gesture-text")
                                 .max_w(w - 180.)
                                 .single_line(),
                         ),
                 ),
         );
     if b.other {
-        root = root.child(menu::other(w, h));
+        root = root.child(menu::other(w, h).key("other-menu"));
     }
     if let Some(message) = &b.error {
         root = root.child(

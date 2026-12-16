@@ -3,6 +3,7 @@
 use super::*;
 #[derive(Default)]
 struct Retina {
+    warm: Option<(Scene, u32, u32)>,
     view: View,
     busy: bool,
     failed: bool,
@@ -23,29 +24,40 @@ fn render(scene: Scene, w: u32, h: u32) {
         strip: 65536.,
     });
 }
+pub(super) fn plan(s: &AppState, m: &crate::theme::Metrics, dpi: f32) {
+    if s.cell_2d || s.cell_stress != 0 {
+        return;
+    }
+    let (aspect, _) = crate::cells::view::fit_stage(s, m);
+    let mut params = [0.; 36];
+    params[..22].copy_from_slice(&crate::cells::params(s, aspect, false));
+    let scene = Scene {
+        camera: CameraPreset::Home,
+        params,
+        w: m.w.ceil() as u32,
+        h: m.main_h.ceil() as u32,
+    };
+    let scale = dpi
+        .clamp(1., 2.)
+        .min((3_000_000. / (m.w * m.main_h)).sqrt());
+    STATE.with_borrow_mut(|r| {
+        r.warm = Some((
+            scene,
+            (m.w * scale).ceil() as u32,
+            (m.main_h * scale).ceil() as u32,
+        ))
+    });
+}
 pub(super) fn prepare() {
     STATE.with_borrow_mut(|r| {
         if r.primed || r.busy || r.failed {
             return;
         }
-        r.busy = true;
-        r.primed = true;
-        let mut p = [0.; 36];
-        p[0] = 1.;
-        p[4] = 230.;
-        p[8] = 3.;
-        p[9] = 1.;
-        p[13] = -1.;
-        render(
-            Scene {
-                camera: CameraPreset::Section,
-                params: p,
-                w: 1,
-                h: 1,
-            },
-            1,
-            1,
-        );
+        if let Some((scene, w, h)) = r.warm {
+            r.busy = true;
+            r.primed = true;
+            render(scene, w, h);
+        }
     });
 }
 fn compatible(a: Scene, b: Scene) -> bool {
@@ -100,7 +112,7 @@ pub(crate) fn surface(
         h: h.ceil() as u32,
     };
     let dpi = cx.env().scale.clamp(1., 2.);
-    let scale = if flat && !moving {
+    let scale = if !moving && (flat || !s.cell_playing) {
         dpi.min((3_000_000. / (w * h)).sqrt())
     } else if !flat && !moving && s.cell_playing {
         // Keep retinal layers spatially resolved when only circulation moves.
@@ -167,7 +179,13 @@ pub(super) fn poll(active: bool, tx: &mut Tx) -> bool {
             return active && r.waiting;
         };
         r.busy = false;
+        let warm = r.warm.take();
         match result {
+            Ok(Some(f)) if !active && warm.is_some_and(|(scene, _, _)| scene == f.scene) => {
+                r.view.frame = Some(f);
+                r.view.present(-1);
+                r.waiting = false;
+            }
             Ok(Some(f)) if active && r.view.requested.is_some_and(|s| compatible(s, f.scene)) => {
                 crate::perf::mark("cells-worker", crate::perf::now() - f.started);
                 r.view.frame = Some(f);

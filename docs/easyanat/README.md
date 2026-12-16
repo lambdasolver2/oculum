@@ -12,7 +12,8 @@ Z-Anatomy and BodyParts3D meshes, photography, scans and other resources.
 For implemented coverage see the [mesh audit](coverage.md), [system presets](organ-system-coverage.md)
 and [initial desktop comparison](comparison.md). Menu counts below describe the reference.
 OCULUM's lessons, quizzes and notes are original. The imaging collection covers
-13 CT crops, 11 radiographs, three regional MRI volumes and two orbital MRI templates,
+13 CT crops, 11 radiographs, three regional MRI volumes, three knee MRI series
+from one teaching specimen, two orbital MRI templates, six Visible Human cryosections,
 numbered model plates, voxel models and 48 historical drawings. This is a subset
 of the reference collection. See [the screen evidence matrix](screens.md).
 
@@ -33,7 +34,7 @@ not form a screenshot of every possible combination.
 
 | Workflow | Implementation |
 |---|---|
-| Explore | Rust/Rune full-screen workspace with 10 system shortcuts, 19 layer controls, regional camera presets, selected scene groups, search and FMA groups. The scene tree is a subset of the reference. |
+| Explore | Rust/Rune full-screen workspace with 10 system shortcuts, 19 layer controls, regional camera presets, selected scene groups, search and FMA groups. `body/tree.rs` supplies shared numbered levels, branches, leaves, connectors and layer controls. |
 | Rendering | Rust `wgpu` geometry, contact and lighting passes. See [materials and lighting](../02-spec/08-materials.md). |
 | Interaction | Pointer ID lookup from the presented frame, name tooltip, selection, optional synthesised click, focus, isolate, add, compare, dissection and undo. The eye returns tissue IDs with each frame. Retinal cell picking uses a one-ray compute query. |
 | Detail | 1,230 landmark anchors across 204 meshes, including all 202 detailed bone meshes. Surface alignment is not independent clinical validation. |
@@ -65,6 +66,13 @@ The review build frames each preset using its own Rust action. It checks picking
 IDs against scene membership and records the actual rendered viewport. This is
 distinct from traversing the menu by hand. The two collection drivers navigate
 the release canvas using the positions of Rune accessibility controls.
+
+The original GPU sweep captured 722 scenes before the navigation reorganization.
+The current scene count differs because hearing entries were regrouped and some
+destinations use diagrams. To check the actual controls independently of direct
+scene loading, `cargo test -p oculum --lib` exercises the rendered branches in
+Rune, including nested groups, all 12 cranial nerve buttons, the muscle and
+skeletal trees, Add/Compare, and the Credits and slice transition layouts.
 
 ### Data limits
 

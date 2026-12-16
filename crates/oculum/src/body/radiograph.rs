@@ -3,7 +3,7 @@ mod collection;
 use super::{AppState, Pixels, chip};
 use crate::theme::*;
 use collection::{FILMS, Film};
-use rune::{El, LiveText, ScrollSpec, Tx, col, el, row};
+use rune::{El, LiveText, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 use std::{
     cell::{Cell, OnceCell},
     rc::Rc,
@@ -74,6 +74,9 @@ pub(super) struct Radiograph {
     frame: Rc<Frame>,
     reveal: bool,
     selected: usize,
+    search: TextEdit,
+    numbered: bool,
+    quiz: bool,
 }
 
 impl Default for Radiograph {
@@ -81,8 +84,11 @@ impl Default for Radiograph {
         Self {
             active: false,
             frame: Frame::new(&FILMS[0]),
-            reveal: false,
+            reveal: true,
             selected: 0,
+            search: TextEdit::new(""),
+            numbered: false,
+            quiz: false,
         }
     }
 }
@@ -186,7 +192,8 @@ impl Radiograph {
         self.frame = Frame::new(film);
         self.frame.load();
         self.selected = 0;
-        self.reveal = false;
+        self.reveal = !self.quiz;
+        self.search = TextEdit::new("");
     }
 
     fn film(&self, w: f32, h: f32) -> El {
@@ -212,31 +219,35 @@ impl Radiograph {
             }
         }
         if self.reveal {
-            let d = (iw * 0.045).clamp(19., 32.);
+            let d = if self.numbered { 20. } else { 9. };
             for (i, &(name, x, y, _)) in f.points.iter().enumerate() {
                 let active = self.selected == i;
+                let mut dot = el()
+                    .size(d, d)
+                    .radius(d / 2.)
+                    .center()
+                    .fill(if active { GOLD } else { marker_color(name) })
+                    .border(1., BG);
+                if self.numbered {
+                    dot = dot.child(txt((i + 1).to_string(), 10., 700., BG));
+                }
                 film = film.child(
-                    el().absolute(x * scale - d / 2., (y * scale - d / 2.).min(ih - d))
-                        .size(d, d)
+                    el().absolute(x * scale - 12., y * scale - 12.)
+                        .size(24., 24.)
                         .center()
-                        .radius(d / 2.)
-                        .fill(if active { GOLD } else { STAGE_PANEL })
-                        .border(1.5, if active { BG } else { TEXT })
-                        .child(txt(
-                            (i + 1).to_string(),
-                            11.,
-                            700.,
-                            if active { BG } else { TEXT },
-                        ))
+                        .child(dot)
                         .role("button")
                         .label(name)
                         .focusable(true)
-                        .on_press(move |s: &mut AppState| s.body.radiograph.selected = i),
+                        .on_press(move |s: &mut AppState| {
+                            let r = &mut s.body.radiograph;
+                            r.selected = i;
+                            r.search = TextEdit::new(name);
+                        }),
                 );
             }
         }
         el().size(w, h)
-            .fill(INSET)
             .center()
             .child(
                 txt("Unavailable · reselect view to retry", 12., 600., TEXT)
@@ -245,67 +256,149 @@ impl Radiograph {
             .child(film)
     }
 
+    fn inspector(&self, w: f32, h: f32) -> El {
+        let f = self.frame.film;
+        let inner = w - 28.;
+        let mut regions = tabs();
+        for group in FILMS.chunk_by(|a, b| a.region == b.region) {
+            let film = &group[0];
+            regions = regions.child(tab(film.region, film.region == f.region, move |s| {
+                s.body.radiograph.select(film)
+            }));
+        }
+        let title = match f.file {
+            "chest" => "Chest radiograph, posteroanterior view".to_owned(),
+            "flexion" | "extension" => format!("Cervical spine, {}", f.projection.to_lowercase()),
+            "lumbar" => "Lumbar spine, lateral view".to_owned(),
+            _ => format!("{} radiograph, {} view", f.region, f.projection),
+        };
+        let mut header = col().w(inner).gap(8.).child(regions);
+        let mut header_h = 56.;
+        if h >= 300. {
+            header = header.child(txt(title, 16., 650., TEXT).w(inner).wrap());
+            header_h += 56.;
+        }
+        if !self.quiz && h >= 160. {
+            let mut search = row().w(inner).gap(4.).center_y().child(
+                text_input(&self.search, style(11.5, 450.))
+                    .key("xr-search")
+                    .label("Search landmarks")
+                    .placeholder(format!("Search {} landmarks", f.points.len()), MUTED)
+                    .single_line()
+                    .grow(1.)
+                    .min_w(0.)
+                    .h(34.)
+                    .padding(8.)
+                    .radius(9.)
+                    .fill(INSET)
+                    .border(1., BORDER)
+                    .color(TEXT)
+                    .on_edit(|s: &mut AppState| &mut s.body.radiograph.search),
+            );
+            if !self.search.text.is_empty() {
+                search = search.child(tab("Clear", false, |s| {
+                    s.body.radiograph.search = TextEdit::new("")
+                }));
+            }
+            header = header.child(search);
+            header_h += 42.;
+        }
+        el().size(w, h)
+            .fill(PANEL)
+            .radius(17.)
+            .border(1., BORDER)
+            .child(header.absolute(12., 9.))
+            .child(scrollable(
+                format!("xr-{}-{}-{}", f.file, self.quiz, self.search.text),
+                col()
+                    .absolute(12., header_h)
+                    .size(w - 14., (h - header_h - 6.).max(1.))
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(self.controls(inner)),
+            ))
+    }
+
     fn controls(&self, w: f32) -> El {
         let frame = &self.frame;
         let f = frame.film;
-        let mut regions = row().w(w).gap(5.).flex_wrap();
-        let mut views = row().w(w).gap(5.).flex_wrap();
-        let mut previous = "";
-        for film in FILMS {
-            if previous != film.region {
-                previous = film.region;
-                regions = regions.child(chip(film.region, film.region == f.region, move |s| {
-                    s.body.radiograph.select(film)
-                }));
-            }
-            if film.region == f.region {
-                views = views.child(chip(film.projection, film.file == f.file, move |s| {
-                    s.body.radiograph.select(film)
-                }));
-            }
-        }
-        let mut panel = col().w(w).gap(10.).child(regions).child(views).child(
-            row()
-                .w(w)
-                .center_y()
-                .justify_between()
-                .child(eyebrow("ANATOMY"))
+        let mut panel = col().w(w).gap(9.);
+        if self.quiz {
+            let (name, _, _, tip) = f.points[self.selected];
+            panel = panel
+                .child(lead(format!(
+                    "Find the {} on the film.",
+                    name.to_lowercase()
+                )))
                 .child(chip(
                     if self.reveal {
-                        "Hide landmarks"
+                        "Next landmark"
                     } else {
-                        "Reveal landmarks"
+                        "Reveal landmark"
                     },
-                    self.reveal,
+                    true,
                     |s| {
                         let r = &mut s.body.radiograph;
+                        if r.reveal {
+                            r.selected = (r.selected + 1) % r.frame.film.points.len();
+                        }
                         r.reveal = !r.reveal;
                     },
-                )),
-        );
-        let (name, _, _, tip) = f.points[self.selected];
-        if self.reveal {
-            panel = panel
-                .child(section_title(format!("{}  ·  {name}", self.selected + 1)).key("xr-answer"))
-                .child(lead(tip));
+                ));
+            if self.reveal {
+                panel = panel.child(lead(tip));
+            }
         } else {
-            panel = panel.child(lead(format!(
-                "Find the {} before revealing the numbered markers.",
-                name.to_lowercase()
-            )));
-        }
-        let mut names = row().w(w).gap(5.).flex_wrap();
-        for (i, &(name, ..)) in f.points.iter().enumerate() {
-            names = names.child(chip(
-                format!("{}  {name}", i + 1),
-                self.selected == i,
-                move |s| {
-                    s.body.radiograph.selected = i;
-                },
-            ));
+            let query = self.search.text.trim().to_lowercase();
+            let mut any = false;
+            for (i, &(name, _, _, tip)) in f.points.iter().enumerate() {
+                if !name.to_lowercase().contains(&query) {
+                    continue;
+                }
+                any = true;
+                let active = i == self.selected;
+                panel = panel.child(rule_line()).child(
+                    row()
+                        .w(w)
+                        .gap(8.)
+                        .radius(6.)
+                        .hover_fill(CARD)
+                        .child(
+                            el().size(25., 20.)
+                                .center()
+                                .radius(5.)
+                                .fill(if active { GOLD } else { CARD_HI })
+                                .child(txt(
+                                    (i + 1).to_string(),
+                                    11.,
+                                    650.,
+                                    if active { BG } else { TEXT },
+                                )),
+                        )
+                        .child(
+                            col()
+                                .w(w - 49.)
+                                .gap(2.)
+                                .child(txt(name, 12.5, 650., TEXT).wrap().w_full())
+                                .child(para(tip, 12., MUTED)),
+                        )
+                        .child(el().size(8., 8.).radius(4.).fill(marker_color(name)))
+                        .role("button")
+                        .label(format!("Show {name}"))
+                        .focusable(true)
+                        .on_press(move |s: &mut AppState| {
+                            let r = &mut s.body.radiograph;
+                            r.selected = i;
+                            r.reveal = true;
+                        }),
+                );
+            }
+            if !any {
+                panel = panel.child(lead("No matching landmarks."));
+            }
         }
         panel
-            .child(names)
             .child(rule_line())
             .child(
                 row()
@@ -391,8 +484,6 @@ mod tests {
             rt.frame(0.5);
             rt.click_by_role("button", film.projection);
             rt.frame(0.5);
-            rt.click_by_role("button", "Reveal landmarks");
-            rt.frame(0.5);
             let r = &rt.state.body.radiograph;
             assert_eq!(r.frame.film.file, film.file);
             assert_eq!(
@@ -419,8 +510,21 @@ mod tests {
 
     #[test]
     fn mobile_and_desktop() {
-        exercise::<320, 568>();
-        exercise::<1280, 800>();
+        exercise::<320, 442>();
+        exercise::<1280, 674>();
+    }
+
+    #[test]
+    fn search_opens_matching_projection_only() {
+        let mut s = AppState::new();
+        let (_, study, landmark) = find("  ReTroSternal ").pop().unwrap();
+        let initial = s.body.radiograph.frame.clone();
+        jump(&mut s, study, landmark);
+        assert!(!initial.started.get());
+        let r = &s.body.radiograph;
+        assert!(r.active && r.reveal);
+        assert_eq!(r.frame.film.file, "chest-lat");
+        assert_eq!(r.frame.film.points[r.selected].0, "Retrosternal space");
     }
 }
 
@@ -436,56 +540,140 @@ pub(super) fn open(s: &mut AppState) {
     b.radiograph.frame.load();
 }
 
+pub(super) fn find(query: &str) -> Vec<(&'static str, usize, usize)> {
+    let query = query.trim().to_lowercase();
+    let mut hits = Vec::new();
+    for (study, f) in FILMS.iter().enumerate() {
+        for (i, &(name, ..)) in f.points.iter().enumerate() {
+            if name.to_lowercase().contains(&query) {
+                hits.push((name, study, i));
+            }
+        }
+    }
+    hits
+}
+
+pub(super) fn jump(s: &mut AppState, study: usize, landmark: usize) {
+    let Some(film) = FILMS.get(study) else { return };
+    let Some(&(name, ..)) = film.points.get(landmark) else {
+        return;
+    };
+    let r = &mut s.body.radiograph;
+    r.quiz = false;
+    if r.frame.film.file != film.file {
+        r.select(film);
+    }
+    r.selected = landmark;
+    r.reveal = true;
+    r.search = TextEdit::new(name);
+    open(s);
+}
+
+fn marker_color(name: &str) -> rune::Color {
+    match name {
+        "Trachea" | "Right lung" | "Left lung" | "Retrosternal space" => hexc("#68d6e8", BLUE),
+        "Heart" | "Left heart border" | "Right hilum" | "Aortic knob" => RED,
+        "Right diaphragm" | "Diaphragm" | "Right costophrenic angle" => GREEN,
+        _ => TEXT,
+    }
+}
+
+fn tabs() -> El {
+    row()
+        .padding(3.)
+        .radius(20.)
+        .fill(PANEL)
+        .border(1., BORDER)
+        .center_y()
+}
+
+fn tab(label: &'static str, active: bool, action: impl Fn(&mut AppState) + 'static) -> El {
+    el().h(31.)
+        .px(8.)
+        .radius(16.)
+        .center()
+        .fill(if active { TEXT } else { PANEL })
+        .hover_fill(if active { TEXT } else { CARD_HI })
+        .child(txt(label, 10.5, 600., if active { BG } else { MUTED }))
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .on_press(action)
+}
+
 pub(super) fn view(s: &AppState, w: f32, h: f32) -> El {
     let r = &s.body.radiograph;
     let f = r.frame.film;
-    let side = w >= 730. || (w >= 560. && h < 450.);
-    let width = w - 24.;
-    let height = h - 62.;
+    let side = w >= 730. || (w >= 620. && h < 450.);
+    let pad = if w >= 850. { 20. } else { 8. };
+    let width = w - 2. * pad;
+    let height = h - pad - 4.;
     let cw = if side {
-        (w * 0.34).clamp(244., 328.)
+        (w * 0.34).clamp(304., 340.)
     } else {
         width
     };
-    let fw = if side { width - cw - 16. } else { width };
+    let fw = if side { width - cw - 14. } else { width };
     let fh = if side {
-        height
+        height - 50.
     } else {
-        (height * 0.52).min(fw * f.height as f32 / f.width as f32)
+        ((height - 58.) * 0.54).min(fw * 1.1)
     };
-    let (x, y) = if side { (fw + 16., 0.) } else { (0., fh + 10.) };
+    let (x, y) = if side { (fw + 14., 0.) } else { (0., fh + 58.) };
+    let mut views = tabs();
+    for film in FILMS.iter().filter(|film| film.region == f.region) {
+        views = views.child(tab(film.projection, f.file == film.file, move |s| {
+            s.body.radiograph.select(film)
+        }));
+    }
+    let modes = tabs()
+        .child(tab("Explore", !r.quiz, |s| {
+            let r = &mut s.body.radiograph;
+            r.quiz = false;
+            r.reveal = true;
+        }))
+        .child(tab("Quiz", r.quiz, |s| {
+            let r = &mut s.body.radiograph;
+            r.quiz = true;
+            r.reveal = false;
+            r.search = TextEdit::new("");
+        }));
+    let mut top = row().absolute(pad, 4.).w(fw).justify_between().child(views);
+    let mut bottom = row().absolute(8., fh - 45.).w(fw - 16.).justify_end();
+    if fw >= 390. {
+        top = top.child(modes);
+    } else {
+        bottom = bottom.justify_between().child(modes);
+    }
+    if !r.quiz {
+        bottom = bottom.child(
+            tabs()
+                .child(tab("Markers", r.reveal, |s| {
+                    let r = &mut s.body.radiograph;
+                    r.reveal = !r.reveal;
+                }))
+                .child(tab("No.", r.numbered && r.reveal, |s| {
+                    let r = &mut s.body.radiograph;
+                    r.numbered = !(r.reveal && r.numbered);
+                    r.reveal = true;
+                })),
+        );
+    }
+    let inset = if fh > 480. { 48. } else { 8. };
     el().size(w, h)
         .fill(BG)
+        .child(top)
         .child(
-            row()
-                .absolute(12., 10.)
-                .w(width)
-                .center_y()
-                .justify_between()
-                .child(chip("← Explore", false, |s| {
-                    s.body.radiograph.active = false;
-                    s.body.left = true;
-                }))
-                .child(txt(
-                    match f.file {
-                        "flexion" | "extension" => format!("Cervical  ·  {}", f.projection),
-                        "lumbar" => "Lumbar  ·  Lateral".into(),
-                        _ => format!("{}  ·  {}", f.region, f.projection),
-                    },
-                    13.,
-                    650.,
-                    TEXT,
-                )),
+            el().absolute(pad, 54.)
+                .size(fw, fh)
+                .radius(17.)
+                .fill(rune::Color::BLACK)
+                .border(1., BORDER)
+                .child(
+                    r.film(fw - 16., (fh - inset - 50.).max(1.))
+                        .absolute(8., inset),
+                )
+                .child(bottom),
         )
-        .child(r.film(fw, fh).absolute(12., 52.))
-        .child(scrollable(
-            format!("xr-controls-{}", f.file),
-            col()
-                .absolute(12. + x, 52. + y)
-                .size(cw, height - y)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(r.controls(cw - 12.)),
-        ))
+        .child(r.inspector(cw, height - y).absolute(pad + x, 4. + y))
 }

@@ -2,8 +2,8 @@
 const prefix = 'oculum-static-' + self.registration.scope + '-';
 const cacheName = prefix + '__BUILD_ID__';
 const root = new URL(self.registration.scope);
-const anatomy = /^anatomy\/(?:(?:(?:detail|extras)\/)?[\w-]+\.mesh|archive\/[\w-]+\.idx|radiograph\/[\w-]+\.gray|volumes\/[\w-]+\.(?:ctz|bin)|scans\/[\w-]+\.bin|mr-(?:male|female)\.bin|voxels\/[\w-]+\.vox)$/;
-const shell = /^(?:\.\/|index\.html|(?:app|render)\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js)$/;
+const anatomy = /^anatomy\/(?:(?:(?:detail|extras)\/)?[\w-]+\.mesh|archive\/[\w-]+\.idx|radiograph\/[\w-]+\.gray|volumes\/[\w-]+\.(?:ctz|bin)|(?:scans|exams)\/[\w-]+\.bin|sections\/\d+\.rgb|mr-(?:male|female)\.bin|voxels\/[\w-]+\.vox)$/;
+const shell = /^(?:\.\/|index\.html|(?:app|render|vision)\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js)$/;
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting());
 });
@@ -64,7 +64,7 @@ self.addEventListener('fetch', event => {
     // Looking up the client during a module worker's bootstrap can wait for
     // that same worker to finish loading. Use the import's referrer instead.
     if (module && saved && !url.search &&
-        (path.startsWith('snippets/') || request.referrer.endsWith('/render.js'))) return saved;
+        (path.startsWith('snippets/') || /\/(?:render|vision)\.js$/.test(request.referrer))) return saved;
     for (let attempt = 0; ; attempt++) {
       try {
         const response = await fetch(request, attempt ? {cache: 'reload'} : {});

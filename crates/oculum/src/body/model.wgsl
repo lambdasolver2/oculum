@@ -208,14 +208,15 @@ fn section_pixel(tissue:vec4f) -> bool {
     let ghost=(parts[v.id]&GHOST)!=0u;
     if (ghost != (v.pos.z>=0.5)) { discard; }
     if (ghost) {
-        // ID zero makes context transparent to picking. Reuse its unused
+        // Comparison can pick a ghost directly; other context is passive.
         // material channels for shaded straight-alpha colour.
         let tint=vec3f(f32(paint>>16u),f32((paint>>8u)&255u),f32(paint&255u))/255.0;
         let key=max(0.0,dot(n,vec3f(-0.48,0.68,0.56)));
         let light=0.46+0.42*key+0.12*n.z;
         let edge=1.0-n.z;
         let alpha=(0.16+0.17*edge*edge)*select(1.0,camera.pan.w,paint==0xf4deb5u);
-        return GBuffer(vec4f(mix(tint,vec3f(0.79,0.82,0.85),0.50)*light,alpha),0u);
+        return GBuffer(vec4f(mix(tint,vec3f(0.79,0.82,0.85),0.50)*light,alpha),
+            select(0u,v.id,camera.motion.w>0.5));
     }
     let opacity=bitcast<f32>(parts[arrayLength(&parts)/2u+v.id]);
     if (opacity < 1.0) {
@@ -394,7 +395,7 @@ fn highlight(id:u32,color:vec3f,edge:f32)->vec4f {
     let id = textureLoad(ids,px,0).x;
     let tissue = textureLoad(normals,px,0);
     let bg = vec3f(0.043,0.050,0.058)+vec3f(0.092,0.098,0.101)*exp(-1.32*dot(uv,uv));
-    if (id == 0u) {
+    if (id == 0u || (parts[id]&GHOST)!=0u) {
         let floor_y = camera.centre.y / camera.centre.w - camera.pan.y;
         let shadow_uv = vec2f((uv.x-camera.pan.x)*camera.angles.z*camera.centre.w/0.32,
             (uv.y-floor_y)*camera.centre.w/0.048);

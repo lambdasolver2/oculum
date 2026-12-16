@@ -745,7 +745,7 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     let dt = (t - s.last_clock).clamp(0.0, 0.25);
     s.last_clock = t;
     s.clock = t;
-    if s.mode == Mode::Simulation { return simulation::poll(s,dt as f32,tx); }
+    if s.mode == Mode::Simulation { return vision::poll(s,t,tx) | simulation::poll(s,dt as f32,tx); }
     let mut changed = false;
     #[cfg(target_arch="wasm32")]
     {changed |= eye_changed;}
@@ -833,17 +833,7 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis(500));
         }
     }
-    // Vision Lab rasters cost ~0.1-0.2 s: during playback refresh at most ~4x per second so input
-    // stays responsive; a final refresh always lands once playback stops.
-    if s.mode == Mode::Vision && s.vision_dirty {
-        if !s.scenario_playing || t - s.last_vision_refresh >= 0.25 {
-            s.refresh_vision_caches();
-            s.last_vision_refresh = t;
-            changed = true;
-        } else {
-            tx.wake_after(Duration::from_millis(((0.25 - (t - s.last_vision_refresh)) * 1000.0).max(10.0) as u64));
-        }
-    }
+    changed |= vision::poll(s,t,tx);
     if s.mode == Mode::Optics && s.optics_dirty {
         // Only refresh the pixel caches here; the trace stays cheap to compute in the view.
         let trace = s.optics_trace();

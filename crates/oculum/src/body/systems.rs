@@ -8,9 +8,10 @@ enum Item {
     Group(&'static str, &'static [Item]),
     Scene(&'static str, Rules),
     Eye(&'static str, CameraPreset),
+    Illustration(usize, usize),
     Note(&'static str),
 }
-use Item::{Eye, Group, Note, Scene};
+use Item::{Eye, Group, Illustration, Note, Scene};
 
 // Part::pack() numbers. Only use the original reference for missing structures.
 const BASE_BONE: usize = 0;
@@ -50,10 +51,10 @@ const FOOT: &str = "plantar|dorsalis pedis|metatarsal|digital arteries of foot|t
 
 #[rustfmt::skip]
 const CARDIO: &[Item] = &[
-    Scene("Mediastinum", &[(HEART,"*"),(ARTERY,GREAT),(VEIN,RETURN),(AIR,"trachea|main bronchus"),(LYMPH,"thymus")]),
     Group("Heart", &[
         Scene("Structure of the heart", &[(HEART,"*")]),
         Scene("Heart valves", &[(HEART,"leaflet|papillary")]),
+        Illustration(1,0),
         Scene("Coronary arteries", &[(ARTERY,"coronary|interventricular|circumflex artery of heart|ascending aorta")]),
         Scene("Veins of the heart", &[(VEIN,"coronary sinus|cardiac vein|vein of left ventricle")]),
         Scene("Great vessels", &[(ARTERY,GREAT),(VEIN,RETURN)]),
@@ -104,6 +105,7 @@ const CARDIO: &[Item] = &[
         Scene("Abdominopelvic lymph nodes", &[(LYMPH,"iliac|lumbar|mesenteric|pancreatic|colic|vesical|caecal|pararectal|sigmoid| gastric|epigastric|gastro-omental|pyloric|coeliac|splenic|obturator|sacral|-aortic nodes|lateral aortic nodes|caval|cystic|appendicular")]),
         Scene("Inguinal lymph nodes", &[(LYMPH,"inguinal")]),
     ]),
+    Scene("Mediastinum", &[(HEART,"*"),(ARTERY,GREAT),(VEIN,RETURN),(AIR,"trachea|main bronchus"),(LYMPH,"thymus")]),
 ];
 
 const CRANIAL: &str = "nerve (|vestibular nerve|trigeminal|ophthalmic nerve|maxillary nerve|mandibular nerve|optic chiasm|optic tract";
@@ -135,47 +137,57 @@ const fn cranial_nerves(overview: Item) -> [Item;13] {[
 
 #[rustfmt::skip]
 const CENTRAL: &[Item] = &[
-    Scene("Cranial nerve nuclei", &[(CNS,NUCLEI),(HEARING,"cochlear nucleus")]),
-    Scene("Spinal cord", &[(CNS,"spinal|spinothalamic|spinocerebellar|spinotectal|fasciculus|central canal|intermediolateral|intermediomedial|posterolateral tract|nucleus proprius")]),
     Group("Brain", &[
         Scene("Lobes", &[(CNS,"frontal gyrus|temporal gyrus|occipital gyrus|parietal lobule|precentral gyrus|postcentral gyrus|supramarginal gyrus|angular gyrus|occipital pole|temporal pole|insula")]),
         Scene("Gyri and sulci", &[(CNS,"gyrus|gyri|sulcus|sulci")]),
         Scene("Grey nuclei", &[(CNS,"caudate|pallidus|putamen|lentiform|thalamus|amygdaloid|red nucleus|septal nuclei")]),
         Scene("Ventricles", &[(CNS,"ventricle|choroid plexus|aqueduct|interventricular")]),
         Scene("Cerebellum", &[(CNS,"cerebellum|vermis|quadrangular lobule|semilunar lobule|central lobule|gracile lobule|biventral lobule|culmen|declive|flocculus|cerebellar peduncle")]),
-        Scene("Brain blood supply", &[(ARTERY,CEREBRAL),(ARTERY,"vertebral artery|cerebellar artery|internal carotid artery")]),
+        Scene("Blood supply", &[(ARTERY,CEREBRAL),(ARTERY,"vertebral artery|cerebellar artery|internal carotid artery")]),
     ]),
-    Group("Brainstem and cranial nerves", &cranial_nerves(Scene("Brainstem overview", &[(CNS,STEM),(NERVE,CRANIAL),(HEARING,VIII)]))),
+    Group("Brainstem and cranial nerves", &cranial_nerves(Scene("Overview · Brainstem and cranial nerves", &[(CNS,STEM),(NERVE,CRANIAL),(HEARING,VIII)]))),
+    Scene("Cranial nerve nuclei", &[(CNS,NUCLEI),(HEARING,"cochlear nucleus")]),
+    Scene("Spinal cord", &[(CNS,"spinal|spinothalamic|spinocerebellar|spinotectal|fasciculus|central canal|intermediolateral|intermediomedial|posterolateral tract|nucleus proprius")]),
     Group("Cavernous sinus", &[
         Scene("Cavernous sinus overview", &[(VEIN,SINUS),(ARTERY,"internal carotid"),(NERVE,"oculomotor|trochlear|ophthalmic|maxillary|abducens")]),
         Scene("Lateral wall", &[(VEIN,SINUS),(NERVE,WALL)]),
         Scene("Inside the sinus", &[(VEIN,SINUS),(ARTERY,"internal carotid"),(NERVE,"abducens")]),
         Scene("Carotid siphon", &[(ARTERY,"internal carotid"),(VEIN,SINUS)]),
         Scene("Coronal section", &[(BONE,"sphenoid bone"),(VEIN,SINUS),(GLAND,"hypophysis"),(ARTERY,"internal carotid"),(NERVE,FISSURE)]),
-        Scene("Roof · oculomotor nerve", &[(VEIN,SINUS),(NERVE,"oculomotor"),(CNS,"midbrain")]),
+        Scene("Roof and oculomotor triangle", &[(VEIN,SINUS),(NERVE,"oculomotor"),(CNS,"midbrain")]),
         Scene("Superior orbital fissure", &[(BONE,"sphenoid bone"),(NERVE,FISSURE),(VEIN,"superior ophthalmic")]),
         Scene("Tributaries and drainage", &[(VEIN,"cavernous sinus|petrosal sinus|ophthalmic|basilar venous")]),
         Scene("Inside the skull", &[(BONE,BASE),(VEIN,SINUS)]),
     ]),
     Group("Orbit and eye movements", &[
-        Eye("Gaze · orbit",CameraPreset::Orbit),
-        Scene("Eye muscles", &[(MUSCLE,"rectus muscle|inferior oblique muscle|superior oblique muscle|levator palpebrae"),(SENSE,"sclera")]),
+        Eye("Gaze",CameraPreset::Orbit),
+        Scene("Muscles", &[(MUSCLE,"rectus muscle|inferior oblique muscle|superior oblique muscle|levator palpebrae"),(SENSE,"sclera")]),
         Eye("Eye in section",CameraPreset::Section),
         Eye("Anterior segment",CameraPreset::Anterior),
         Eye("Fundus",CameraPreset::Fundus),
         Scene("Innervation", &[(NERVE,"optic nerve|oculomotor|abducens|trochlear|ophthalmic"),(SENSE,"sclera")]),
-        Scene("Orbital vessels", &[(ARTERY,ORBITAL),(VEIN,"ophthalmic"),(SENSE,"retina")]),
+        Scene("Vessels", &[(ARTERY,ORBITAL),(VEIN,"ophthalmic"),(SENSE,"retina")]),
         Scene("Orbital walls", &[(BONE,"sphenoid bone|frontal bone|lacrimal bone|maxilla|zygomatic bone|palatine bone"),(BASE_BONE,"ethmoid")]),
         Scene("Lacrimal apparatus", &[(SENSE,"lacrimal")]),
     ]),
     Group("Ear and hearing", &[
-        Scene("Hearing overview", &[(HEARING,"*"),(NERVE,"vestibular nerve")]),
-        Scene("External ear", &[(EAR,"external ear")]),
-        Scene("Right eardrum", &[(HEARING,"right tympanic membrane")]),
-        Scene("Auditory tubes", &[(HEARING,"auditory tube")]),
+        Scene("From ear canal to cochlea", &[(EAR,"external ear"),(HEARING,"*"),(NERVE,"vestibular nerve")]),
+        Scene("Ear canal and eardrum", &[(EAR,"external ear"),(HEARING,"right tympanic membrane")]),
+        Illustration(2,0), // Ossicles
+        Illustration(2,1), // Stapes and oval window
         Scene("VII and VIII", &[(NERVE,VII_VIII),(HEARING,VIII),(HEARING,"cochlear nucleus"),(CNS,"vestibular nuclei|motor nucleus of facial")]),
-        Scene("Cochlear innervation", &[(HEARING,VIII),(HEARING,"cochlear nucleus")]),
-        Scene("Cochlear nuclei", &[(HEARING,"cochlear nucleus")]),
+        Illustration(2,2), // Labyrinth
+        Illustration(2,3), // Vestibule and canals
+        Illustration(2,4), // Utricle and saccule
+        Group("cochlea", &[
+            Illustration(2,5), // Cochlear scalae
+            Illustration(2,6), // Cochlear section
+            Illustration(2,7), // Cochlear duct
+            Illustration(2,8), // Organ of Corti
+            Illustration(2,9), // Hair cells
+            Scene("Cochlear innervation", &[(HEARING,VIII),(HEARING,"cochlear nucleus")]),
+            Illustration(2,10), // Stereocilia
+        ]),
     ]),
 ];
 
@@ -189,10 +201,6 @@ const DISTAL: &str = "tibial nerve|plantar nerve|medial sural";
 
 #[rustfmt::skip]
 const PERIPHERAL: &[Item] = &[
-    Scene("Trunk", &[(NERVE,"intercostal|sympathetic|spinal nerve|spinal ganglion|cauda equina")]),
-    Scene("Dermatomes", &[(DERMATOMES,"*")]),
-    Scene("Sensory territories", &[(TERRITORIES,"*")]),
-    Scene("Cutaneous nerves", &[(NERVE,"cutaneous|sural nerve|saphenous nerve")]),
     Group("Cranial nerves", &cranial_nerves(Scene("Cranial nerves overview", &[(NERVE,CRANIAL),(HEARING,VIII)]))),
     Group("Interactive brachial plexus", &[
         Scene("In situ", &[(NERVE,PLEXUS),(BONE,"clavicle|scapula"),(ARTERY,"subclavian| axillary")]),
@@ -234,6 +242,7 @@ const PERIPHERAL: &[Item] = &[
             Scene("Carpal tunnel", &[(MUSCLE,"flexor retinaculum of wrist"),(NERVE,"median nerve"),(MUSCLE,"flexor digitorum profundus|flexor digitorum superficialis|flexor pollicis longus")]),
         ]),
     ]),
+    Scene("Trunk", &[(NERVE,"intercostal|sympathetic|spinal nerve|spinal ganglion|cauda equina")]),
     Group("Lower limb", &[
         Scene("Lower limb nerves", &[(NERVE,LUMBAR),(NERVE,LOWER)]),
         Scene("Lumbar plexus", &[(NERVE,LUMBAR)]),
@@ -249,6 +258,7 @@ const PERIPHERAL: &[Item] = &[
             Scene("Tarsal tunnel", &[(NERVE,DISTAL),(ARTERY,"posterior tibial"),(VEIN,"posterior tibial"),(MUSCLE,"flexor retinaculum of ankle")]),
         ]),
     ]),
+    Scene("Dermatomes", &[(DERMATOMES,"*")]),
     Group("Myotomes", &[
         Scene("C5", &[(MUSCLE,"deltoid muscle|biceps brachii")]),
         Scene("C6", &[(MUSCLE,"biceps brachii|extensor carpi radialis")]),
@@ -263,6 +273,8 @@ const PERIPHERAL: &[Item] = &[
         Scene("S2", &[(MUSCLE,"semitendinosus|semimembranosus|biceps femoris")]),
         Note("Representative muscles for each root. Most receive input from several roots."),
     ]),
+    Scene("Sensory territories", &[(TERRITORIES,"*")]),
+    Scene("Cutaneous nerves", &[(NERVE,"cutaneous|sural nerve|saphenous nerve")]),
 ];
 
 const BRONCHI: &str = "bronchus|trachea";
@@ -276,25 +288,27 @@ const RENAL: &str = " renal artery|branch of renal artery|intrarenal arteries";
 const RESPIRATORY: &[Item] = &[
     Scene("Nasal mucosa", &[(AIR,"mucosa")]),
     Scene("Nasal cartilages", &[(AIR,"nasal septal cartilage|alar cartilage")]),
-    Scene("Bronchial tree", &[(AIR,BRONCHI)]),
     Group("Larynx and trachea", &[
         Scene("Larynx and trachea overview", &[(AIR,"trachea|vocal fold|epiglottis"),(MUSCLE,"arytenoid|cricothyroid"),(BASE_BONE,"cricoid cartilage|thyroid cartilage|arytenoid cartilage")]),
         Scene("Vocal folds", &[(AIR,"vocal fold"),(MUSCLE,"thyro-arytenoid")]),
     ]),
+    Scene("Bronchial tree", &[(AIR,BRONCHI)]),
     Group("Lungs", &[
         Scene("Lungs overview", &[(AIR,LOBES),(AIR,"main bronchus|trachea")]),
         Scene("Pleura", &[(AIR,"pleura")]),
         Scene("Lung segments", &[(AIR,"segment of left lung|segment of right lung")]),
     ]),
     Group("Lobule and alveolus", &[
-        Scene("Air and blood · lung", &[(AIR,BRONCHI),(ARTERY,"lung|pulmonary"),(VEIN,"lung|pulmonary")]),
+        Illustration(3,0),Illustration(3,1),Illustration(3,2),
+        Scene("Air and blood", &[(AIR,BRONCHI),(ARTERY,"lung|pulmonary"),(VEIN,"lung|pulmonary")]),
+        Illustration(3,3),Illustration(3,4),
+        Group("Pulmonary alveoli",&[Illustration(3,5),Illustration(3,6),Illustration(3,7)]),
         Scene("In the lung", &[(AIR,"segmental bronchus"),(LYMPH,"intrapulmonary")]),
     ]),
 ];
 
 #[rustfmt::skip]
 const DIGESTIVE: &[Item] = &[
-    Scene("Salivary glands", &[(GUT,"parotid|submandibular|sublingual")]),
     Group("Digestive tract", &[
         Scene("Digestive tract overview", &[(GUT,"tongue|pharynx|oesophagus|stomach"),(GUT,SMALL),(GUT,LARGE)]),
         Scene("Mouth and tongue", &[(GUT,"gingiva|tongue|palate")]),
@@ -304,21 +318,27 @@ const DIGESTIVE: &[Item] = &[
         Scene("Colon and appendix", &[(GUT,LARGE)]),
     ]),
     Group("Intestinal wall", &[
-        Scene("Whole loop · jejunum", &[(GUT,"jejunum")]),
+        Illustration(4,0),
+        Scene("Whole loop", &[(GUT,"jejunum")]),
         Scene("Cross-section", &[(GUT,"jejunum")]),
+        Illustration(4,1),Illustration(4,2),
         Scene("Mesentery and vessels", &[(BASE_GUT,"mesentery of small intestine"),(ARTERY,MESENTERIC),(VEIN,"mesenteric")]),
+        Illustration(4,3),
     ]),
     Group("Liver and pancreas", &[
         Scene("Liver and pancreas overview", &[(GUT,"=liver|pancreas|pancreatic duct"),(GUT,BILIARY)]),
         Scene("Liver segments", &[(GUT,"segment of liver")]),
         Scene("Biliary tract", &[(GUT,BILIARY),(BASE_GUT,"hepatic duct|cystic duct|hepatic biliary tree")]),
-        Scene("Liver, stomach and vessels", &[(GUT,"=liver|stomach|pancreas"),(ARTERY,"coeliac|hepatic| gastric artery|splenic"),(VEIN,PORTAL)]),
+        Scene("Liver, stomach, pancreas and vessels", &[(GUT,"=liver|stomach|pancreas"),(ARTERY,"coeliac|hepatic| gastric artery|splenic"),(VEIN,PORTAL)]),
     ]),
     Group("Hepatic lobule", &[
-        Scene("Portal tract · vessels and ducts", &[(ARTERY,"hepatic artery"),(VEIN,"portal vein"),(GUT,BILIARY)]),
-        Scene("Blood flow · hepatic vessels", &[(ARTERY,"hepatic artery"),(VEIN,"portal vein|hepatic veins")]),
+        Illustration(5,0),Illustration(5,1),
+        Scene("Portal tract", &[(ARTERY,"hepatic artery"),(VEIN,"portal vein"),(GUT,BILIARY)]),
+        Scene("Blood flow", &[(ARTERY,"hepatic artery"),(VEIN,"portal vein|hepatic veins")]),
+        Illustration(5,2),Illustration(5,3),Illustration(5,4),Illustration(5,5),Illustration(5,6),
         Scene("In the liver", &[(GUT,"segment of liver"),(VEIN,"portal vein|hepatic veins")]),
     ]),
+    Scene("Salivary glands", &[(GUT,"parotid|submandibular|sublingual")]),
 ];
 
 // This pelvis is a separate reference. Even adjacent organs and vessels
@@ -343,21 +363,23 @@ const FEMALE_SCENES: &[Item] = &[
 
 #[rustfmt::skip]
 const UROGENITAL: &[Item] = &[
-    Scene("Genital · male", &[(GENITAL,"*")]),
     Group("Kidneys and urinary tract", &[
         Scene("Urinary tract overview", &[(URINARY,"*")]),
         Scene("Kidney", &[(URINARY,"kidney")]),
         Scene("Bladder and urethra", &[(URINARY,"bladder|urethra")]),
         Scene("Kidneys and vessels", &[(URINARY,"kidney"),(ARTERY,RENAL),(VEIN,"renal vein")]),
     ]),
+    Scene("Genital", &[(GENITAL,"*")]),
     Group("Female genital", FEMALE_SCENES),
     Group("Kidney structure", &[
         Scene("Section view", &[(URINARY,"right kidney"),(RENAL_PELVIS,"right renal pelvis"),(ARTERY,"intrarenal arteries of right kidney"),(VEIN,"intrarenal veins of right kidney")]),
         Scene("Whole kidney", &[(URINARY,"right kidney")]),
-        // The base ureters already contain collecting-system geometry.
-        Scene("Renal pelvis", &[(RENAL_PELVIS,"renal pelvis")]),
+        Illustration(6,0),
         Scene("Upper urinary tract", &[(URINARY,"kidney|ureter")]),
         Scene("Blood supply", &[(ARTERY,RENAL),(VEIN,"renal vein")]),
+        Group("Nephron",&[Illustration(6,1),Illustration(6,2),Illustration(6,3),Illustration(6,4),Illustration(6,5),Illustration(6,6)]),
+        // The base ureters already contain collecting-system geometry.
+        Scene("Renal pelvis", &[(RENAL_PELVIS,"renal pelvis")]),
     ]),
 ];
 
@@ -430,13 +452,11 @@ fn choose(b: &mut Body, name: &'static str, rules: Rules) {
         "Vulva and perineum" | "Perineal muscles" => [0., -1.5],
         "Uterus and adnexa" | "Vessels and ureters" => [-0.28, 0.35],
         "Female genital overview" | "All" => [-0.45, 0.45],
-        "Right eardrum" => [-1.25, -0.3],
-        "Hearing overview"
-        | "Auditory tubes"
+        "Ear canal and eardrum" => [-1.25, -0.3],
+        "From ear canal to cochlea"
         | "Cochlear innervation"
         | "VIII · Vestibulocochlear"
         | "VII and VIII" => [0., 1.15],
-        "Cochlear nuclei" => [0., 0.65],
         _ => [0.; 2],
     };
     // Keep long vessels and nerve trunks in the model, but frame the local landmark.
@@ -451,7 +471,7 @@ fn choose(b: &mut Body, name: &'static str, rules: Rules) {
         | "Carotid siphon"
         | "Cavernous sinus overview"
         | "Lateral wall"
-        | "Roof · oculomotor nerve" => "Anterior intercavernous sinus",
+        | "Roof and oculomotor triangle" => "Anterior intercavernous sinus",
         "Jugular foramen" | "Foramen magnum" | "Foramen lacerum" => "Occipital bone",
         "Carotid canal" => "Right temporal bone",
         "VII and VIII" => "Right vestibulocochlear nerve (VIII)",
@@ -484,22 +504,40 @@ fn choose(b: &mut Body, name: &'static str, rules: Rules) {
     slice::set(b, axis);
 }
 
+fn short_label(parent: &str, name: &'static str) -> &'static str {
+    if name.ends_with(" overview") || name.starts_with("Overview ·") {
+        return "Overview";
+    }
+    if parent == "Cranial nerves" || parent == "Brainstem and cranial nerves" {
+        if let Some((number, _)) = name.split_once(" · ") {
+            return number;
+        }
+    }
+    name
+}
+fn count(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            Group(_, children) => count(children),
+            Note(_) => 0,
+            _ => 1,
+        })
+        .sum()
+}
 pub(super) fn menu(b: &Body) -> El {
     let mut list = col().w_full().gap(7.);
     let mut items = SYSTEM_MENUS[b.system - 2];
     let mut title = SYSTEMS[b.system].0;
-    for level in 2..=4 {
+    let mut level = 2;
+    loop {
         let mut choices = row().w_full().flex_wrap().gap(5.);
         if level == 2 {
-            choices = choices.child(
-                chip("Overview", b.only.is_none(), |s| {
-                    s.dissect = false;
-                    s.body.plane = 0;
-                    s.body.load_system(s.body.system);
-                })
-                .h(28.)
-                .radius(8.),
-            );
+            choices = choices.child(tree::node("Overview", b.only.is_none(), false, |s| {
+                s.dissect = false;
+                s.body.plane = 0;
+                s.body.load_system(s.body.system);
+            }));
         }
         let mut next = None;
         let mut note = None;
@@ -512,63 +550,85 @@ pub(super) fn menu(b: &Body) -> El {
                 Group(name, children) => {
                     let open = if level == 2 {
                         b.subsection == index + 1
-                    } else {
+                    } else if level == 3 {
                         b.tree.branch == Some(name)
+                    } else {
+                        b.path.get(level - 4) == Some(&name)
                     };
                     if open {
                         next = Some((name, children));
                     }
                     (
                         name,
-                        chip(
-                            format!("{name}  {}", if open { "⌃" } else { "⌄" }),
-                            open,
-                            move |s| {
-                                if level == 2 {
-                                    s.body.subsection = if open { 0 } else { index + 1 };
-                                    s.body.tree.branch = None;
-                                } else {
-                                    s.body.tree.branch = (!open).then_some(name);
+                        tree::group(name, count(children), open, level, move |s| {
+                            if level == 2 {
+                                s.body.subsection = if open { 0 } else { index + 1 };
+                                s.body.tree.branch = None;
+                                s.body.path.clear();
+                            } else if level == 3 {
+                                s.body.tree.branch = (!open).then_some(name);
+                                s.body.path.clear();
+                            } else {
+                                s.body.path.truncate(level - 4);
+                                if !open {
+                                    s.body.path.push(name);
                                 }
-                            },
-                        ),
+                            }
+                        }),
                     )
                 }
                 Scene(name, rules) => (
                     name,
-                    chip(name, b.tree.scene == Some(name), move |s| {
-                        s.dissect = false;
-                        choose(&mut s.body, name, rules);
-                    }),
+                    tree::node(
+                        short_label(title, name),
+                        b.tree.scene == Some(name),
+                        true,
+                        move |s| {
+                            s.dissect = false;
+                            choose(&mut s.body, name, rules);
+                        },
+                    ),
                 ),
+                Illustration(g, i) => {
+                    let name = micro::pages(g)[i];
+                    (
+                        name,
+                        tree::node(name, false, true, move |s| micro::open(s, g, i)),
+                    )
+                }
                 Eye(name, camera) => (
                     name,
-                    chip(name, false, move |s| {
+                    tree::node(name, false, true, move |s| {
                         open_eye(s);
                         s.set_camera(camera);
                     }),
                 ),
             };
-            choices = choices.child(button.label(label).px(8.).h(28.).radius(8.));
+            choices = choices.child(button.label(label));
         }
-        let mut section = col()
-            .w_full()
-            .gap(7.)
-            .pl(12.)
-            .py(5.)
-            .border_sides([0., 0., 0., 1.], GOLD.alpha(0.42))
-            .child(eyebrow(format!("{level}  ·  {}", title.to_uppercase())))
-            .child(choices);
+        let mut section = col().w_full().gap(7.).child(choices);
         if let Some(text) = note {
             section = section.child(para(text, 10.2, MUTED));
         }
-        if let Some(links)=micro::links(title){section=section.child(links);}
-        list = list.child(section);
+        if level > 2 && next.is_none() {
+            let selected = b.tree.scene.filter(|label| {
+                items
+                    .iter()
+                    .any(|item| matches!(item,Scene(name,_) if name==label))
+            });
+            section = section.child(
+                txt(selected.unwrap_or("Choose a scene"), 10.2, 550., MUTED)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        list = list.child(tree::level(level, title, section));
         let Some((name, children)) = next else {
             break;
         };
         title = name;
         items = children;
+        level += 1;
     }
     list
 }
@@ -607,7 +667,7 @@ pub(super) fn review(cases: &mut review::Cases) {
                     choose(b, name, rules);
                     b.tree.scene == Some(name)
                 }),
-                Eye(..) | Note(_) => {}
+                Eye(..) | Note(_) | Illustration(..) => {}
             }
         }
     }
@@ -621,12 +681,86 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    #[test]
+    fn navigate_all_buttons_through_the_rendered_tree() {
+        fn render(s: &AppState, _: &mut Cx<AppState>) -> El {
+            col().w(242.).child(system_tree(&s.body))
+        }
+        fn walk_buttons(
+            rt: &mut rune::Runtime<AppState>,
+            items: &[Item],
+            level: usize,
+            counts: &mut [usize; 3],
+        ) {
+            let key = format!("tree-level-{level}");
+            for item in items {
+                let name = match *item {
+                    Note(_) => continue,
+                    Scene(name, _) | Group(name, _) | Eye(name, _) => name,
+                    Illustration(g, i) => micro::pages(g)[i],
+                };
+                rt.click_by_role_in(&key, "button", name);
+                rt.settle_all();
+                rt.frame(1. / 60.);
+                match *item {
+                    Group(_, children) => {
+                        let child_key = format!("tree-level-{}", level + 1);
+                        assert!(
+                            rt.elements()
+                                .iter()
+                                .any(|e| e.key.as_deref() == Some(&child_key)),
+                            "{key} / {name}"
+                        );
+                        walk_buttons(rt, children, level + 1, counts);
+                        rt.click_by_role_in(&key, "button", name);
+                        rt.settle_all();
+                        rt.frame(1. / 60.);
+                    }
+                    Scene(name, _) => {
+                        assert_eq!(rt.state.body.tree.scene, Some(name), "{key}");
+                        assert!(!rt.state.body.visible().is_empty());
+                        counts[0] += 1;
+                    }
+                    Illustration(_, _) => {
+                        assert!(rt.state.body.micro.active, "{name}");
+                        rt.state.body.micro.active = false;
+                        counts[1] += 1;
+                    }
+                    Eye(_, camera) => {
+                        assert!(!rt.state.body.active);
+                        assert_eq!(rt.state.camera, camera);
+                        show_body(&mut rt.state);
+                        counts[2] += 1;
+                    }
+                    Note(_) => unreachable!(),
+                }
+            }
+        }
+        let mut rt = rune::Runtime::new(
+            AppState::new(),
+            render,
+            (242., 2400.),
+            rune::Env::new(true, 1.),
+        );
+        rt.frame(1. / 60.);
+        let mut counts = [0; 3];
+        for (i, items) in SYSTEM_MENUS.iter().enumerate() {
+            rt.click_by_role("button", SYSTEMS[i + 2].0);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.body.system, i + 2);
+            rt.click_by_role_in("tree-level-2", "button", "Overview");
+            walk_buttons(&mut rt, items, 2, &mut counts);
+        }
+        assert_eq!(counts, [193, 38, 4]);
+    }
+
     fn walk(items: &[Item], visit: &mut impl FnMut(&'static str, Rules)) {
         for item in items {
             match *item {
                 Group(_, children) => walk(children, visit),
                 Scene(name, rules) => visit(name, rules),
-                Eye(..) | Note(_) => {}
+                Eye(..) | Note(_) | Illustration(..) => {}
             }
         }
     }

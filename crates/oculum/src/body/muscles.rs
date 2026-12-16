@@ -10,7 +10,7 @@ pub(super) use movement::controller;
 use movement::{GROUPS, MOTIONS, movement};
 use regions::{REGIONAL, regional, views};
 
-#[derive(Default,Clone)]
+#[derive(Default, Clone)]
 pub(super) struct Explorer {
     pub scene: Option<&'static str>,
     pub motion: Option<usize>,
@@ -28,7 +28,9 @@ pub(super) struct Explorer {
     labels: bool,
 }
 impl Explorer {
-    pub(super) fn hold(&mut self,t:f64){self.last=t;}
+    pub(super) fn hold(&mut self, t: f64) {
+        self.last = t;
+    }
 }
 fn matches(name: &str, terms: &str) -> bool {
     terms.split('|').any(|term| name.contains(term))
@@ -100,24 +102,7 @@ fn destination(
     selected: bool,
     action: impl Fn(&mut AppState) + 'static,
 ) -> El {
-    let fill = if selected { GOLD } else { CARD };
-    el().role("button")
-        .label(title)
-        .focusable(true)
-        .px(7.)
-        .h(26.)
-        .radius(7.)
-        .center_y()
-        .fill(fill)
-        .hover_fill(if selected { GOLD } else { CARD_HI })
-        .border(1., if selected { GOLD } else { BORDER })
-        .child(txt(
-            title,
-            9.8,
-            600.,
-            if selected { BG } else { PANEL_TEXT },
-        ))
-        .on_press(action)
+    tree::node(title, selected, true, action)
 }
 #[cfg(all(feature = "review", target_arch = "wasm32"))]
 pub(super) fn review(cases: &mut review::Cases) {
@@ -180,21 +165,29 @@ pub(super) fn tree(b: &Body) -> El {
         .w_full()
         .flex_wrap()
         .gap(5.)
-        .child(button(
+        .child(tree::node(
             "Overview",
             b.muscle.scene.is_none() && b.muscle.motion.is_none(),
+            false,
             |s| {
                 reset(&mut s.body);
                 s.body.load_system(1)
             },
         ))
-        .child(button("Movements ›", b.subsection == 1, |s| {
-            let b = &mut s.body;
-            b.subsection = if b.subsection == 1 { 0 } else { 1 };
-        }))
-        .child(button(
+        .child(tree::group(
+            "Movements",
+            GROUPS.len(),
+            b.subsection == 1,
+            2,
+            |s| {
+                let b = &mut s.body;
+                b.subsection = if b.subsection == 1 { 0 } else { 1 };
+            },
+        ))
+        .child(tree::node(
             "Attachments",
             b.muscle.scene == Some("Attachments"),
+            false,
             |s| {
                 let b = &mut s.body;
                 reset(b);
@@ -216,25 +209,28 @@ pub(super) fn tree(b: &Body) -> El {
             },
         ));
     for (i, (name, _)) in REGIONAL.iter().enumerate() {
-        choices = choices.child(button(
-            format!("{name} ›"),
+        choices = choices.child(tree::group(
+            name,
+            REGIONAL[i].1.len(),
             b.subsection == i + 3,
+            2,
             move |s| {
                 let b = &mut s.body;
                 b.subsection = if b.subsection == i + 3 { 0 } else { i + 3 };
+                b.muscle.branch = None;
             },
         ));
     }
     let mut branch = col()
         .w_full()
-        .gap(8.)
-        .pl(12.)
-        .border_sides([0., 0., 0., 1.], GOLD.alpha(0.5))
-        .child(eyebrow("2  ·  MUSCLES"))
-        .child(choices);
+        .gap(7.)
+        .child(tree::level(2, "Muscles", choices));
     let mut sub = row().w_full().gap(5.).flex_wrap();
+    let mut nested = row().w_full().gap(4.).flex_wrap();
+    let mut heading = None;
+    let mut nested_title = None;
     if b.subsection == 1 {
-        branch = branch.child(eyebrow("3  ·  MOVEMENTS"));
+        heading = Some("Movements");
         for (i, name) in GROUPS.iter().enumerate() {
             sub = sub.child(destination(
                 *name,
@@ -245,6 +241,7 @@ pub(super) fn tree(b: &Body) -> El {
             ));
         }
     } else if b.subsection == 2 {
+        heading = Some("Attachments");
         sub = sub.child(para(
             "Red · origin    Blue · insertion\nSelect a footprint on the bone.",
             10.5,
@@ -252,65 +249,62 @@ pub(super) fn tree(b: &Body) -> El {
         ));
     } else if (3..3 + REGIONAL.len()).contains(&b.subsection) {
         let g = b.subsection - 3;
-        branch = branch.child(eyebrow(format!("3  ·  {}", REGIONAL[g].0)));
+        heading = Some(REGIONAL[g].0);
         for (i, (name, _)) in REGIONAL[g].1.iter().enumerate() {
             if let Some((first, title)) = disclosure(g, i) {
                 let open = b.muscle.branch == Some((g, first));
                 if i == first {
-                    sub = sub.child(button(
-                        format!("{title} {}", if open { "⌄" } else { "›" }),
-                        open,
-                        move |s| s.body.muscle.branch = (!open).then_some((g, first)),
-                    ));
+                    sub = sub.child(tree::group(title, 0, open, 3, move |s| {
+                        s.body.muscle.branch = (!open).then_some((g, first))
+                    }));
                 }
                 if !open {
                     continue;
                 }
+                nested_title = Some(title);
+                nested = nested.child(destination(
+                    name,
+                    b.muscle.preset == Some((g, i)),
+                    move |s| regional(&mut s.body, g, i, 0),
+                ));
+                continue;
             }
             sub = sub.child(destination(
                 name,
                 b.muscle.preset == Some((g, i)),
                 move |s| {
+                    s.body.muscle.branch = None;
                     regional(&mut s.body, g, i, 0);
                 },
             ));
         }
     }
-    branch = branch.child(sub);
-    if let Some((g, i)) = b.muscle.preset {
+    if let Some(title) = heading {
+        branch = branch.child(tree::level(3, title, sub));
+    }
+    if let Some(title) = nested_title {
+        branch = branch.child(tree::level(4, title, nested));
+    }
+    if let Some((g, i)) = b.muscle.preset.filter(|&(g, i)| {
+        b.subsection == g + 3 && disclosure(g, i).map(|(first, _)| (g, first)) == b.muscle.branch
+    }) {
         let name = REGIONAL[g].1[i].0;
         let mut controls = row().w_full().gap(5.).flex_wrap();
         for (v, title) in views(name).iter().enumerate() {
-            controls = controls.child(button(*title, b.muscle.view == v, move |s| {
+            controls = controls.child(destination(title, b.muscle.view == v, move |s| {
                 regional(&mut s.body, g, i, v)
             }));
         }
         if !labels::targets(name, b.muscle.view).is_empty() {
-            controls = controls.child(button("Labels", b.muscle.labels, |s| {
+            controls = controls.child(destination("Labels", b.muscle.labels, |s| {
                 s.body.muscle.labels = !s.body.muscle.labels
             }));
         }
-        branch = branch
-            .child(eyebrow(b.muscle.scene.unwrap()))
-            .child(controls);
+        branch = branch.child(tree::level(
+            if disclosure(g, i).is_some() { 5 } else { 4 },
+            name,
+            controls,
+        ));
     }
-    col()
-        .w_full()
-        .gap(12.)
-        .child(system_picker(b))
-        .child(branch)
-        .child(slider(
-            "bone-opacity",
-            "Bone opacity",
-            b.bone_opacity,
-            0.,
-            1.,
-            format!("{:.0}%", 100. * b.bone_opacity),
-            194.,
-            |s| s.body.bone_opacity,
-            |s, x| s.body.bone_opacity = x,
-        ))
-        .child(button("Layers ›", b.layers, |s| {
-            s.body.layers = !s.body.layers
-        }))
+    branch
 }

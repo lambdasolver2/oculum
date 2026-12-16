@@ -239,6 +239,7 @@ pub(crate) fn warm(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             h: height.ceil() as u32,
         };
         v.initial = Some(alternate_scene(s, scene, [sw, sh]));
+        retina::plan(s, &m, cx.env().scale);
         v.prefetch = Some(scene);
         v.dispatch(scene, Quality::Still);
         cx.wake_at_unix(cx.unix_ms() + 100);
