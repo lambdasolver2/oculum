@@ -481,6 +481,7 @@ pub const TOUR_STEPS: [TourStep; 11] = [
 pub const MAX_ACCOMMODATION_D: f64 = 9.5;
 
 pub struct AppState {
+    pub body: crate::body::Body,
     pub mode: Mode,
     // Atlas
     pub selected: Option<&'static str>,
@@ -489,6 +490,12 @@ pub struct AppState {
     pub system_visible: [bool; 6],
     pub hidden: Vec<&'static str>,
     pub labels: bool,
+    pub sound: bool,
+    pub dissect: bool,
+    pub show_guides: bool,
+    pub quiz: Option<usize>,
+    pub quiz_score: usize,
+    pub quiz_answer: Option<&'static str>,
     pub cutaway: f32,
     pub explode: f32,
     pub camera: CameraPreset,
@@ -605,13 +612,20 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         let mut s = Self {
+            body: crate::body::Body::new(),
             mode: Mode::Atlas,
             selected: None,
             hovered: None,
             search: TextEdit::new(""),
             system_visible: [true; 6],
             hidden: Vec::new(),
-            labels: true,
+            labels: false,
+            sound: true,
+            dissect: false,
+            show_guides: false,
+            quiz: None,
+            quiz_score: 0,
+            quiz_answer: None,
             cutaway: 0.0,
             explode: 0.0,
             camera: CameraPreset::Home,
@@ -676,7 +690,7 @@ impl AppState {
             tour_playing: false,
             tour_elapsed: 0.0,
             left_open: true,
-            right_open: true,
+            right_open: false,
             help_open: false,
             toasts: Vec::new(),
             next_toast_id: 1,
@@ -825,6 +839,9 @@ impl AppState {
         let leaving_atlas = self.mode == Mode::Atlas && mode != Mode::Atlas;
         let stop = matches!(mode, Mode::Case | Mode::Optics | Mode::Decision);
         self.mode = mode;
+        self.quiz = None;
+        self.dissect = false;
+        self.right_open = mode != Mode::Atlas || self.selected.is_some();
         if leaving_atlas {
             self.ray_tracing = false;
         }
@@ -860,10 +877,54 @@ impl AppState {
 
     pub fn select_structure(&mut self, id: Option<&'static str>) {
         // Eye structures live at the eye scale (cross-links from other tabs land here).
-        if id.is_some() {
+        if let Some(key) = id {
+            if self.sound { crate::picking::tick(); }
+            if let Some(i) = self.quiz {
+                if self.quiz_answer.is_none() {
+                    self.quiz_answer = Some(key);
+                    self.quiz_score += usize::from(key == ATLAS_QUIZ[i].0);
+                }
+                return;
+            }
+            if self.dissect {
+                self.toggle_structure_visibility(key);
+                self.hovered = None;
+                self.selected = None;
+                return;
+            }
+            self.right_open = true;
             self.micro = false;
+        } else {
+            self.isolate = false;
         }
         self.selected = id;
+    }
+
+    pub fn quiz_step(&mut self, step: usize) {
+        if step == 0 { self.quiz_score = 0; }
+        self.quiz_answer = None;
+        self.quiz = Some(step);
+        self.dissect = false;
+        self.isolate = false;
+        self.selected = None;
+        self.labels = false;
+        self.slicer_3d = false;
+        self.auto_rotate = false;
+        self.set_explode(0.0);
+        self.set_cutaway(0.0);
+        self.hidden.clear();
+        self.set_all_systems(true);
+        if let Some((_, camera, _)) = ATLAS_QUIZ.get(step) {
+            self.set_camera(*camera);
+        }
+    }
+
+    pub fn select_cell(&mut self, kind: Option<i32>) {
+        if kind.is_some() {
+            if self.sound { crate::picking::tick(); }
+            self.right_open = true;
+        }
+        self.cell_selected = kind;
     }
 
     pub fn toggle_system(&mut self, idx: usize) {
@@ -890,8 +951,13 @@ impl AppState {
     }
 
     pub fn structure_visible(&self, id: &'static str) -> bool {
+        // "visual-pathway" is an umbrella entry: its parts follow it.
+        let part = matches!(id, "optic-chiasm" | "optic-tract" | "lgn" | "optic-radiation");
         if self.isolate_active() {
-            return self.selected == Some(id);
+            return self.selected == Some(id) || (part && self.selected == Some("visual-pathway"));
+        }
+        if part && self.hidden.contains(&"visual-pathway") {
+            return false;
         }
         let st = STRUCTURES.iter().find(|s| s.id == id);
         if let Some(s) = st {
@@ -903,6 +969,9 @@ impl AppState {
     }
 
     pub fn set_camera(&mut self, preset: CameraPreset) {
+        if self.camera == CameraPreset::Cutaway && preset != CameraPreset::Cutaway {
+            self.cutaway = 0.0;
+        }
         if preset != CameraPreset::Section {
             self.last_camera_3d = preset;
         }
@@ -960,6 +1029,7 @@ impl AppState {
 
     /// Eye / Cells scale switch.
     pub fn set_micro(&mut self, on: bool) {
+        self.quiz = None;
         if self.micro == on {
             return;
         }
@@ -979,6 +1049,7 @@ impl AppState {
     /// Guided animation for a cell killer: best view (2D illustration or 3D), O2 map, then play
     /// the progression from onset to end stage with narrated stages.
     pub fn guide_cell_stress(&mut self, i: usize) {
+        self.right_open = true;
         let k = crate::cells::stress(i);
         self.cell_stress = i;
         self.cell_sev = 0.0;
@@ -1188,6 +1259,9 @@ impl AppState {
     /* ------------------------------- scenarios ------------------------------ */
 
     pub fn set_scenario(&mut self, id: ScenarioId) {
+        self.quiz = None;
+        self.right_open = true;
+        self.dissect = false;
         let sc = scenario_by_id(id);
         self.scenario_id = id;
         self.scenario_t = sc.time.default_t;
@@ -1457,3 +1531,14 @@ pub fn visible_structures(search: &str) -> Vec<&'static AnatomyStructure> {
         })
         .collect()
 }
+
+pub const ATLAS_QUIZ: &[(&str, CameraPreset, &str)] = &[
+    ("iris", CameraPreset::Anterior, "Which coloured diaphragm controls how much light enters the eye?"),
+    ("sclera", CameraPreset::Home, "Find the fibrous coat where the rectus muscles insert."),
+    ("fovea", CameraPreset::Fundus, "Find the centre of highest visual acuity."),
+    ("optic-disc", CameraPreset::Fundus, "Find the retinal landmark responsible for the physiological blind spot."),
+    ("lacrimal-gland", CameraPreset::Orbit, "Which gland supplies most of the aqueous tear film?"),
+    ("optic-chiasm", CameraPreset::Pathway, "Where do nasal retinal fibres cross?"),
+    ("lgn", CameraPreset::Pathway, "Find the thalamic relay between the optic tract and radiations."),
+    ("v1", CameraPreset::Pathway, "Where does the primary cortical visual map lie?"),
+];

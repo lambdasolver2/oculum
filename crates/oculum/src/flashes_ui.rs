@@ -228,7 +228,7 @@ fn step_card(idx: usize, label: &'static str, text: &'static str, active: bool, 
                         .center()
                         .radius(2.0)
                         .fill(if active { c } else { c.alpha(0.13) })
-                        .child(txt(format!("{}", idx + 1), 8.4, 700.0, if active { Color::WHITE } else { c })),
+                        .child(txt(format!("{}", idx + 1), 8.4, 700.0, if active { BG } else { c })),
                 )
                 .child(txt(label, 8.6, 700.0, if active { c } else { MUTED })),
         )

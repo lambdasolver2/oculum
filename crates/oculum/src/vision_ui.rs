@@ -29,7 +29,7 @@ fn seg_button(label: &'static str, active: bool, f: impl Fn(&mut AppState) + 'st
             label,
             8.8,
             600.0,
-            if active { Color::WHITE } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut AppState| f(s))
 }

@@ -493,6 +493,14 @@ pub fn project(state: &AppState, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Op
 }
 
 pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader {
+    let mut u = ShaderUniforms::new();
+    for v in params(state, aspect, draft) {
+        u = u.f32(v);
+    }
+    ElementShader::new(CELLS_WGSL).uniforms(u)
+}
+
+pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 19] {
     let cfg = cell_cfg(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let (half, qoff) = histo_fit(state);
@@ -518,9 +526,5 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
         // 18: 2D style (0 cell illustration, 1 H&E histology).
         if state.cell_histo { 1.0 } else { 0.0 },
     ];
-    let mut u = ShaderUniforms::new();
-    for v in floats {
-        u = u.f32(v);
-    }
-    ElementShader::new(CELLS_WGSL).uniforms(u)
+    floats
 }

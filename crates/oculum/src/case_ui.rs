@@ -473,7 +473,7 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                     .gap(5.0)
                     .padding(8.0)
                     .radius(2.0)
-                    .fill(Color::srgb(0xfdecec))
+                    .fill(RED.alpha(0.10))
                     .border(1.0, RED.alpha(0.30))
                     .child(txt("WHY \"JUST ANOTHER AURA\" IS NOT ENOUGH", 8.6, 700.0, RED))
                     .child(cons),
@@ -489,7 +489,7 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                 .gap(3.0)
                 .padding(8.0)
                 .radius(2.0)
-                .fill(Color::srgb(0xfdecec))
+                .fill(RED.alpha(0.10))
                 .border(1.0, RED.alpha(0.28))
                 .child(txt(r.sign, 10.6, 650.0, TEXT).w_full().wrap())
                 .child(txt(r.action, 10.0, 500.0, RED).w_full().wrap()),
@@ -598,7 +598,7 @@ fn case_right(_s: &AppState, m: &Metrics) -> El {
                 .gap(5.0)
                 .padding(9.0)
                 .radius(2.0)
-                .fill(Color::srgb(0xfdecec))
+                .fill(RED.alpha(0.10))
                 .border(1.0, RED.alpha(0.28))
                 .child(txt("URGENT RED FLAGS", 8.6, 700.0, RED))
                 .child(flags),

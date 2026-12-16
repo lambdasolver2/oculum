@@ -28,7 +28,7 @@ fn preset_btn(label: &'static str, active: bool, preset: &'static str) -> El {
             label,
             8.6,
             600.0,
-            if active { Color::WHITE } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut AppState| s.apply_optics_preset(preset))
 }

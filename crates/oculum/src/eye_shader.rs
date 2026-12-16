@@ -67,8 +67,12 @@ pub fn camera_cfg(
         CameraPreset::Cutaway => (0.78, 0.22, 50.0, [0.0, 0.0, 0.0], 0.0, 36.0),
         CameraPreset::Fundus => (0.0, 0.0, 0.0, [0.0, 0.0, 0.0], 1.0, 55.0),
         CameraPreset::OpticNerve => (2.52, 0.14, 62.0, [0.0, 0.0, -7.0], 0.0, 36.0),
-        CameraPreset::Orbit => (0.95, 0.24, 92.0, [0.0, -1.5, -9.0], 0.0, 37.0),
-        CameraPreset::Pathway => (0.34, 0.36, 132.0, [0.0, -0.5, -34.0], 2.0, 42.0),
+        // Looking down into the roof-less orbit (like a dissection plate seen from above).
+        CameraPreset::Orbit => (0.42, 0.98, 118.0, [-4.0, -1.0, -11.0], 0.0, 37.0),
+        // Both eyes and the whole pathway to the occipital poles (~16 cm), seen from above and
+        // behind like a dissection of the brain base: anterior at the top, patient's right on the
+        // right (the same orientation as the visual-field charts).
+        CameraPreset::Pathway => (std::f32::consts::PI - 0.30, 1.08, 300.0, [-31.0, 14.0, -84.0], 2.0, 34.0),
         CameraPreset::Section => (0.0, 0.0, SECTION_HALF_MM, [0.0, 0.0, -5.0], 3.0, 36.0),
     };
     let zoom = zoom.clamp(0.45, 2.6);
@@ -216,6 +220,14 @@ fn struct_index(id: &str) -> i32 {
 }
 
 pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8) -> ElementShader {
+    let mut u = ShaderUniforms::new();
+    for v in params(state, aspect, draft_kind) {
+        u = u.f32(v);
+    }
+    ElementShader::new(EYE_WGSL).uniforms(u)
+}
+
+pub fn params(state: &AppState, aspect: f32, draft_kind: u8) -> [f32; 36] {
     let draft = draft_kind > 0;
     let cfg = camera_cfg_for(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
@@ -230,7 +242,9 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8) -> ElementShade
     let mut extra: u32 = 0;
     for (idx, st) in STRUCTURES.iter().enumerate() {
         let sys_ok = state.system_visible[st.system as usize];
-        let hidden = state.hidden.contains(&st.id);
+        // The pathway parts follow their umbrella entry ("visual-pathway") as well.
+        let part = matches!(st.id, "optic-chiasm" | "optic-tract" | "lgn" | "optic-radiation");
+        let hidden = state.hidden.contains(&st.id) || (part && state.hidden.contains(&"visual-pathway"));
         let mut vis = sys_ok && !hidden;
         if state.isolate_active() {
             vis = state.selected == Some(st.id);
@@ -256,7 +270,7 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8) -> ElementShade
     let ray_eff = state.ray_tracing && !draft;
     let slicer_on = state.slicer_3d && !section;
     SECTION_PAN_Y.with(|v| v.set(if section { state.pan[1] } else { 0.0 }));
-    let floats: [f32; 35] = [
+    let floats: [f32; 36] = [
         aspect.max(0.2),
         state.shader_time,
         cfg.yaw,
@@ -304,12 +318,10 @@ pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8) -> ElementShade
         state.slice_offset,
         // 34: vertical pan of the 2D section (q-units).
         if section { state.pan[1] } else { 0.0 },
+        // 35: bony orbit context (Orbit preset only).
+        if state.camera == CameraPreset::Orbit { 1.0 } else { 0.0 },
     ];
-    let mut u = ShaderUniforms::new();
-    for v in floats {
-        u = u.f32(v);
-    }
-    ElementShader::new(EYE_WGSL).uniforms(u)
+    floats
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -435,8 +447,8 @@ pub fn anchor_for(id: &str, explode: f32) -> Option<[f32; 3]> {
         "fovea" => [0.0, 0.0, -10.9],
         "rpe" => [-5.6, -4.2, -8.7],
         "choroid" => [6.9, -3.2, -7.6],
-        "optic-disc" => [-3.9, 0.2, -9.8],
-        "optic-nerve" => [-4.5, 0.4, -17.5],
+        "optic-disc" => [-3.9, 0.5, -9.8],
+        "optic-nerve" => [-4.9, 0.9, -17.5],
         "retinal-arteries" => [4.4, 4.2, -8.2],
         "retinal-veins" => [-1.8, 5.8, -7.8],
         "central-retinal-vessels" => [-4.3, 0.4, -13.0],
@@ -444,20 +456,41 @@ pub fn anchor_for(id: &str, explode: f32) -> Option<[f32; 3]> {
         "vortex-veins" => [8.6, 8.4, -1.0],
         "episcleral-vessels" => [7.2, 5.2, 7.2],
         "extraocular-muscles" => [5.6, 10.6, -5.5],
-        "visual-pathway" => [0.5, 0.5, -40.0],
-        "v1" => [8.2, 4.2, -68.0],
-        "short-ciliary-nerves" => [-6.1, 1.5, -15.5],
+        // "visual-pathway" is the umbrella entry: its parts carry the labels.
+        "v1" => [-24.0, 22.6, -134.0],
+        "optic-chiasm" => [-31.0, 7.4, -53.0],
+        "optic-tract" => [-20.5, 9.6, -65.5],
+        "lgn" => [-9.2, 15.2, -80.0],
+        "optic-radiation" => [3.6, 12.6, -96.0],
+        "short-ciliary-nerves" => [-3.2, 2.0, -16.0],
+        "orbital-bones" => [11.2, 4.0, -9.0],
+        "lacrimal-gland" => [13.0, 10.0, -0.5],
+        "levator-palpebrae" => [-1.8, 13.4, -6.0],
+        "ophthalmic-veins" => [-8.0, 13.6, -2.5],
         _ => return None,
     };
     Some(p)
 }
 
-/// Optic-nerve axis (x, y) at depth z (matches the SDF in eye.wgsl).
+/// Optic-nerve centre line (globe -> orbit -> optic canal -> chiasm); matches OC_N0..OC_N5 in
+/// eye.wgsl.
+const NERVE_PATH: [[f32; 3]; 6] = [
+    [-4.07, 0.50, -10.6],
+    [-5.0, 0.95, -18.0],
+    [-9.2, 0.75, -25.0],
+    [-13.6, 1.2, -31.0],
+    [-18.0, 2.4, -39.0],
+    [-26.0, 5.8, -49.0],
+];
+
+/// Optic-nerve axis (x, y) at depth z (matches `oc_nerve_axis` in eye.wgsl).
 fn nerve_axis(z: f32) -> [f32; 2] {
-    let t1 = ((-10.6 - z) / 7.9).clamp(0.0, 1.0);
-    let t2 = ((-18.5 - z) / 8.5).clamp(0.0, 1.0);
-    let a = [-4.05 + (-4.55 + 4.05) * t1, 0.25 + (0.85 - 0.25) * t1];
-    [a[0] + (-4.75 - a[0]) * t2, a[1] + (0.45 - a[1]) * t2]
+    let mut a = [NERVE_PATH[0][0], NERVE_PATH[0][1]];
+    for w in NERVE_PATH.windows(2) {
+        let t = ((w[0][2] - z) / (w[0][2] - w[1][2])).clamp(0.0, 1.0);
+        a = [a[0] + (w[1][0] - a[0]) * t, a[1] + (w[1][1] - a[1]) * t];
+    }
+    a
 }
 
 /// Anchor (world point) for a structure in the current 2D slice, or None when the plane does
@@ -510,7 +543,7 @@ pub fn section_anchor(id: &str, cfg: &CamCfg) -> Option<[f32; 3]> {
                 let c = nerve_axis(d);
                 [c[0] + 1.0, c[1] + 0.6, d]
             }),
-            "optic-disc" => ((d + 10.9).abs() < 0.4).then(|| [-4.0, 0.25, d]),
+            "optic-disc" => ((d + 10.9).abs() < 0.4).then(|| [-4.0, 0.5, d]),
             "macula" => (d < -10.3 && d > -11.0).then(|| [1.4, 0.6, d]),
             "fovea" => (d < -10.8 && d > -11.05).then(|| [0.0, 0.0, d]),
             "short-ciliary-nerves" => (d > -22.0 && d < -11.0).then(|| [-7.4, 0.4, d]),
@@ -549,13 +582,13 @@ pub fn section_anchor(id: &str, cfg: &CamCfg) -> Option<[f32; 3]> {
 }
 
 /// Anchor on the retina for the fundus camera (fundus coordinates in mm, fovea at the origin,
-/// disc at (-4.10, 0.20), temporal = +X), lifted onto the retinal sphere.
+/// disc centre at (-4.07, 0.50), temporal = +X), lifted onto the retinal sphere.
 pub fn fundus_anchor(id: &str) -> Option<[f32; 3]> {
     let (x, y): (f32, f32) = match id {
         "fovea" => (0.0, 0.0),
         "macula" => (1.7, 1.2),
-        "optic-disc" => (-4.10, 0.95),
-        "central-retinal-vessels" => (-4.15, 0.25),
+        "optic-disc" => (-4.07, 1.25),
+        "central-retinal-vessels" => (-4.12, 0.55),
         "retinal-arteries" => (3.0, -2.95),
         "retinal-veins" => (5.0, 3.30),
         "retina" => (6.4, -5.2),
@@ -574,6 +607,9 @@ pub fn view_anchor(id: &str, cfg: &CamCfg, explode: f32) -> Option<[f32; 3]> {
     }
     if cfg.view_mode > 2.5 {
         section_anchor(id, cfg)
+    } else if (cfg.view_mode - 2.0).abs() < 0.5 && id == "optic-nerve" {
+        // Pathway view: label the nerve where it leaves the optic canal.
+        Some([-16.0, 3.4, -35.0])
     } else {
         anchor_for(id, explode)
     }
@@ -606,7 +642,15 @@ pub fn section_color(id: &str) -> Option<u32> {
 
 /// Anchor used for click-picking — same rules as the labels: with the 3D slicer prefer the cut
 /// face, skip structures on the removed side, and in ordinary 3D views skip anchors facing away.
+/// Structures drawn only with the bony orbit (Orbit preset).
+pub fn orbit_only(id: &str) -> bool {
+    matches!(id, "orbital-bones" | "lacrimal-gland" | "levator-palpebrae" | "ophthalmic-veins")
+}
+
 fn pick_anchor(state: &AppState, cfg: &CamCfg, id: &str) -> Option<[f32; 3]> {
+    if orbit_only(id) && state.camera != CameraPreset::Orbit {
+        return None;
+    }
     let section = cfg.view_mode > 2.5;
     let fundus = (cfg.view_mode - 1.0).abs() < 0.5;
     let pathway = (cfg.view_mode - 2.0).abs() < 0.5;

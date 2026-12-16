@@ -1,4 +1,4 @@
-//! The 6 anatomical systems and 29 eye/visual-pathway structures shown in the atlas.
+//! The 6 anatomical systems and 37 eye / orbit / visual-pathway structures shown in the atlas.
 
 /// One of the six teaching systems used to group structures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -144,7 +144,7 @@ pub const SYSTEMS: [AnatomySystem; 6] = [
 
 pub const SYSTEM_IDS: [&str; 6] = ["fibrous", "vascular", "uvea", "optical", "neural", "muscles"];
 
-pub const STRUCTURE_IDS: [&str; 29] = [
+pub const STRUCTURE_IDS: [&str; 37] = [
     "sclera",
     "cornea",
     "tear-film",
@@ -174,6 +174,14 @@ pub const STRUCTURE_IDS: [&str; 29] = [
     "visual-pathway",
     "v1",
     "short-ciliary-nerves",
+    "orbital-bones",
+    "lacrimal-gland",
+    "levator-palpebrae",
+    "ophthalmic-veins",
+    "optic-chiasm",
+    "optic-tract",
+    "lgn",
+    "optic-radiation",
 ];
 
 /// Complete atlas record for one anatomical structure.
@@ -416,18 +424,18 @@ pub const STRUCTURES: &[AnatomyStructure] = &[
     ),
     s!(
         "visual-pathway", "Visual pathway", Neural, "#d9b8a8",
-        "optic nerves → chiasm → tracts → LGN → radiations",
-        "Schematic route behind the eyes: nasal retinal fibres cross in the optic chiasm while temporal fibres stay ipsilateral; signals relay in the lateral geniculate nucleus and project through the optic radiations to primary visual cortex (V1).",
+        "optic nerves → chiasm → tracts → LGN → radiations → V1 · ~16 cm eye to occipital pole",
+        "The whole afferent route (selecting it highlights every part): nasal retinal fibres cross in the optic chiasm while temporal fibres stay ipsilateral, so each optic tract, LGN, radiation and V1 carries the OPPOSITE visual hemifield from both eyes. In the Pathway view the fibres are coloured by the hemifield they carry (amber = right field, teal = left field).",
         "Lesion location predicts field geometry: pre-chiasmal = monocular; chiasm = bitemporal; retro-chiasmal = contralateral homonymous respecting the vertical meridian. Migraine aura is cortical spreading depression over V1/associative cortex.",
         &["chiasm", "LGN", "optic radiations", "homonymous", "cortical spreading depression"],
-        &["migraine-aura", "tia", "susac"], 19, [0.0, -1.5, -34.0]
+        &["migraine-aura", "tia", "susac"], 19, [-31.0, 7.0, -53.0], false
     ),
     s!(
         "v1", "Primary visual cortex (V1)", Neural, "#d8a99b",
-        "occipital pole · calcarine sulcus",
-        "The cortex where the visual field is mapped retinotopically with huge magnification of the fovea. The upper visual field projects below the calcarine sulcus, the lower field above; each hemisphere sees the opposite hemifield.",
-        "Cortical spreading depression here produces a scintillating aura that marches across the visual field (~2–3 mm/min) and may leave a transient homonymous scotoma; occipital infarction produces a persistent homonymous hemianopia, often with macular sparing.",
-        &["occipital cortex", "retinotopy", "aura", "hemianopia"], &["migraine-aura", "tia"], 23, [0.0, 6.0, -74.0]
+        "calcarine fissure · medial occipital lobe · ~2 mm thick · ~20–30 cm² per hemisphere",
+        "Striate cortex (named after the white stria of Gennari in layer 4B) lining both banks of the calcarine fissure. The field is mapped retinotopically: the fovea at the occipital pole with huge magnification (~half of V1 serves the central 10°), the periphery anteriorly. The upper visual field maps to the lower bank (lingual gyrus), the lower field to the upper bank (cuneus); each hemisphere sees the opposite hemifield. The two eyes' inputs stay in ocular-dominance columns; only the far-temporal crescent (60–90°) of the opposite eye is monocular, at the most anterior end.",
+        "Cortical spreading depression travels ~3 mm/min across the cortex; because magnification falls with eccentricity the scintillating border speeds up in degrees per minute as it moves outward, leaving a transient homonymous scotoma that recovers behind it. Occipital infarction (posterior cerebral artery) gives a persistent, highly congruous homonymous hemianopia; macular sparing reflects the dual supply of the pole from the middle cerebral artery. A lesion of the anterior tip affects only the opposite eye's temporal crescent — a monocular-looking defect from the brain.",
+        &["occipital cortex", "retinotopy", "aura", "hemianopia", "calcarine", "striate cortex", "macular sparing"], &["migraine-aura", "tia"], 23, [-24.0, 22.6, -134.0]
     ),
     s!(
         "short-ciliary-nerves", "Short ciliary nerves", Neural, "#e6d39a",
@@ -436,6 +444,62 @@ pub const STRUCTURES: &[AnatomyStructure] = &[
         "These are the efferent limb of the pupillary light reflex and accommodation; injury causes a tonic (Adie) pupil or impaired accommodation. They are shown separately from the afferent optic nerve (CN II).",
         &["ciliary ganglion", "parasympathetic", "pupil", "accommodation", "autonomic"],
         &[], 20, [-6.2, 0.5, -17.5]
+    ),
+    s!(
+        "orbital-bones", "Bony orbit", Fibrous, "#e6dcc6",
+        "pyramid ~40 × 35 mm at the rim · ~45 mm deep · ~30 mL",
+        "Seven bones (frontal, zygomatic, maxilla, ethmoid, lacrimal, palatine, sphenoid) form a four-sided pyramid whose apex is the optic canal. The medial walls are nearly parallel; the lateral walls diverge at ~90° to each other, so the orbital axis points ~23° away from the visual axis. The roof is removed in this view, as in classic dissection plates.",
+        "The thin medial wall (lamina papyracea) and floor fracture in blunt trauma (blow-out); orbital apex lesions affect CN II, III, IV, V1 and VI together. Not involved in the patient's retinal / cortical symptoms.",
+        &["orbit", "optic canal", "lamina papyracea", "blow-out", "apex"], &[], 26, [11.2, 4.0, -9.0]
+    ),
+    s!(
+        "lacrimal-gland", "Lacrimal gland", Optical, "#e0a090",
+        "almond-shaped · ~20 × 12 × 5 mm · superotemporal",
+        "Serous gland in the lacrimal fossa of the frontal bone, split by the levator aponeurosis into orbital and palpebral lobes. It secretes the aqueous layer of the tear film; its parasympathetic supply comes from the facial nerve via the pterygopalatine ganglion, its blood from the lacrimal artery.",
+        "Inflammation (dacryoadenitis), sarcoidosis, IgG4 disease and lymphoma enlarge it (S-shaped lid); reduced secretion causes aqueous-deficient dry eye with fluctuating blur — an optical mimic, not a cause of fixed scotomas.",
+        &["tears", "dry eye", "dacryoadenitis", "tear film"], &[], 24, [13.0, 10.0, -0.5]
+    ),
+    s!(
+        "levator-palpebrae", "Levator palpebrae superioris", Muscles, "#c46a60",
+        "~40 mm muscle + ~15 mm aponeurosis · CN III",
+        "Arises at the orbital apex above the annulus of Zinn, runs forward above the superior rectus and fans into an aponeurosis that lifts the upper lid; Müller's muscle beneath it is sympathetic.",
+        "Ptosis with a dilated pupil = third-nerve palsy (compressive until proven otherwise); mild ptosis with a small pupil = Horner syndrome (sympathetic — e.g. carotid dissection, relevant to transient monocular vision loss).",
+        &["eyelid", "ptosis", "CN III", "Horner", "aponeurosis"], &[], 22, [-1.8, 13.4, -6.0]
+    ),
+    s!(
+        "ophthalmic-veins", "Ophthalmic veins", Vascular, "#5a4a8a",
+        "superior ~2–3 mm · inferior smaller · valveless",
+        "The superior ophthalmic vein runs from the angular vein at the medial canthus back above the superior rectus and leaves through the superior orbital fissure to the cavernous sinus; the inferior vein drains the floor. The vortex veins of the choroid drain into them.",
+        "Valveless connections between face, orbit and cavernous sinus explain spread of infection (cavernous sinus thrombosis) and the dilated superior ophthalmic vein of a carotid–cavernous fistula (red eye, pulsatile proptosis, raised venous pressure).",
+        &["superior ophthalmic vein", "cavernous sinus", "carotid-cavernous fistula", "venous drainage"], &[], 25, [-8.0, 13.6, -2.5]
+    ),
+    s!(
+        "optic-chiasm", "Optic chiasm", Neural, "#e3cdb8",
+        "~13 mm wide × 8 mm long × 4 mm thick · ~10 mm above the pituitary",
+        "Where the two optic nerves meet above the sella turcica. Fibres from the NASAL half of each retina (~53% of axons) cross to the opposite optic tract; temporal fibres stay on their own side. From here back, each side of the brain receives the opposite visual hemifield from both eyes, which is why every lesion behind the chiasm gives a homonymous defect.",
+        "Compression from below (pituitary macroadenoma) hits the crossing nasal fibres first: bitemporal hemianopia, often superior first; from above (craniopharyngioma) inferior first. A junctional lesion (optic nerve + chiasm) gives a central scotoma in one eye plus a superotemporal defect in the other. Chiasmal defects are heteronymous; the patient's half-field event was homonymous, so it localises behind the chiasm.",
+        &["chiasm", "decussation", "bitemporal hemianopia", "pituitary", "junctional scotoma", "heteronymous"], &[], 20, [-31.0, 7.4, -53.0]
+    ),
+    s!(
+        "optic-tract", "Optic tract", Neural, "#dcc6b0",
+        "~25–30 mm · flattened band ~5 mm wide",
+        "From the chiasm each tract winds posterolaterally around the cerebral peduncle to the lateral geniculate nucleus. It carries the opposite hemifield: the temporal fibres of the same-side eye plus the crossed nasal fibres of the other eye. About 10% of axons leave before the LGN for the pretectal nuclei (pupil light reflex) and the superior colliculus.",
+        "Tract lesions give an incongruous homonymous hemianopia, a relative afferent pupillary defect in the eye with the temporal field loss (its crossed nasal fibres are the larger share), and over months band ('bow-tie') atrophy of that eye's disc. Blood supply: anterior choroidal artery.",
+        &["optic tract", "incongruous hemianopia", "RAPD", "band atrophy", "anterior choroidal artery"], &[], 21, [-20.5, 9.6, -65.5]
+    ),
+    s!(
+        "lgn", "Lateral geniculate nucleus (LGN)", Neural, "#c9a3a0",
+        "~10 × 6 mm · 6 layers · posterior thalamus",
+        "Thalamic relay where the optic-tract axons synapse. Six layers: crossed fibres (other eye) end in layers 1, 4 and 6, uncrossed fibres in 2, 3 and 5; layers 1–2 are magnocellular (motion, contrast), 3–6 parvocellular (detail, red–green colour), with koniocellular cells (blue–yellow) between them. The two eyes stay segregated until V1, and most LGN input is actually feedback from the cortex.",
+        "Isolated lesions are rare and give sectoral homonymous defects that follow the blood supply: a horizontal wedge straddling the horizontal meridian (lateral choroidal artery) or its complement, upper and lower wedges sparing it (anterior choroidal artery). Pupil reflexes are spared because the pupillomotor fibres left the tract before the LGN.",
+        &["thalamus", "lateral geniculate", "magnocellular", "parvocellular", "sectoranopia"], &[], 21, [-9.2, 15.2, -80.0]
+    ),
+    s!(
+        "optic-radiation", "Optic radiation (Meyer's loop)", Neural, "#e0d2bf",
+        "~80–100 mm fan · LGN → calcarine banks",
+        "Geniculocalcarine fibres fan out from the LGN. Fibres from the inferior retina (superior field) first sweep forward around the temporal horn of the lateral ventricle — Meyer's loop — then turn back through the temporal lobe; fibres from the superior retina (inferior field) run straight back through the parietal lobe; macular fibres travel between them to the occipital pole. They end on the lower (lingual) and upper (cuneus) banks of the calcarine fissure.",
+        "Temporal-lobe lesions (tumour, epilepsy surgery, stroke) cut Meyer's loop: superior homonymous quadrantanopia ('pie in the sky'); parietal lesions give an inferior quadrantanopia ('pie on the floor'), often with an optokinetic asymmetry. The further back the lesion, the more congruous the defect. Supplied by the anterior choroidal, middle and posterior cerebral arteries; a demyelinating or ischaemic radiation lesion can also cause homonymous loss.",
+        &["Meyer's loop", "geniculocalcarine", "quadrantanopia", "pie in the sky", "temporal lobe", "parietal lobe"], &[], 21, [3.6, 12.6, -96.0]
     ),
 ];
 

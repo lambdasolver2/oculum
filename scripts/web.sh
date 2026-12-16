@@ -12,6 +12,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 out=apps/web/dist
 copy_page() {
   cp apps/web/index.html "$out/index.html"
+  mkdir -p "$out/anatomy"
+  cp apps/web/anatomy/*.mesh apps/web/anatomy/ATTRIBUTION.md "$out/anatomy/"
   rm -f "$out/app.d.ts" "$out/app_bg.wasm.d.ts"
   # Build id polled by the page shell: an open browser reloads itself when a new build appears.
   local gid sha

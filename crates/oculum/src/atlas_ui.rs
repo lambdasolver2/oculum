@@ -8,7 +8,7 @@ use rune::{
     Tx, WheelEvent, canvas, col, el, row, text_input,
 };
 
-use crate::eye_shader::{camera_cfg_for, eye_shader, pick_structure, project_point, section_anchor, section_color, view_anchor};
+use crate::eye_shader::{camera_cfg_for, eye_shader, project_point, section_anchor, section_color, view_anchor};
 use crate::state::{
     AppState, CameraPreset, Mode, evidence_color, pupil_radius_for_light, visible_structures,
 };
@@ -19,13 +19,14 @@ const REFINE_DELAY: std::time::Duration = std::time::Duration::from_millis(60);
 
 fn focus_preset_for(id: &str) -> CameraPreset {
     match id {
-        "retina" | "macula" | "fovea" | "rpe" | "choroid" | "optic-disc" | "retinal-arteries"
-        | "retinal-veins" | "central-retinal-vessels" | "posterior-ciliary-arteries"
-        | "vortex-veins" | "episcleral-vessels" => CameraPreset::Fundus,
-        "optic-nerve" | "visual-pathway" | "v1" | "short-ciliary-nerves" => CameraPreset::Pathway,
-        "extraocular-muscles" => CameraPreset::Orbit,
-        "cornea" | "tear-film" | "limbus" | "iris" | "pupil" | "lens" | "anterior-chamber"
-        | "aqueous" | "ciliary-body" | "zonules" => CameraPreset::Anterior,
+        "retina" | "macula" | "fovea" | "optic-disc" | "retinal-arteries"
+        | "retinal-veins" => CameraPreset::Fundus,
+        "central-retinal-vessels" | "posterior-ciliary-arteries" | "vortex-veins" => CameraPreset::OpticNerve,
+        "vitreous" | "rpe" | "choroid" | "ciliary-body" | "zonules" | "aqueous" | "anterior-chamber" => CameraPreset::Section,
+        "visual-pathway" | "v1" | "optic-chiasm" | "optic-tract" | "lgn" | "optic-radiation" => CameraPreset::Pathway,
+        "optic-nerve" | "short-ciliary-nerves" => CameraPreset::OpticNerve,
+        "extraocular-muscles" | "orbital-bones" | "lacrimal-gland" | "levator-palpebrae" | "ophthalmic-veins" => CameraPreset::Orbit,
+        "cornea" | "tear-film" | "limbus" | "iris" | "pupil" | "lens" => CameraPreset::Anterior,
         _ => CameraPreset::Home,
     }
 }
@@ -42,7 +43,7 @@ pub(crate) fn stage_btn(
         .h(21.0)
         .px(6.0)
         .center()
-        .radius(2.0)
+        .radius(11.0)
         .fill(if active { ACCENT } else { CARD })
         .border(1.0, if active { ACCENT } else { BORDER })
         .hover_fill(if active { ACCENT } else { CARD_HI })
@@ -51,7 +52,7 @@ pub(crate) fn stage_btn(
             label,
             8.8,
             600.0,
-            if active { Color::WHITE } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut AppState| on_press(s))
 }
@@ -61,7 +62,7 @@ pub(crate) fn flat_bar(content: El) -> El {
         .gap(3.0)
         .center_y()
         .padding(4.0)
-        .radius(3.0)
+        .radius(15.0)
         .fill(glass())
         .border(1.0, glass_border())
         .shadow(2.0, 10.0, Color::srgb(0x0b1119).alpha(0.24))
@@ -239,7 +240,16 @@ fn structures_list(s: &AppState) -> El {
                                 .single_line(),
                         )
                         .child(txt(st.system.short(), 7.6, 500.0, DIM))
-                        .on_press(move |s: &mut AppState| s.select_structure(Some(id))),
+                        .on_hover_change(move |s: &mut AppState, inside, _| {
+                            s.hovered = inside.then_some(id);
+                        })
+                        .on_press(move |s: &mut AppState| {
+                            s.dissect = false;
+                            s.system_visible[st.system as usize] = true;
+                            s.hidden.retain(|key| *key != id);
+                            s.select_structure(Some(id));
+                            s.set_camera(focus_preset_for(id));
+                        }),
                 ),
         );
     }
@@ -262,14 +272,14 @@ fn focus_modes(s: &AppState) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .child(block_title("FOCUS · INSIDE · BLOOD SUPPLY · NERVES"))
+        .child(block_title("SCENES"))
         .child(
             el()
                 .w_full()
                 .min_w(0.0)
                 .auto_fit_columns(92.0)
                 .gap(4.0)
-                .child(mk("ALL ANATOMY", overview, |s| {
+                .child(mk("Whole eye", overview, |s| {
                     s.system_visible = [true; 6];
                     s.hidden.clear();
                     s.isolate = false;
@@ -278,7 +288,7 @@ fn focus_modes(s: &AppState) -> El {
                     s.set_camera(CameraPreset::Home);
                     s.selected = None;
                 }))
-                .child(mk("INSIDE · CUTAWAY", guts, |s| {
+                .child(mk("Cutaway", guts, |s| {
                     s.system_visible = [true; 6];
                     s.hidden.clear();
                     s.isolate = false;
@@ -287,7 +297,7 @@ fn focus_modes(s: &AppState) -> El {
                     s.set_camera(CameraPreset::Cutaway);
                     s.selected = None;
                 }))
-                .child(mk("BLOOD SUPPLY", blood, |s| {
+                .child(mk("Blood supply", blood, |s| {
                     s.system_visible = [true, true, false, false, true, false];
                     s.hidden.clear();
                     s.isolate = false;
@@ -296,7 +306,7 @@ fn focus_modes(s: &AppState) -> El {
                     s.set_camera(CameraPreset::Cutaway);
                     s.selected = None;
                 }))
-                .child(mk("NERVES · V1", nerves, |s| {
+                .child(mk("Nerves · V1", nerves, |s| {
                     s.system_visible = [false, false, false, false, true, false];
                     s.hidden.clear();
                     s.isolate = false;
@@ -410,16 +420,58 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
     if !m.left_open {
         return panel_rail(m.left_rail_x(), 8.0, "Open anatomy browser", true);
     }
-    let body = col()
+    if let Some(i) = s.quiz {
+        let questions = crate::state::ATLAS_QUIZ;
+        let mut content = col().w_full().padding(14.0).gap(12.0)
+            .child(eyebrow(format!("Score  {} / {}", s.quiz_score, questions.len())));
+        if let Some(&(target, _, prompt)) = questions.get(i) {
+            content = content.child(block_title(format!("QUESTION {} OF {}", i+1, questions.len())))
+                .child(lead(prompt)).child(para("Choose a structure on the model.", 10.5, MUTED));
+            if let Some(answer) = s.quiz_answer {
+                let good = target == answer;
+                let st = structure(target).unwrap();
+                content = content.child(txt(if good { "Correct" } else { "Review this landmark" }, 12.0, 650.0, if good { GREEN } else { GOLD }))
+                    .child(section_title(st.name).w_full().wrap())
+                    .child(para(st.description, 10.5, PANEL_TEXT))
+                    .child(button("Continue", true, move |s| s.quiz_step(i+1)));
+            }
+        } else {
+            content = content.child(section_title("Quiz complete")).child(button("Try again", true, |s| s.quiz_step(0)));
+        }
+        content = content.child(button("Exit quiz", false, |s| s.quiz = None));
+        return flat_panel(m.left_x(), 8.0, m.left_w, m.panel_h(), "IDENTIFY", None, None,
+            col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(content));
+    }
+    let mut body = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .padding(8.0)
-        .gap(8.0)
-        .child(guided_list(s))
-        .child(rule_line())
+        .padding(12.0)
+        .gap(10.0)
         .child(search_box(s))
+        .child(row().gap(5.0).flex_wrap()
+            .child(button("Dissect", s.dissect, |s| { s.dissect = !s.dissect; s.isolate = false; }))
+            .child(button("Quiz", false, |s| s.quiz_step(0)))
+            .child(button(if s.sound { "Sound on" } else { "Muted" }, s.sound, |s| {
+                s.sound = !s.sound;
+                if s.sound { crate::picking::tick(); }
+            })));
+    if s.dissect {
+        body = body.child(para("Click a structure to remove it.", 10.5, GOLD));
+    }
+    if !s.hidden.is_empty() {
+        body = body.child(row().gap(5.0).flex_wrap()
+            .child(button(format!("Undo · {}", s.hidden.len()), false, |s| { s.hidden.pop(); }))
+            .child(button("Restore all", false, |s| { s.hidden.clear(); s.isolate = false; s.set_all_systems(true); })));
+    }
+    if !s.search.text.trim().is_empty() {
+        body = body.child(structures_list(s));
+    }
+    body = body.child(button(if s.show_guides { "− Pathologies" } else { "+ Pathologies" }, s.show_guides,
+        |s| s.show_guides = !s.show_guides));
+    if s.show_guides { body = body.child(guided_list(s)); }
+    let body = body
         .child(focus_modes(s))
         .child(rule_line())
         .child(
@@ -461,15 +513,7 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
                     visible_structures(&s.search.text).len(),
                     STRUCTURES.len()
                 )))
-                .child(structures_list(s)),
-        )
-        .child(rule_line())
-        .child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .child(block_title("PATHOPHYSIOLOGY OVERLAYS"))
-                .child(scenario_list(s, true)),
+                .child(if s.search.text.trim().is_empty() { structures_list(s) } else { el() }),
         )
         .child(note(
             "Right eye · 1 unit = 1 mm · procedural SDF anatomy. Click a structure or its 3D label to inspect it; ◉ toggles visibility.",
@@ -484,7 +528,7 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
         8.0,
         m.left_w,
         m.panel_h(),
-        "ANATOMY BROWSER",
+        "EXPLORE",
         Some(right),
         Some(true),
         body,
@@ -522,7 +566,7 @@ fn structure_card(s: &AppState) -> El {
                     .child(anatomy_fact_row("Cornea / total power", "≈ 43 D / 60 D"))
                     .child(anatomy_fact_row("Lens (relaxed)", "≈ 19 D, biconvex"))
                     .child(anatomy_fact_row("Vitreous cavity", "≈ 4 mL, ~16 mm long"))
-                    .child(anatomy_fact_row("Optic nerve", "≈ 1.5–1.7 mm Ø, ~40 mm"))
+                    .child(anatomy_fact_row("Optic nerve", "≈ 3 mm Ø, 45–50 mm"))
                     .child(anatomy_fact_row("Retinal vessels", "CRA/CRV at disc, arcades")),
             )
             .child(
@@ -560,6 +604,14 @@ fn structure_card(s: &AppState) -> El {
                 .child(col().grow(1.0).min_w(0.0).gap(2.0).child(eyebrow(sys.name)).child(section_title(st.name).wrap()))
                 .child(el().size(10.0, 10.0).mt(3.0).radius(2.0).fill(dot)),
         )
+        .child(row().gap(5.0).flex_wrap()
+            .child(button(if s.isolate { "Exit isolation" } else { "Isolate" }, s.isolate,
+                |s| { s.dissect = false; s.isolate = !s.isolate; }))
+            .child(button(if hidden { "Show" } else { "Hide" }, false, move |s| {
+                s.isolate = false;
+                s.toggle_structure_visibility(id);
+            }))
+            .child(button("Focus", false, move |s| s.set_camera(focus_preset_for(id)))))
         .child(txt(st.dimensions, 9.8, 600.0, ACCENT_INK).w_full().wrap())
         .child(lead(st.description))
         .child(
@@ -577,26 +629,6 @@ fn structure_card(s: &AppState) -> El {
     if !scenario_join.is_empty() {
         card = card.child(note(format!("Appears in · {scenario_join}"), BLUE));
     }
-    card = card.child(
-        row()
-            .w_full()
-            .gap(4.0)
-            .flex_wrap()
-            .child(button("Focus camera", false, move |s: &mut AppState| {
-                let preset = focus_preset_for(id);
-                s.set_camera(preset);
-            }))
-            .child(button(
-                if s.isolate { "Isolate ✓" } else { "Isolate" },
-                s.isolate,
-                |s: &mut AppState| s.isolate = !s.isolate,
-            ))
-            .child(button(
-                if hidden { "Show" } else { "Hide" },
-                false,
-                move |s: &mut AppState| s.toggle_structure_visibility(id),
-            )),
-    );
     card
 }
 
@@ -732,6 +764,7 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
         .padding(10.0)
         .gap(10.0);
     // Like the Cells inspector: the active pathophysiology leads; a selected structure comes first.
+    let body = body.key(format!("details-{}", s.selected.unwrap_or("guide")));
     let body = if s.selected.is_some() {
         body.child(structure_card(s)).child(rule_line()).child(scenario_card(s))
     } else {
@@ -776,7 +809,8 @@ pub(crate) fn style_switch(s: &AppState) -> El {
                 .fill(if active { ACCENT } else { CARD })
                 .hover_fill(if active { ACCENT } else { CARD_HI })
                 .press_fill(INSET)
-                .child(txt(st.label(), 8.8, 600.0, if active { Color::WHITE } else { PANEL_TEXT }))
+                .radius(11.0)
+                .child(txt(st.label(), 8.8, 600.0, if active { BG } else { PANEL_TEXT }))
                 .on_press(move |s: &mut AppState| s.style = st),
         );
     }
@@ -797,7 +831,8 @@ pub(crate) fn dim_switch(s: &AppState) -> El {
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })
             .press_fill(INSET)
-            .child(txt(label, 9.2, 700.0, if active { Color::WHITE } else { PANEL_TEXT }))
+            .radius(11.0)
+            .child(txt(label, 9.2, 700.0, if active { BG } else { PANEL_TEXT }))
             .on_press(move |s: &mut AppState| s.set_dimension_2d(to_2d))
     };
     row()
@@ -1206,13 +1241,24 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
             continue;
         }
         let always = s.selected == Some(st.id) || s.hovered == Some(st.id);
+        // The bony orbit and the orbital adnexa are only drawn in the Orbit preset.
+        if crate::eye_shader::orbit_only(st.id) && s.camera != CameraPreset::Orbit {
+            continue;
+        }
         if !section && !fundus && vascular_focus && st.system != SystemId::Vascular && st.id != "optic-nerve" && !always {
             continue;
         }
         let wanted = if section || fundus {
             true
         } else if pathway_view {
-            matches!(st.id, "visual-pathway" | "v1" | "optic-nerve" | "short-ciliary-nerves" | "retina")
+            matches!(st.id, "optic-nerve" | "optic-chiasm" | "optic-tract" | "lgn" | "optic-radiation" | "v1")
+        } else if s.camera == CameraPreset::Orbit && !s.slicer_3d {
+            // Orbit dissection: label the orbital contents rather than the front of the eye.
+            matches!(
+                st.id,
+                "orbital-bones" | "extraocular-muscles" | "levator-palpebrae" | "lacrimal-gland" | "ophthalmic-veins"
+                    | "optic-nerve" | "sclera" | "cornea"
+            )
         } else if vascular_focus {
             true
         } else {
@@ -1250,7 +1296,8 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         if !pathway_view && !section && !fundus && cap_anchor.is_none() {
             let l = (anchor[0] * anchor[0] + anchor[1] * anchor[1] + anchor[2] * anchor[2]).sqrt().max(1e-3);
             let facing = (anchor[0] * cam_dir[0] + anchor[1] * cam_dir[1] + anchor[2] * cam_dir[2]) / l;
-            let facing_min = if vascular_focus && st.system == SystemId::Vascular { -1.0 } else { 0.16 };
+            // The bony orbit surrounds the globe, so its anchor need not face the camera.
+            let facing_min = if (vascular_focus && st.system == SystemId::Vascular) || st.id == "orbital-bones" { -1.0 } else { 0.16 };
             if facing < facing_min && !always {
                 continue;
             }
@@ -1277,7 +1324,10 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     let mut right: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
     for a in anchors {
         let always = s.selected == Some(a.2.id) || s.hovered == Some(a.2.id);
-        let side = if a.0 < mid { &mut left } else { &mut right };
+        // Fundus: fovea and macula always label toward the temporal side (screen left for the
+        // right eye), so their leaders never run across the optic disc.
+        let temporal_first = fundus && matches!(a.2.id, "fovea" | "macula");
+        let side = if temporal_first || a.0 < mid { &mut left } else { &mut right };
         if side.len() < per_side || always {
             side.push(a);
         }
@@ -1350,11 +1400,11 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
             .gap(5.0)
             .radius(2.0)
             .fill(if selected {
-                Color::srgb(0xe2f2fb).alpha(0.98)
+                ACCENT_DIM
             } else if hovered {
-                Color::srgb(0xfff5e2).alpha(0.98)
+                CARD_HI
             } else {
-                Color::srgb(0xf8fafc).alpha(0.95)
+                glass()
             })
             .border(
                 1.0,
@@ -1428,7 +1478,6 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     if draft_kind == 0 && refine_pending(cx, scene_sig(s, aspect)) {
         draft_kind = 1;
     }
-    let draft = draft_kind > 0;
     let shader = eye_shader(s, aspect, draft_kind);
     let mut host = el()
         .key("atlas-host")
@@ -1476,8 +1525,17 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .h_full()
                 .fill(STAGE)
                 .shader(shader)
+                .on_pointer_move_local(|s: &mut AppState, p, tx| {
+                    if !p.pressing && !s.pointer_drag {
+                        crate::picking::request(s, tx, p.w, p.h, p.x, p.y, false);
+                    }
+                })
+                .on_hover_change(|s: &mut AppState, inside, _| {
+                    if !inside { crate::picking::leave(s); }
+                })
                 .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
                     Phase::Down => {
+                        crate::picking::leave(s);
                         s.drag_yaw = s.orbit_yaw;
                         s.drag_pitch = if s.camera == CameraPreset::Section { s.slice_offset } else { s.orbit_pitch };
                         s.drag_pan = s.pan;
@@ -1519,11 +1577,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     Phase::Up => {
                         s.pointer_drag = false;
                         if d.dx.abs() + d.dy.abs() < 5.0 && d.data < 0.5 {
-                            let a = (d.w / d.h.max(1.0)).clamp(0.35, 3.0);
-                            s.selected = pick_structure(s, a, d.w, d.h, d.x, d.y);
-                            if s.selected.is_none() {
-                                s.isolate = false;
-                            }
+                            crate::picking::request(s, tx, d.w, d.h, d.x, d.y, true);
                         } else {
                             s.mark_interaction();
                         }
@@ -1559,20 +1613,19 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         .child(el().size(5.0, 5.0).radius(1.0).fill(ACCENT))
         .child(txt(
             {
-                let fps = crate::live_fps();
-                let fps_txt = if fps > 0.5 { format!("{:.0} fps", fps) } else { "— fps".to_string() };
-                format!(
-                    "{} · {:.0}° · {:.0}% · {} · {}",
-                    s.camera.label(),
-                    s.orbit_yaw.to_degrees().rem_euclid(360.0),
-                    s.zoom * 100.0,
-                    if draft { "draft" } else { "full" },
-                    fps_txt
-                )
+                if s.quiz.is_some() {
+                    "Identify the structure".to_string()
+                } else if let Some(st) = s.hovered.and_then(structure) {
+                    format!("{}  ·  {}", st.system.short(), st.name)
+                } else if s.camera == CameraPreset::Pathway {
+                    "Amber · right field     Blue · left field".to_string()
+                } else {
+                    "Drag to rotate   ·   Scroll to zoom   ·   Click to inspect".to_string()
+                }
             },
-            8.2,
-            550.0,
-            MUTED,
+            9.6,
+            600.0,
+            if s.hovered.is_some() { GOLD } else { MUTED },
         ));
     let instruments = col()
         .absolute(m.center_x, bar_y)
@@ -1689,7 +1742,8 @@ pub(crate) fn scale_switch(s: &AppState) -> El {
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })
             .press_fill(INSET)
-            .child(txt(label, 9.2, 700.0, if active { Color::WHITE } else { PANEL_TEXT }))
+            .radius(11.0)
+            .child(txt(label, 9.2, 700.0, if active { BG } else { PANEL_TEXT }))
             .on_press(move |s: &mut AppState| s.set_micro(micro))
     };
     row().radius(2.0).border(1.0, ACCENT).child(seg("Eye", !s.micro, false)).child(seg("Cells", s.micro, true))

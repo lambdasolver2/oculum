@@ -19,6 +19,7 @@ struct CHit { d: f32, id: i32 }
 // 22 subretinal fluid boundary (unused), 23 neovessel
 
 fn u(i: u32) -> f32 { return rune_param(i); }
+var<private> tissue: i32 = -1;
 fn cz() -> i32 { return i32(min(u(0u), 0.0)); }
 
 fn c_h21(p: vec2<f32>) -> f32 {
@@ -524,6 +525,7 @@ fn c_illus(qf: vec3<f32>, pxum: f32) -> vec3<f32> {
     }
     if (found) {
         let id = h.id % 64;
+        tissue = id;
         let base = c_color(id);
         let inside = clamp(-h.d / 2.2, 0.0, 1.0);
         // Volumetric shading: brighter core, darker rim, light from the upper left.
@@ -646,6 +648,7 @@ fn c_histo(q: vec3<f32>, h: CHit, pxum: f32) -> vec3<f32> {
 }
 
 fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
+    tissue = -1;
     let aspect = max(u(0u), 0.2);
     let q2 = vec2<f32>((uv.x * 2.0 - 1.0) * aspect, 1.0 - uv.y * 2.0);
     let mode = i32(u(9u) + 0.5);
@@ -661,6 +664,11 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
         if (u(18u) > 0.5) {
             let h = c_map(q);
             col = c_histo(q, h, pxs * half);
+            if (h.d < 0.0 && h.id >= 0) {
+                tissue = h.id % 64;
+                if (tissue == i32(u(15u))) { col = mix(col, vec3<f32>(1.0, 0.77, 0.32), 0.45); }
+                if (tissue == i32(u(14u))) { col = mix(col, vec3<f32>(0.18, 0.72, 0.68), 0.4); }
+            }
         } else {
             col = c_illus(q, pxs * half);
         }
@@ -728,6 +736,7 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
     n = nl;
     let cap = hit.id >= 64;
     let id = hit.id % 64;
+    tissue = id;
     let q = c_local(hp);
     var alb = c_color(id);
     if (cap) { alb = c_cap_detail(id, q, alb * 0.95); }

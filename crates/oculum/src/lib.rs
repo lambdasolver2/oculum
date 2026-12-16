@@ -112,6 +112,11 @@ pub(crate) fn publish_shader_state(ready: bool, failed: bool) {
 }
 
 mod atlas_ui;
+mod body;
+#[cfg(target_arch="wasm32")]
+mod body_gpu;
+mod picking;
+mod pick_shader;
 mod cells;
 mod cells_ui;
 mod case_ui;
@@ -165,12 +170,12 @@ fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
         .key(format!("tab-{}", mode.id()))
         .role("tab")
         .focusable(true)
-        .h(TOPBAR_H)
+        .h(34.0)
         .px(10.0)
         .center_y()
         .gap(6.0)
-        .fill(Color::TRANSPARENT)
-        .border_sides([0.0, 0.0, 2.0, 0.0], if active { ACCENT } else { Color::TRANSPARENT })
+        .radius(17.0)
+        .fill(if active { CARD_HI } else { Color::TRANSPARENT })
         .hover_fill(CARD_HI)
         .child(txt(
             mode.label(),
@@ -229,7 +234,8 @@ fn topbar(s: &AppState, w: f32) -> El {
             .center()
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })
-            .child(txt(label, 9.0, 600.0, if active { rune::Color::WHITE } else { PANEL_TEXT }).align(rune::Align::Center))
+            .radius(11.0)
+            .child(txt(label, 9.0, 600.0, if active { BG } else { PANEL_TEXT }).align(rune::Align::Center))
             .on_press(move |s: &mut AppState| s.set_quality(q))
     };
     let quality_btn = row()
@@ -282,7 +288,8 @@ fn topbar(s: &AppState, w: f32) -> El {
         .center_y()
         .fill(PANEL)
         .border_sides([0.0, 0.0, 1.0, 0.0], BORDER)
-        .child(brand)
+        .child(brand.role("button").label("Full body atlas").on_press(|s: &mut AppState| s.body.active = true))
+        .child(button("Body", false, |s| s.body.active = true))
         .child(el().size(1.0, 20.0).fill(BORDER))
         .child(tabs)
         .child(el().grow(1.0))
@@ -673,6 +680,9 @@ fn help_modal(s: &AppState, root_w: f32, root_h: f32) -> Option<El> {
 
 fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let [w, h] = cx.layout_size("app-root").unwrap_or([1280.0, 860.0]);
+    if s.body.active {
+        return body::view(s,cx,w,h);
+    }
     let m = Metrics::compute(w, h, s.left_open, s.right_open);
     if s.mode != Mode::Atlas && !shader_settled() {
         // No 3D viewport on this tab: let the boot shell hide, but do not latch the eye shader as
@@ -719,10 +729,13 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
+    if s.body.active {
+        return body::poll(&mut s.body, tx);
+    }
     let dt = (t - s.last_clock).clamp(0.0, 0.25);
     s.last_clock = t;
     s.clock = t;
-    let mut changed = false;
+    let mut changed = picking::poll(s, tx);
     let animating = s.auto_rotate || s.scenario_playing || s.tour_playing;
     let new_time = t as f32;
     if new_time != s.shader_time {
@@ -845,7 +858,17 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() {
         return false;
     }
+    if s.body.active { return body::key(&mut s.body, &ev.key); }
     match &ev.key {
+        Key::Delete if s.mode == Mode::Atlas && !s.micro => {
+            if let Some(id) = s.selected.take() {
+                s.isolate = false;
+                if !s.hidden.contains(&id) { s.toggle_structure_visibility(id); }
+                s.hovered = None;
+                return true;
+            }
+            false
+        }
         Key::Escape => {
             if s.help_open {
                 s.help_open = false;
@@ -934,7 +957,7 @@ pub fn start() {
     };
     let app = App::new(spec);
     #[cfg(target_arch = "wasm32")]
-    let app = app.on_frame_drawn(|_rt| {
+    let app = app.cpu_first(rune::CpuFirst::Off).on_frame_drawn(|_rt| {
         perf::frame();
     });
     app.run();

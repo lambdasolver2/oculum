@@ -1568,11 +1568,18 @@ dependencies = [
 name = "oculum"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "js-sys",
  "oculum-core",
  "oculum-optics",
  "oculum-vision",
  "rune",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
 ]
 
 [[package]]

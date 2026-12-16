@@ -27,7 +27,7 @@ pub(crate) fn list_row(label: &'static str, sub: &'static str, swatch: Color, ac
         .role("button")
         .label(label)
         .focusable(true)
-        .fill(if active { Color::srgb(0xe2f2fb) } else { Color::srgb(0xffffff).alpha(0.0) })
+        .fill(if active { ACCENT_DIM } else { Color::TRANSPARENT })
         .border(1.0, if active { ACCENT } else { Color::srgb(0xffffff).alpha(0.0) })
         .hover_fill(CARD_HI)
         .child(el().size(9.0, 9.0).radius(2.0).fill(swatch).border(1.0, Color::srgb(0x1f2a36).alpha(0.3)))
@@ -55,7 +55,7 @@ fn left(s: &AppState, m: &Metrics) -> El {
     for c in CELL_TYPES {
         let kind = c.kind;
         cells = cells.child(list_row(c.name, c.layer, Color::srgb(c.color), s.cell_selected == Some(kind), move |s| {
-            s.cell_selected = if s.cell_selected == Some(kind) { None } else { Some(kind) };
+            s.select_cell((s.cell_selected != Some(kind)).then_some(kind));
         }));
     }
     let body = col()
@@ -90,12 +90,25 @@ fn right(s: &AppState, m: &Metrics) -> El {
         "end stage · cell loss / scarring"
     };
     let mut body = col()
+        .key(format!("cell-detail-{:?}", s.cell_selected))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .padding(10.0)
-        .gap(8.0)
+        .gap(8.0);
+    if let Some(c) = s.cell_selected.and_then(cell_type) {
+        body = body
+            .child(eyebrow(c.layer))
+            .child(section_title(c.name).w_full().wrap())
+            .child(para(c.role, 10.6, PANEL_TEXT))
+            .child(block_title("BLOOD / O₂ SUPPLY"))
+            .child(para(c.supply, 10.0, PANEL_TEXT))
+            .child(block_title("WHAT KILLS IT"))
+            .child(para(c.vulnerability, 10.0, PANEL_TEXT))
+            .child(rule_line());
+    }
+    body = body
         .child(txt("MECHANISM · FROM FIRST PRINCIPLES", 8.4, 650.0, ACCENT))
         .child(txt(k.name, 13.0, 650.0, TEXT).w_full().wrap())
         .child(
@@ -118,18 +131,6 @@ fn right(s: &AppState, m: &Metrics) -> El {
             9.2,
             PANEL_TEXT,
         ));
-    if let Some(c) = s.cell_selected.and_then(cell_type) {
-        body = body
-            .child(rule_line())
-            .child(txt("SELECTED CELL", 8.4, 650.0, ACCENT))
-            .child(txt(c.name, 12.0, 650.0, TEXT).w_full().wrap())
-            .child(txt(format!("Layer: {}", c.layer), 8.8, 600.0, MUTED))
-            .child(para(c.role, 9.4, PANEL_TEXT))
-            .child(txt("BLOOD / O₂ SUPPLY", 8.2, 650.0, MUTED))
-            .child(para(c.supply, 9.2, PANEL_TEXT))
-            .child(txt("WHAT KILLS IT", 8.2, 650.0, MUTED))
-            .child(para(c.vulnerability, 9.2, PANEL_TEXT));
-    }
     body = body.child(para(
         "Illustrative teaching model: cell sizes and pO2 values are typical literature values (dark-adapted primate/cat), not patient measurements.",
         8.4,
@@ -215,12 +216,12 @@ fn labels(s: &AppState, m: &Metrics, aspect: f32) -> El {
             .center_y()
             .gap(5.0)
             .radius(2.0)
-            .fill(if sel { Color::srgb(0xe2f2fb) } else { Color::srgb(0xf8fafc).alpha(0.95) })
+            .fill(if sel { ACCENT_DIM } else { glass() })
             .border(1.0, if sel { ACCENT } else { Color::srgb(0xb7c5d2) })
             .child(el().size(9.0, 9.0).radius(2.0).fill(Color::srgb(c.color)).border(1.0, Color::srgb(0x1f2a36).alpha(0.35)))
             .child(txt(c.name, 8.8, if sel { 650.0 } else { 550.0 }, if sel { ACCENT_INK } else { TEXT }))
             .on_press(move |s: &mut AppState| {
-                s.cell_selected = if s.cell_selected == Some(kind) { None } else { Some(kind) };
+                s.select_cell((s.cell_selected != Some(kind)).then_some(kind));
             })
             .on_hover_change(move |s: &mut AppState, inside: bool, tx: &mut Tx| {
                 if inside {
@@ -387,6 +388,14 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .h_full()
                 .fill(STAGE)
                 .shader(cell_shader(s, aspect, draft))
+                .on_pointer_move_local(|s: &mut AppState, p, tx| {
+                    if !p.pressing && !s.pointer_drag {
+                        crate::picking::request(s, tx, p.w, p.h, p.x, p.y, false);
+                    }
+                })
+                .on_hover_change(|s: &mut AppState, inside, _| {
+                    if !inside { crate::picking::leave(s); }
+                })
                 .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
                     Phase::Down => {
                         s.drag_yaw = s.orbit_yaw;
@@ -416,17 +425,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     Phase::Up => {
                         s.pointer_drag = false;
                         if d.dx.abs() + d.dy.abs() < 5.0 {
-                            let a = (d.w / d.h.max(1.0)).clamp(0.35, 3.0);
-                            let mut best: Option<(i32, f32)> = None;
-                            for c in CELL_TYPES {
-                                if let Some((px, py)) = project(s, a, anchor_world(c, s), d.w, d.h) {
-                                    let dd = (px - d.x).hypot(py - d.y);
-                                    if dd < 34.0 && best.is_none_or(|(_, b)| dd < b) {
-                                        best = Some((c.kind, dd));
-                                    }
-                                }
-                            }
-                            s.cell_selected = best.map(|b| b.0);
+                            crate::picking::request(s, tx, d.w, d.h, d.x, d.y, true);
                         } else {
                             s.mark_interaction();
                         }

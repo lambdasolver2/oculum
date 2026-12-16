@@ -33,7 +33,7 @@ fn tri_btn(label: &'static str, active: bool, on_press: impl Fn(&mut AppState) +
             label,
             8.4,
             600.0,
-            if active { Color::WHITE } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut AppState| on_press(s))
 }
@@ -254,7 +254,7 @@ fn lane_card(lane_idx: usize, s: &AppState, active: bool, width: Option<f32>) ->
                         .center()
                         .radius(2.0)
                         .fill(if active { c } else { c.alpha(0.14) })
-                        .child(txt(l.step, 9.4, 700.0, if active { Color::WHITE } else { c })),
+                        .child(txt(l.step, 9.4, 700.0, if active { BG } else { c })),
                 )
                 .child(txt(l.title, 10.8, 650.0, TEXT).grow(1.0).min_w(0.0).wrap())
                 .child(badge(if active { "matches" } else { "branch" }, c)),

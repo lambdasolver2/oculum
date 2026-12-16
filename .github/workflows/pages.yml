@@ -55,6 +55,9 @@ jobs:
           test -s apps/web/dist/index.html
           test -s apps/web/dist/app.js
           test -s apps/web/dist/app_bg.wasm
+          test "$(find apps/web/dist/anatomy -name '*.mesh' | wc -l)" -eq 15
+          test -s apps/web/dist/anatomy/ATTRIBUTION.md
+          for mesh in apps/web/dist/anatomy/*.mesh; do gzip -t < "$mesh"; done
           grep -q "boot-fill" apps/web/dist/index.html
           ls -lh apps/web/dist
 

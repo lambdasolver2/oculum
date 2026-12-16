@@ -1,4 +1,4 @@
-# OCULUM — Eye Atlas, Differential & Visual-Field Lab
+# OCULUM — Human Anatomy Atlas & Eye Lab
 
 > **Educational visualization, not a medical device and not a diagnosis.**
 > The case is a patient narrative used as a design brief and is referred to only as **the patient**.
@@ -12,7 +12,7 @@ OCULUM is a **fully Rust** browser app built with **[Rune](https://github.com/an
 GPU-rendered Rust UI framework used by
 [anomalyco/opencode-rune](https://github.com/anomalyco/opencode-rune/tree/dev) — compiled to
 **WebAssembly + WebGPU** and served as a static bundle. There is **no TypeScript source**, no React,
-no JavaScript UI, no Blender and no external 3D assets. Apart from loading its own static files, the
+no JavaScript UI and no runtime conversion tools. Apart from loading its own static files, the
 page makes one kind of runtime request: it polls the same-origin `version.json` so it can offer an
 update banner (no personal data is sent). Anatomy, optics, visual fields, the clinical reasoning
 library, differential decision-tree content, flash pathophysiology, pathology scenarios and the case
@@ -21,9 +21,22 @@ rasterizers; a native **Ajika** query cache accelerates scenario/optics iteratio
 
 ## What it does
 
+The default workspace is a whole-body atlas. Choose a system or open **Layers** to combine
+systems. Type a structure name or FMA identifier to isolate a mesh or anatomical group. Hover
+to identify, click to inspect, drag to rotate, right-drag to pan and scroll to zoom. **Slice view**
+clips geometry in three planes. **Eye lab** opens the procedural ophthalmology workspace.
+
+The whole-body geometry is **BodyParts3D 4.0**, © The Database Center for Life Science,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), via the web-optimised human-atlas
+distribution. See [attribution and transformations](apps/web/anatomy/ATTRIBUTION.md).
+The 2,234 meshes are grouped into 15 independently fetched layers, with 3,432 FMA concepts.
+They depict one adult male reference, not all variants or all anatomical structures.
+The [reference and coverage notes](docs/easyanat/README.md) distinguish OCULUM's tools
+from the public Easy Anat interface studied during design.
+
 | Mode | What you get |
 |---|---|
-| **Atlas — Eye scale** | Procedural 24 mm right eye drawn by one WGSL signed-distance-field ray marcher through Rune's `ElementShader` (WebGPU), in **Realistic**, **Textbook** or **Engraving** render styles, as a **3D** model (with an optional **Slicer**) or a **2D MRI-style section** with a viewer-style slice scroll bar. A guided **"What goes wrong?"** list plays each pathophysiology scenario as a progression with narration, play/replay, an episode timeline and "Adjust for anatomy" sliders. 29 structures across 6 systems: sclera, cornea, tear film, limbus, anterior chamber, aqueous, iris, pupil, lens, ciliary body, zonules, vitreous, retina, macula, fovea, RPE, choroid, optic disc, optic nerve, short ciliary nerves, retinal arteries/veins, central retinal vessels, posterior ciliary arteries, vortex veins, episcleral/conjunctival vessels, extraocular muscles, visual pathway and V1. **Focus presets** open the inside of the eye (cutaway), the blood supply and the nerves/pathway in one click. Orbit drag, **scroll / pinch / +− zoom**, click-to-inspect, 8 camera presets (incl. Fundus and Pathway), world-space cutaway, exploded anterior segment, light/pupil, accommodation and flow sliders, optional heavier ray-traced SDF mode. |
+| **Atlas — Eye scale** | Procedural 24 mm right eye and **37 structures across six systems**, including the bony orbit, lacrimal gland, levator, ophthalmic veins, chiasm, optic tract, LGN and optic radiation. Use the 3D slicer or 2D sections, choose Realistic, Textbook or Engraving, or open Pathologies for narrated scenarios. Focus presets show the cutaway, blood supply, fundus and bilateral pathway to V1. |
 | **Atlas — Cells scale** | The retina at cellular scale: rods and cones with their inner-segment mitochondria, RPE, Bruch's membrane, choriocapillaris and the three retinal capillary plexuses, bipolar/amacrine/ganglion cells and glia, in 2D and 3D, with an illustration or H&E-style histology look. An **O₂ / ROS map** shows the oxygen gradient and superoxide leak; a guided **"what kills these cells"** progression steps through each stress with narration. A "where you are" eye inset shows the light path, magnified retina and layer strip. |
 | **Vision Lab** | Per-eye perimetry-style maps (OD + OS) and a first-person scene compositor (Amsler grid, reading card, night street, Snellen chart) sharing one deterministic Rust field engine. Eye OD/OS/OU, field of view 15/30/60/90°, 9 scenarios, episode playback, aura vs TIA/stroke comparator, **aura hemifield side selector**, vasospasm affected-eye switch, central-30°/full-field metrics and positive-glow metrics. |
 | **Differential** | Interactive **visual decision tree**: three simple questions (one eye vs both eyes on the same side, timing, positive shimmer vs negative dark/grey) highlight one of three pattern lanes, then link to seven mechanistic areas — **autoimmune, blood & vascular, virus, cancer-associated antibody, bacteria, genetics, cortical & mechanical**. Each area has a visual card, mechanism explainer, examples, simple questions to ask, discriminating tests, fit with this patient's three threads and caveats. Behind it sits a clinical reasoning library of 60 conditions (incl. VZV vasculopathy, antiphospholipid syndrome, MELAS/m.3243A>G, carotid dissection/low flow, PIC/MFC and secondary MEWDS, big blind spot syndrome, syphilitic placoid chorioretinitis), 17 safe home self-checks with their pitfalls, 29 weighted history questions and a first-principles analysis of the case. |
@@ -73,7 +86,7 @@ until the app is ready. After boot the page polls the same-origin `version.json`
 
 ```
 apps/web                 thin wasm32 cdylib entry + custom light-CAD boot shell with progress bar
-crates/oculum-core       anatomy catalog (6 systems, 29 structures), dimensions, case dossier,
+crates/oculum-core       eye catalog (6 systems, 37 structures), dimensions, case dossier,
                          clinical reasoning library (conditions, home tests, questions, case
                          analysis), differential decision tree + flash-mechanism data, tests
 crates/oculum-optics     reduced-eye model + exact 2D Snell ray tracer
@@ -163,7 +176,7 @@ Persistent cache lives in `.ajika-cache/oculum-ajika/` (redb-backed, gitignored)
 
 - **37 native Rust tests** pass (`oculum-core` 16 incl. anatomy catalog, clinical library integrity,
   expert-review regression checks and differential/flash data, `oculum-optics` 7, `oculum-vision`
-  6 unit + 8 integration). They cover dimensions, 29-structure catalog/search, dossier invariants,
+  6 unit + 8 integration). They cover dimensions, 37-structure catalog/search, dossier invariants,
   library cross-references, reduced-eye optics, Snell tracing, field geometry, blind spot and its
   2025 enlargement, baseline 2014→2026 monotonic accumulation and calibration (OD **7.70%**, OS
   **2.61%** central 30° in 2026), binocular fusion, vasospasm/aura/TIA dynamics (including the

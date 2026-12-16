@@ -1,9 +1,4 @@
-//! Flat light-studio design system for OCULUM, modelled on professional CAD / simulation
-//! workspaces: white translucent flat panels, thin cool-grey rules, a single engineering blue
-//! accent, square corners, compact type and tabular readouts.
-//!
-//! The 3D/pixel viewports stay dark so the anatomy and rendered scenes keep their contrast while
-//! the surrounding chrome reads like a technical instrument rather than a neon dashboard.
+//! Charcoal atlas surfaces with warm landmarks and ivory type. Colours are linear.
 
 use rune::{Align, Color, Drag, El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
@@ -13,30 +8,30 @@ fn lin(hex: u32) -> Color {
     Color::srgb(hex)
 }
 
-// Light workspace + flat panels.
-pub const BG: Color = Color { r: 0.806952, g: 0.846873, b: 0.887923, a: 1.0 }; // #e8edf2
-pub const PANEL: Color = Color { r: 0.938686, g: 0.955973, b: 0.973445, a: 1.0 }; // #f8fafc
-pub const PANEL_HEAD: Color = Color { r: 0.854993, g: 0.871367, b: 0.887923, a: 1.0 }; // #eef0f2
-pub const CARD: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }; // #ffffff
-pub const CARD_HI: Color = Color { r: 0.791298, g: 0.896269, b: 0.964686, a: 1.0 }; // #e6f3fb
-pub const INSET: Color = Color { r: 0.887923, g: 0.913099, b: 0.938686, a: 1.0 }; // #f2f5f8
-pub const BORDER: Color = Color { r: 0.672443, g: 0.708376, b: 0.745404, a: 1.0 }; // #d6dbe0
-pub const BORDER_HI: Color = Color { r: 0.473531, g: 0.55834, b: 0.64448, a: 1.0 }; // #b7c5d2
-pub const TEXT: Color = Color { r: 0.012983, g: 0.023153, b: 0.03434, a: 1.0 }; // #1e2a34
-pub const PANEL_TEXT: Color = Color { r: 0.043735, g: 0.064803, b: 0.088656, a: 1.0 }; // #3b4854
-pub const MUTED: Color = Color { r: 0.14996, g: 0.187821, b: 0.234551, a: 1.0 }; // #6c7885
-pub const DIM: Color = Color { r: 0.313989, g: 0.371238, b: 0.434154, a: 1.0 }; // #98a4b0
-pub const ACCENT: Color = Color { r: 0.001821, g: 0.304987, b: 0.679542, a: 1.0 }; // #0696d7
-pub const ACCENT_DIM: Color = Color { r: 0.760525, g: 0.887923, b: 0.964686, a: 1.0 }; // #e2f2fb
-pub const ACCENT_INK: Color = Color { r: 0.002125, g: 0.109462, b: 0.238398, a: 1.0 }; // #075d86
-pub const GOLD: Color = Color { r: 0.376262, g: 0.127438, b: 0.005182, a: 1.0 }; // #a56410
-pub const GOLD_BG: Color = Color { r: 1.0, g: 0.913099, b: 0.760525, a: 1.0 }; // #fff5e2
-pub const WARN: Color = Color { r: 0.456411, g: 0.0865, b: 0.002732, a: 1.0 }; // #b45309
-pub const RED: Color = Color { r: 0.456411, g: 0.016807, b: 0.009134, a: 1.0 }; // #b42318
-pub const PURPLE: Color = Color { r: 0.152926, g: 0.057805, b: 0.462077, a: 1.0 }; // #6d44b5
-pub const BLUE: Color = Color { r: 0.0185, g: 0.174647, b: 0.450786, a: 1.0 }; // #2574b3
-pub const AMBER: Color = Color { r: 0.376262, g: 0.127438, b: 0.005182, a: 1.0 }; // #a56410
-pub const GREEN: Color = Color { r: 0.007499, g: 0.194618, b: 0.045186, a: 1.0 }; // #157a3c
+const fn rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
+pub const BG: Color = rgb(0.004, 0.005, 0.006);
+pub const PANEL: Color = rgb(0.011, 0.013, 0.016);
+pub const PANEL_HEAD: Color = rgb(0.016, 0.019, 0.023);
+pub const CARD: Color = rgb(0.022, 0.026, 0.032);
+pub const CARD_HI: Color = rgb(0.055, 0.061, 0.070);
+pub const INSET: Color = rgb(0.008, 0.010, 0.013);
+pub const BORDER: Color = rgb(0.046, 0.052, 0.061);
+pub const BORDER_HI: Color = rgb(0.115, 0.128, 0.14);
+pub const TEXT: Color = rgb(0.96, 0.94, 0.88);
+pub const PANEL_TEXT: Color = rgb(0.74, 0.76, 0.79);
+pub const MUTED: Color = rgb(0.46, 0.49, 0.53);
+pub const DIM: Color = rgb(0.31, 0.34, 0.38);
+pub const ACCENT: Color = rgb(0.95, 0.65, 0.18);
+pub const ACCENT_DIM: Color = rgb(0.084, 0.063, 0.029);
+pub const ACCENT_INK: Color = rgb(1.0, 0.77, 0.35);
+pub const GOLD: Color = ACCENT;
+pub const GOLD_BG: Color = ACCENT_DIM;
+pub const WARN: Color = rgb(1.0, 0.49, 0.18);
+pub const RED: Color = rgb(1.0, 0.26, 0.23);
+pub const PURPLE: Color = rgb(0.59, 0.41, 0.98);
+pub const BLUE: Color = rgb(0.25, 0.57, 0.98);
+pub const AMBER: Color = GOLD;
+pub const GREEN: Color = rgb(0.20, 0.78, 0.52);
 
 // Technical viewport colours (the 3D and raster surfaces stay dark for contrast).
 pub const STAGE: Color = Color { r: 0.004391, g: 0.006049, b: 0.010960, a: 1.0 }; // #0d1119
@@ -53,13 +48,12 @@ pub fn hexc(s: &str, fallback: Color) -> Color {
     rune::hex(s).unwrap_or(fallback)
 }
 
-/// A hairline-tinted translucent white for floating panels over the dark 3D stage.
 pub fn glass() -> Color {
-    Color::srgb(0xf8fafc).alpha(0.965)
+    PANEL.alpha(0.97)
 }
 
 pub fn glass_border() -> Color {
-    Color::srgb(0xc9d3dc).alpha(0.95)
+    BORDER
 }
 
 /* ------------------------------- typography ------------------------------- */
@@ -143,8 +137,8 @@ pub fn rule_line() -> El {
 pub fn panel_strip(title: impl Into<String>, right: Option<El>) -> El {
     let mut strip = row()
         .w_full()
-        .h(24.0)
-        .px(8.0)
+        .h(36.0)
+        .px(13.0)
         .gap(6.0)
         .center_y()
         .fill(PANEL_HEAD)
@@ -287,7 +281,7 @@ pub fn button_keyed(
         .h(24.0)
         .px(8.0)
         .center()
-        .radius(3.0)
+        .radius(12.0)
         .fill(if active { ACCENT_DIM } else { CARD })
         .border(1.0, if active { ACCENT.alpha(0.55) } else { BORDER })
         .hover_fill(if active { ACCENT_DIM } else { CARD_HI })
@@ -317,7 +311,7 @@ pub fn pill(
         .h(23.0)
         .px(8.0)
         .center()
-        .radius(3.0)
+        .radius(12.0)
         .fill(if active { ACCENT } else { CARD })
         .border(1.0, if active { ACCENT } else { BORDER })
         .hover_fill(if active { ACCENT } else { CARD_HI })
@@ -325,7 +319,7 @@ pub fn pill(
             label,
             9.4,
             600.0,
-            if active { Color::WHITE } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut crate::state::AppState| on_press(s))
 }
@@ -469,7 +463,7 @@ pub fn metric_row(label: &str, value: String, color: Color) -> El {
 
 /* ------------------------------ responsive shell --------------------------- */
 
-pub const TOPBAR_H: f32 = 38.0;
+pub const TOPBAR_H: f32 = 52.0;
 pub const FOOTER_H: f32 = 46.0;
 pub const RAIL_W: f32 = 28.0;
 
@@ -557,11 +551,11 @@ pub fn flat_panel(
         .w(w)
         .h(h)
         .min_w(0.0)
-        .radius(3.0)
+        .radius(16.0)
         .fill(glass())
         .border(1.0, glass_border())
-        .shadow(2.0, 12.0, Color::srgb(0x0b1119).alpha(0.22))
-        .clip_rounded(3.0);
+        .shadow(5.0, 22.0, BG.alpha(0.4))
+        .clip_rounded(16.0);
     let mut right = right;
     if let Some(is_left) = collapse {
         let btn = el()
