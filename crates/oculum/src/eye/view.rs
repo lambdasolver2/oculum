@@ -457,7 +457,7 @@ pub(crate) fn atlas_left(s: &AppState, m: &Metrics) -> El {
             col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(content));
     }
     let browser=crate::body::system_browser(s).child(eye_system(s,m).key("eye-system"));
-    let panel=|body|crate::body::systems_panel(s,m.w,m.h,body);
+    let panel=|body|crate::body::systems_panel(s,m.w,m.h,body,None);
     if s.micro {
         return panel(browser.child(crate::cells::view::cell_controls(s).key("cell-controls")));
     }

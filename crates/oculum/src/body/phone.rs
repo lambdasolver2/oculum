@@ -504,10 +504,11 @@ fn more() -> El {
         .child(views)
 }
 
-fn drawer_height(mode: Sheet, bottom: f32, b: &Body) -> f32 {
+fn drawer_height(mode: Sheet, bottom: f32, b: &Body, content_h: Option<f32>) -> f32 {
     match mode {
         Sheet::Systems if !b.active => bottom - TOPBAR_H - 8.,
-        Sheet::Systems if b.plane != 0 => bottom - 58.,
+        Sheet::Systems if b.plane != 0 => content_h
+            .map_or(bottom - 58., |h| (h + 44. + 12. + 2.).ceil().min(bottom - 58.)),
         Sheet::Tools => {
             236. + 44. * (usize::from(b.plane != 0) + usize::from(!b.hidden.is_empty())) as f32
         }
@@ -517,14 +518,13 @@ fn drawer_height(mode: Sheet, bottom: f32, b: &Body) -> f32 {
     }
     .min(bottom - 8.)
 }
-fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
+fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body, height: f32) -> El {
     let popup = mode == Sheet::Tools;
     let width = match mode {
         Sheet::Tools => (w - 20.).min(280.),
         Sheet::Library => (w - 16.).max(320.).min(w),
         _ => w - 16.,
     };
-    let height = drawer_height(mode, bottom, b);
     let mut panel = col()
         .key(format!("phone-panel-{mode:?}"))
         .absolute(
@@ -573,10 +573,11 @@ fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
 }
 
 pub(super) fn systems_drawer(b:&Body,w:f32,h:f32,contents:El)->El{
-    drawer(Sheet::Systems,contents,w,h-FOOTER_H-8.,b)
+    let bottom = h - FOOTER_H - 8.;
+    drawer(Sheet::Systems,contents,w,bottom,b,drawer_height(Sheet::Systems,bottom,b,None))
 }
 
-pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
+pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32, cx: &Cx<AppState>) -> El {
     let b = &s.body;
     let mode = current(b);
     let bottom = h - 56.;
@@ -613,6 +614,8 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
     };
     if let Some(content) = content {
         let popup = mode == Sheet::Tools;
+        let edge = if popup { shortcuts_y - 5. } else { bottom - 8. };
+        let height = drawer_height(mode, edge, b, cx.layout_size("system-browser").map(|s| s[1]));
         root = root
             .child(
                 el().absolute(0., 0.)
@@ -624,7 +627,7 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
                         if popup {
                             bottom
                         } else {
-                            bottom - 8. - drawer_height(mode, bottom - 8., b)
+                            edge - height
                         },
                     )
                     .fill(BG.alpha(0.12))
@@ -637,8 +640,9 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
                 mode,
                 content,
                 w,
-                if popup { shortcuts_y - 5. } else { bottom - 8. },
+                edge,
                 b,
+                height,
             ));
     }
     if matches!(mode, Sheet::None | Sheet::Tools) {
@@ -657,7 +661,7 @@ mod tests {
         show_body(&mut s);
         let mut rt = Runtime::new(
             s,
-            |s, _| view(el().size(W as f32, H as f32), s, W as f32, H as f32),
+            |s, cx| view(el().size(W as f32, H as f32), s, W as f32, H as f32, cx),
             (W as f32, H as f32),
             rune::Env::new(true, 2.),
         );

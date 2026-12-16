@@ -1431,7 +1431,7 @@ fn system_tree(b: &Body) -> El {
     )
 }
 
-pub(crate) fn systems_panel(s:&AppState,w:f32,h:f32,contents:El)->El {
+pub(crate) fn systems_panel(s:&AppState,w:f32,h:f32,contents:El,content_h:Option<f32>)->El {
     let b=&s.body;
     if w<860. {
         return phone::systems_drawer(b,w,h,contents);
@@ -1440,20 +1440,12 @@ pub(crate) fn systems_panel(s:&AppState,w:f32,h:f32,contents:El)->El {
         let height=(h-76.-FOOTER_H-8.).max(0.);
         return sheet(20.,76.-TOPBAR_H,system_width(w),height,contents).key("systems-panel");
     }
-    // Slice tools sit beside the tree, so the full left edge is available.
-    if b.plane != 0 {
-        return sheet(20., 76., system_width(w), (h - 76. - 20.).max(0.), contents)
-            .key("systems-panel");
-    }
-    let small=w<980.;
-    let default_h=if small{525.}else{445.};
-    let cap=if b.layers || b.orbit || !b.hidden.is_empty() || !b.search.text.is_empty() || s.dissect {
-        800.
-    }else if b.system==0 && b.subsection>0 {
-        if b.tree.branch.is_some(){735.}else if b.tree.scene.is_some(){632.}else{577.}
-    }else if b.system!=0 {800.}else{default_h};
-    let available=(h-if small {182.}else{102.}).max(140.);
-    sheet(20.,76.,system_width(w),available.min(cap),contents).key("systems-panel")
+    // Let wrapped rows and expanded branches determine the natural height.
+    let bottom = if b.plane == 0 && w < 980. { 106. } else { 20. };
+    let available = (h - 76. - bottom).max(0.);
+    // Include the sheet's 13px inset and 1px border on both sides.
+    let height = content_h.map_or(available, |v| (v + 28.).ceil().min(available));
+    sheet(20., 76., system_width(w), height, contents).key("systems-panel")
 }
 pub(crate) fn system_browser(s:&AppState)->El {
     let search=if s.body.active {&s.body.search}else{&s.search};
@@ -2609,7 +2601,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         root = root.child(muscles::labels(b, w, h));
     }
     if w < 860. {
-        return phone::view(root, s, w, h);
+        return phone::view(root, s, w, h, cx);
     }
     let bar = segmented()
         .key("view-switch")
@@ -2671,7 +2663,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             learning::view(b),
         ));
     } else if b.left && (!small || b.selected.is_none()) {
-        root=root.child(systems_panel(s,w,h,explore(s)));
+        let content_h = cx.layout_size("system-browser").map(|size| size[1]);
+        root = root.child(systems_panel(s, w, h, explore(s), content_h));
     } else {
         root = root.child(
             row()

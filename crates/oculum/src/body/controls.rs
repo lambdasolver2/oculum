@@ -44,7 +44,7 @@ fn system_panel_stays_anchored_across_eye_scales(){
 }
 
 #[test]
-fn slice_panel_uses_available_height_with_arteries() {
+fn slice_panel_fits_arteries_and_expands_for_layers() {
     for (width, height) in [(860., 640.), (980., 768.), (1440., 1080.)] {
         let mut rt = Runtime::new(AppState::new(), crate::view, (width, height), rune::Env::new(true, 1.));
         rt.frame(0.);
@@ -58,8 +58,20 @@ fn slice_panel_uses_available_height_with_arteries() {
         rt.frame(0.);
         let panel = rect(&rt, "systems-panel");
         assert_eq!(panel[..3], initial[..3]);
-        assert_eq!(panel[1] + panel[3], height - 20.);
+        let content = rect(&rt, "system-browser");
+        assert_eq!(panel[3], (content[3] + 28.).ceil().min(height - 96.), "content fit at {width}");
         assert!(panel[0] + panel[2] <= rect(&rt, "scene-gesture-pill")[0], "hint overlaps at {width}");
+        rt.click_by_role_in("systems-panel", "button", "Layers");
+        rt.settle_all();
+        rt.frame(0.);
+        let expanded = rect(&rt, "systems-panel");
+        assert!(expanded[3] > panel[3] || panel[3] == height - 96.);
+        assert_eq!(expanded[1] + expanded[3], height - 20.);
+        assert!(rect(&rt, "system-browser")[3] > expanded[3]);
+        rt.click_by_role_in("systems-panel", "button", "Layers");
+        rt.settle_all();
+        rt.frame(0.);
+        assert_eq!(rect(&rt, "systems-panel"), panel);
     }
 }
 
