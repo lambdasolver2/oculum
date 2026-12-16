@@ -1433,21 +1433,22 @@ fn system_tree(b: &Body) -> El {
 
 pub(crate) fn systems_panel(s:&AppState,w:f32,h:f32,contents:El)->El {
     let b=&s.body;
-    let offset=if b.active {0.}else{TOPBAR_H};
     if w<860. {
         return phone::systems_drawer(b,w,h,contents);
     }
+    if !b.active {
+        let height=(h-76.-FOOTER_H-8.).max(0.);
+        return sheet(20.,76.-TOPBAR_H,system_width(w),height,contents).key("systems-panel");
+    }
     let small=w<980.;
     let default_h=if small{525.}else{445.};
-    let cap=if !b.active {
-        default_h
-    }else if b.layers || b.orbit || !b.hidden.is_empty() || !b.search.text.is_empty() || s.dissect {
+    let cap=if b.layers || b.orbit || !b.hidden.is_empty() || !b.search.text.is_empty() || s.dissect {
         800.
     }else if b.system==0 && b.subsection>0 {
         if b.tree.branch.is_some(){735.}else if b.tree.scene.is_some(){632.}else{577.}
     }else if b.system!=0 {800.}else{default_h};
     let available=(h-if small {182.}else{102.}).max(140.);
-    sheet(20.,76.-offset,system_width(w),available.min(cap),contents).key("systems-panel")
+    sheet(20.,76.,system_width(w),available.min(cap),contents).key("systems-panel")
 }
 pub(crate) fn system_browser(s:&AppState)->El {
     let search=if s.body.active {&s.body.search}else{&s.search};

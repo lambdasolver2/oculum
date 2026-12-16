@@ -31,7 +31,13 @@ fn system_panel_stays_anchored_across_eye_scales(){
             rt.click_by_role_in("systems-panel","button",name);
             rt.settle_all();
             rt.frame(0.);
-            assert_eq!(rect(&rt,"systems-panel"),bounds,"{name} panel at {width}");
+            let panel=rect(&rt,"systems-panel");
+            assert_eq!(panel[..3],bounds[..3],"{name} anchor and width at {width}");
+            if name=="Skeleton" {
+                assert_eq!(panel,bounds);
+            } else {
+                assert_eq!(panel[1]+panel[3],height-FOOTER_H-8.,"{name} bottom at {width}");
+            }
             assert_eq!(rect(&rt,"system-search"),search,"{name} search at {width}");
         }
     }

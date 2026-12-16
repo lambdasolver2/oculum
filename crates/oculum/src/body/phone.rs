@@ -506,6 +506,7 @@ fn more() -> El {
 
 fn drawer_height(mode: Sheet, bottom: f32, b: &Body) -> f32 {
     match mode {
+        Sheet::Systems if !b.active => bottom - TOPBAR_H - 8.,
         Sheet::Tools => {
             236. + 44. * (usize::from(b.plane != 0) + usize::from(!b.hidden.is_empty())) as f32
         }
@@ -571,7 +572,7 @@ fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
 }
 
 pub(super) fn systems_drawer(b:&Body,w:f32,h:f32,contents:El)->El{
-    drawer(Sheet::Systems,contents,w,h-64.,b)
+    drawer(Sheet::Systems,contents,w,h-FOOTER_H-8.,b)
 }
 
 pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
