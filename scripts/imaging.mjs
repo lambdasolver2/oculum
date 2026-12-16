@@ -7,12 +7,13 @@ import { parseArgs } from 'node:util';
 
 const { values: opt } = parseArgs({ options: {
   ...Object.fromEntries(['url', 'out', 'width', 'height', 'timeout'].map(k => [k, { type: 'string' }])),
-  list: { type: 'boolean' }, help: { type: 'boolean' },
+  list: { type: 'boolean' }, help: { type: 'boolean' }, resume:{type:'boolean'},
 } });
 if (opt.help) {
   console.log(`node scripts/imaging.mjs [--url http://localhost:5199/] [--out .tmp/imaging]
   --width 1200 --height 840 --timeout 60000
   --list   print expected studies from the local Rust catalogs without launching
+  --resume retain matching verified captures and retry remaining studies
 Set PLAYWRIGHT_CORE and CHROME as for scripts/review.mjs.`);
   process.exit(0);
 }
@@ -49,6 +50,17 @@ if (opt.list) {
 }
 
 fs.mkdirSync(out, { recursive: true });
+if(opt.resume && fs.existsSync(file)){
+  const prior=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(prior.url!==url || prior.viewport.width!==viewport.width || prior.viewport.height!==viewport.height)
+    throw Error('Cannot reuse a different viewport or deployment');
+  for(const scene of scenes){
+    const saved=prior.scenes.find(r=>r.group===scene.group && r.index===scene.index && r.title===scene.title);
+    if(saved?.status==='passed' && saved.screenshot && fs.existsSync(path.join(out,saved.screenshot))
+       && createHash('sha256').update(fs.readFileSync(path.join(out,saved.screenshot))).digest('hex')===saved.sha256)
+      Object.assign(scene,saved);
+  }
+}
 const errors = [];
 function save() {
   const failed = scenes.filter(s => s.status === 'failed').map(s => `${s.group}/${s.index}`);
@@ -105,7 +117,7 @@ async function enter(group) {
   await button('← Explore').waitFor();
 }
 
-async function select({ group, index, title, region, projection, number }) {
+async function select({ group, index, title, region, projection, number },start) {
   if (group === 'ct' && index) {
     await click(button(/^CT · .*▾$/));
     await text('CHOOSE A CT STUDY').waitFor();
@@ -113,9 +125,18 @@ async function select({ group, index, title, region, projection, number }) {
   } else if (group === 'mri') {
     await click(title);
   } else if (group === 'xray' && index) {
-    await click(xray[index - 1].region === region ? projection : region);
+    if(start) {
+      await click(region);
+      if(xray.find(x=>x.region===region).projection!==projection) await click(projection);
+    }else await click(xray[index - 1].region === region ? projection : region);
   } else if (group === 'plates') {
-    if (!index) await click(page.getByText(new RegExp(`FIG\\. ${number}\\b`)).first());
+    if (start) {
+      await click(page.getByText(new RegExp(`FIG\\. ${plates[0].number}\\b`)).first());
+      for(let j=0;j<Math.min(index,plates.length-index);j++){
+        await click(index>plates.length/2?'←':'→');
+        await text(`${index>plates.length/2?plates.length-j:j+2} / ${plates.length}`).waitFor();
+      }
+    }
     else await click('→');
     await text(`${index + 1} / ${plates.length}`).waitFor();
     await text(title).waitFor();
@@ -187,14 +208,18 @@ async function capture(scene) {
 save();
 try {
   await open();
+  let last;
   for (const scene of scenes) {
+    if(scene.status==='passed')continue;
+    const first=!last || last.group!==scene.group || last.index!==scene.index-1;
     const { group, index, title } = scene;
     const start = Date.now();
     let png, entered = index > 0;
     try {
-      if (!index) await enter(group);
+      if (first) await enter(group);
       entered = true;
-      await select(scene);
+      await select(scene,first);
+      last=scene;
       png = await capture(scene);
       scene.status = 'passed';
     } catch (e) {

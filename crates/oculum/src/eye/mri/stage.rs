@@ -7,7 +7,7 @@ const DIRECTIONS: [&str; 3] = [
     "Anterior ←   superior ↑   → posterior",
 ];
 
-fn image(r: &Study, plane: usize, width: f32, height: f32) -> El {
+fn image(r: &Viewer, plane: usize, width: f32, height: f32) -> El {
     let [nx, ny, _] = r.volume.size(plane);
     let scale = (width / nx as f32).min(height / ny as f32);
     let (w, h) = (nx as f32 * scale, ny as f32 * scale);
@@ -75,7 +75,7 @@ fn image(r: &Study, plane: usize, width: f32, height: f32) -> El {
         .child(image)
 }
 
-fn views(r: &Study, w: f32, h: f32) -> El {
+fn views(r: &Viewer, w: f32, h: f32) -> El {
     let side = w >= 540. && w > h * 1.14;
     if (h < 260. && !side) || h < 160. {
         return image(r, r.plane, w, h);
@@ -120,7 +120,7 @@ fn views(r: &Study, w: f32, h: f32) -> El {
         .child(others)
 }
 
-pub(super) fn viewer(r: &Study, m: &Metrics) -> El {
+pub(super) fn viewer(r: &Viewer, m: &Metrics) -> El {
     let w = m.center_w;
     let plane = r.plane;
     let n = r.volume.size(plane)[2];
@@ -169,7 +169,7 @@ pub(super) fn viewer(r: &Study, m: &Metrics) -> El {
             w - 80.,
             1.,
             |s| {
-                let r = s.mri.as_ref().unwrap();
+                let r = super::viewer(s);
                 (r.slice(r.plane) + 1) as f32
             },
             |s, x| {

@@ -1,37 +1,63 @@
 //! Interleaved normalized T1 and maximum-probability label, in RAS order.
+use super::cache::Asset;
+use std::{cell::RefCell, rc::Rc};
+
 pub(super) const AXES: [[usize; 3]; 3] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]];
 pub(super) type Point = [usize; 3];
 
-pub(super) struct Volume {
+pub(crate) struct Volume {
     pub dims: Point,
-    data: &'static [u8],
+    data: Vec<u8>,
     // Per-axis histograms allow the index to follow the cursor without rescanning the volume.
     counts: [Vec<[usize; 10]>; 3],
 }
 
 impl Volume {
-    pub fn new(female: bool) -> Self {
-        let (dims, data): (Point, &[u8]) = if female {
-            (
-                [77, 95, 94],
-                include_bytes!("../../../../../apps/web/anatomy/mr-female.bin"),
+    pub fn request(female: bool) -> Rc<Asset<Self>> {
+        thread_local! {
+            static TEMPLATES: RefCell<[Option<Rc<Asset<Volume>>>; 2]> = const { RefCell::new([None, None]) };
+        }
+        TEMPLATES.with_borrow_mut(|slots| {
+            Asset::request(
+                &mut slots[female as usize],
+                #[cfg(all(target_arch = "wasm32", not(test)))]
+                if female {
+                    "anatomy/mr-female.bin"
+                } else {
+                    "anatomy/mr-male.bin"
+                },
+                #[cfg(any(not(target_arch = "wasm32"), test))]
+                if female {
+                    include_bytes!("../../../../../apps/web/anatomy/mr-female.bin")
+                } else {
+                    include_bytes!("../../../../../apps/web/anatomy/mr-male.bin")
+                },
+                move |data| Self::decode(female, data),
             )
-        } else {
-            (
-                [61, 70, 68],
-                include_bytes!("../../../../../apps/web/anatomy/mr-male.bin"),
-            )
-        };
+        })
+    }
+
+    fn decode(female: bool, data: Vec<u8>) -> Option<Self> {
+        let dims = if female { [77, 95, 94] } else { [61, 70, 68] };
+        if data.len() != 2 * dims.iter().product::<usize>() {
+            return None;
+        }
         let mut counts = dims.map(|n| vec![[0; 10]; n]);
         for (i, pair) in data.chunks_exact(2).enumerate() {
             let id = pair[1] as usize;
+            if id >= super::TISSUES.len() {
+                return None;
+            }
             if id != 0 {
                 counts[0][i / (dims[1] * dims[2])][id] += 1;
                 counts[1][i / dims[2] % dims[1]][id] += 1;
                 counts[2][i % dims[2]][id] += 1;
             }
         }
-        Self { dims, data, counts }
+        if (1..super::TISSUES.len()).any(|id| counts[0].iter().all(|row| row[id] == 0)) {
+            return None;
+        }
+        Some(Self { dims, data, counts })
     }
 
     pub fn sample(&self, [x, y, z]: Point) -> (u8, usize) {
@@ -106,7 +132,7 @@ mod tests {
     #[test]
     fn both_templates_have_nine_reachable_labels_in_all_views() {
         for female in [false, true] {
-            let v = Volume::new(female);
+            let v = Volume::request(female).ready().unwrap();
             assert_eq!(v.data.len(), 2 * v.dims.iter().product::<usize>());
             for id in 1..=9 {
                 for plane in 0..3 {

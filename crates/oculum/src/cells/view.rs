@@ -623,11 +623,14 @@ fn raster_budget(s: &AppState, cx: &Cx<AppState>, draft: bool, active: bool) -> 
 fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let (aspect, bar_y) = fit_stage(s, m);
     let narrow = m.center_w < 640.;
-    let status = cx.shader_status(&super::shader_spec());
-    let active = s.cell_playing || s.pointer_drag || s.auto_rotate || s.interact_until > 0.0;
+    let active = (s.cell_playing && !two_d(s)) || s.pointer_drag || s.auto_rotate || s.interact_until > 0.0;
     let draft = active
-        || crate::eye::view::refine_pending(cx, crate::eye::view::scene_sig(s, aspect));
-    let budget = raster_budget(s, cx, draft, active && status.is_ready());
+        || (!two_d(s) && crate::eye::view::refine_pending(cx, crate::eye::view::scene_sig(s, aspect)));
+    let budget = raster_budget(s, cx, draft, active);
+    #[cfg(target_arch="wasm32")]
+    let (surface,status)=crate::eye::tiles::retina::surface(s,cx,m.w,m.main_h,aspect,draft,budget);
+    #[cfg(not(target_arch="wasm32"))]
+    let (surface,status)=(crate::eye::raster_layer(cell_shader(s,aspect,draft),m.w,m.main_h,budget),cx.shader_status(&super::shader_spec()));
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -675,12 +678,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .w_full()
                 .h_full()
                 .fill(STAGE)
-                .child(crate::eye::raster_layer(
-                    cell_shader(s, aspect, draft),
-                    m.w,
-                    m.main_h,
-                    budget,
-                ))
+                .child(surface)
                 .on_pointer_move_local(|s: &mut AppState, p, tx| {
                     if !p.pressing && !s.pointer_drag {
                         crate::picking::request(s, tx, p.w, p.h, p.x, p.y, false);
@@ -868,11 +866,20 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         );
     }
     if loading {
-        host = host.child(el().absolute(m.center_x, 70.0).w(m.center_w).h(40.0).center().child(txt(
+        let tick=(cx.unix_ms()/80) as usize;
+        let mut shape=Shape::new();
+        for i in 0..12 {
+            let a=i as f32*std::f32::consts::TAU/12.;
+            let fade=((i+12-tick%12)%12) as f32/12.;
+            shape=shape.rounded_rect([14.+12.*a.cos(),14.+12.*a.sin(),4.,4.],2.,GOLD.alpha(1.-0.85*fade));
+        }
+        host = host.child(col().absolute(m.center_x, (bar_y*0.5).max(102.)).w(m.center_w).gap(8.).center()
+            .child(if status==ShaderStatus::Pending {canvas(shape).size(32.,32.)}else{el()})
+            .child(txt(
             if status == ShaderStatus::Failed {
                 "Cellular shader could not start in this browser"
             } else {
-                "Preparing the cellular view (first time only)…"
+                if two_d(s){"Loading 2D retinal cells…"}else{"Loading 3D retinal cells…"}
             },
             10.0,
             600.0,

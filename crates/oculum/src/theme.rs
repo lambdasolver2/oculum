@@ -269,7 +269,7 @@ pub fn section_header(num: &'static str, title: &'static str) -> El {
 
 /* -------------------------------- controls -------------------------------- */
 
-/// Compact toolbar button. `active` gives the blue selected state.
+/// Compact control using the same ivory selection as the body toolbar.
 pub fn button(
     label: impl Into<String>,
     active: bool,
@@ -287,19 +287,19 @@ pub fn button_keyed(
     let mut b = el()
         .role("button")
         .focusable(true)
-        .h(24.0)
+        .h(28.0)
         .px(8.0)
         .center()
-        .radius(12.0)
-        .fill(if active { ACCENT_DIM } else { CARD })
-        .border(1.0, if active { ACCENT.alpha(0.55) } else { BORDER })
-        .hover_fill(if active { ACCENT_DIM } else { CARD_HI })
-        .press_fill(INSET)
+        .radius(14.0)
+        .fill(if active { TEXT } else { CARD })
+        .border(1.0, if active { TEXT } else { BORDER })
+        .hover_fill(if active { TEXT } else { CARD_HI })
+        .press_fill(if active { GOLD }else{INSET})
         .child(txt(
             label,
-            9.8,
+            10.4,
             600.0,
-            if active { ACCENT_INK } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut crate::state::AppState| on_press(s));
     if let Some(k) = key {
@@ -342,9 +342,9 @@ pub fn icon_button(
     el()
         .role("button")
         .focusable(true)
-        .size(23.0, 23.0)
+        .size(28.0, 28.0)
         .center()
-        .radius(3.0)
+        .radius(14.0)
         .fill(if active { ACCENT_DIM } else { CARD })
         .border(1.0, if active { ACCENT.alpha(0.55) } else { BORDER })
         .hover_fill(CARD_HI)
@@ -376,9 +376,9 @@ pub fn stepped_slider(
     get: fn(&crate::state::AppState) -> f32,
     set: fn(&mut crate::state::AppState, f32),
 ) -> El {
-    const KNOB: f32 = 11.0;
-    const BAR: f32 = 3.0;
-    const H: f32 = 18.0;
+    const KNOB: f32 = 16.0;
+    const BAR: f32 = 5.0;
+    const H: f32 = 24.0;
     let width = width.max(48.0);
     let travel = (width - KNOB).max(1.0);
     let u = ((value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
@@ -393,9 +393,11 @@ pub fn stepped_slider(
         .a11y_value(display.clone())
         .focusable(true)
         .size(width, H)
-        .on_step(move |s: &mut crate::state::AppState, steps: i32, _| {
+        .on_step(move |s: &mut crate::state::AppState, steps: i32, tx| {
             let cur = get(s);
             set(s, (cur + steps as f32 * step).clamp(min, max));
+            if !s.body.active {s.mark_slider();}
+            tx.instant();
         })
         .on_set_value(move |s: &mut crate::state::AppState, v: f64, _| {
             set(s, (v as f32).clamp(min, max));
@@ -404,15 +406,16 @@ pub fn stepped_slider(
             Phase::Down => {
                 d.data = get(s);
                 if !d.press_mods().shift { set(s, to_value(d.x)); }
+                tx.instant();
                 // Live slider: 3D renders a lite (fewer steps, no supersampling) frame while the
                 // knob moves; full quality returns ~150 ms after it stops.
-                s.mark_slider();
+                if !s.body.active {s.mark_slider();}
                 tx.wake_after(std::time::Duration::from_millis(60));
             }
             Phase::Move => {
                 let v=if d.press_mods().shift { d.data + d.dx*step } else { to_value(d.x) };
                 set(s, v.clamp(min,max));
-                s.mark_slider();
+                if !s.body.active {s.mark_slider();}
                 tx.instant();
                 tx.wake_after(std::time::Duration::from_millis(60));
             }
@@ -420,7 +423,8 @@ pub fn stepped_slider(
                 if d.cancelled() {
                     set(s, d.data);
                 }
-                s.mark_slider();
+                if !s.body.active {s.mark_slider();}
+                tx.instant();
                 tx.wake_after(std::time::Duration::from_millis(60));
             }
         })
@@ -429,26 +433,26 @@ pub fn stepped_slider(
                 .key("track")
                 .size(width, BAR)
                 .absolute(0.0, (H - BAR) / 2.0)
-                .radius(1.5)
-                .fill(Color::srgb(0x697483)),
+                .radius(BAR*0.5)
+                .fill(BORDER_HI),
         )
         .child(
             el()
                 .key("fill")
                 .size(KNOB / 2.0 + u * travel, BAR)
                 .absolute(0.0, (H - BAR) / 2.0)
-                .radius(1.5)
-                .fill(ACCENT),
+                .radius(BAR*0.5)
+                .fill(Color::srgb(0xd0bb92)),
         )
         .child(
             el()
                 .key("knob")
                 .size(KNOB, KNOB)
                 .absolute(u * travel, (H - KNOB) / 2.0)
-                .radius(5.5)
-                .fill(Color::WHITE)
-                .border(1.5, ACCENT)
-                .shadow(0.0, 2.0, Color::srgb(0x1e2a34).alpha(0.22)),
+                .radius(KNOB*0.5)
+                .fill(Color::srgb(0xecd4a1))
+                .border(1.25, BG)
+                .shadow(0.0, 2.0, BG.alpha(0.50)),
         );
     col()
         .key(key)
@@ -460,8 +464,8 @@ pub fn stepped_slider(
                 .w(width)
                 .justify_between()
                 .center_y()
-                .child(txt(label, 9.4, 500.0, MUTED))
-                .child(txt(display, 9.4, 650.0, TEXT).align(Align::End)),
+                .child(txt(label, 10.2, 550.0, PANEL_TEXT).min_w(0.).grow(1.).wrap())
+                .child(txt(display, 10.2, 650.0, ACCENT_INK).align(Align::End)),
         )
         .child(track)
 }

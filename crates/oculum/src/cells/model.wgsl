@@ -860,9 +860,7 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
     return col+c_ros(q,id);
 }
 
-@fragment
-fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
-    let px = fwidth(in.uv);
+fn cell_pixel(uv:vec2f,px:vec2f)->vec3f {
     var acc = vec3<f32>(0.0);
     // One sample in motion / Performance, two in Balanced, four for Cinematic sections.
     var ns = select(2, 1, u(13u) < 0.5);
@@ -872,7 +870,11 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         if (ns == 4) {
             off = select(select(select(vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), i == 2), vec2<f32>(-0.375, 0.125), i == 1), vec2<f32>(0.125, 0.375), i == 0);
         }
-        acc += c_render(in.uv + off * px, px.y * 2.0);
+        acc += c_render(uv + off * px, px.y * 2.0);
     }
-    return rune_from_srgb(vec4<f32>(acc / f32(ns), 1.0));
+    return acc / f32(ns);
+}
+@fragment
+fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
+    return rune_from_srgb(vec4f(cell_pixel(in.uv,fwidth(in.uv)),1.));
 }

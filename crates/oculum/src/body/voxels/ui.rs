@@ -2,11 +2,11 @@ use super::*;
 use crate::theme::*;
 use rune::{Color, Drag, Phase, ScrollSpec, Tx, WheelEvent, col, el, row};
 
-fn edit(s: &mut AppState) -> &mut Voxels {
-    &mut s.body.voxels
+fn edit(s: &mut AppState) -> &mut Viewer {
+    s.body.voxels.edit().expect("loaded voxel viewer")
 }
 
-impl Voxels {
+impl Viewer {
     fn zoom(&mut self, amount: f32, at: [f32; 2]) {
         let next = (self.camera.zoom * amount).clamp(0.5, 6.);
         for (pan, p) in self.camera.pan.iter_mut().zip(at) {
@@ -28,7 +28,7 @@ impl Voxels {
     }
 }
 
-fn stage(v: &Voxels, w: f32, h: f32) -> El {
+fn stage(v: &Viewer, w: f32, h: f32) -> El {
     v.frame.borrow_mut().paint(v, w, h);
     el().key("vox-volume")
         .size(w, h)
@@ -44,8 +44,8 @@ fn stage(v: &Voxels, w: f32, h: f32) -> El {
             }
         })
         .on_hover_change(|s: &mut AppState, inside, _| {
-            if !inside {
-                edit(s).hover = 0
+            if !inside && let Some(v) = s.body.voxels.edit() {
+                v.hover = 0
             }
         })
         .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
@@ -102,11 +102,23 @@ fn stage(v: &Voxels, w: f32, h: f32) -> El {
         })
 }
 
-fn panel(v: &Voxels, w: f32, h: f32) -> El {
+fn models(model: usize) -> El {
     let mut models = row().gap(5.).flex_wrap();
     for (i, (name, _)) in MODELS.iter().enumerate() {
-        models = models.child(button(*name, i == v.model, move |s| edit(s).load(i)));
+        models = models.child(button(*name, i == model, move |s| {
+            if i == model {
+                if let Some(v) = s.body.voxels.edit() {
+                    v.restore();
+                }
+            } else {
+                s.body.voxels.load(i);
+            }
+        }));
     }
+    models
+}
+
+fn panel(v: &Viewer, w: f32, h: f32) -> El {
     let mut tools = row().gap(5.).flex_wrap();
     for (t, title) in [
         (Tool::Explore, "Inspect"),
@@ -131,7 +143,7 @@ fn panel(v: &Voxels, w: f32, h: f32) -> El {
             stick_bottom: false,
         })
         .child(eyebrow("VOXEL EXPLORER"))
-        .child(models)
+        .child(models(v.model))
         .child(rule_line())
         .child(tools);
     if v.selected != 0 && v.tool == Tool::Explore {
@@ -210,7 +222,14 @@ fn panel(v: &Voxels, w: f32, h: f32) -> El {
                 format!("{} / {}", v.slice + 1, n),
                 w - 32.,
                 1.,
-                |s| s.body.voxels.slice as f32,
+                |s| {
+                    s.body
+                        .voxels
+                        .viewer
+                        .get()
+                        .and_then(Option::as_ref)
+                        .map_or(0., |v| v.slice as f32)
+                },
                 |s, x| {
                     let v = edit(s);
                     let slice = x.round() as usize;
@@ -255,10 +274,7 @@ fn panel(v: &Voxels, w: f32, h: f32) -> El {
                 v.enabled = 0;
                 v.rebuild();
             }))
-            .child(button("Restore", false, |s| {
-                let v = edit(s);
-                v.load(v.model);
-            })),
+            .child(button("Restore", false, |s| edit(s).restore())),
     );
     let mut layers = row().gap(6.).flex_wrap();
     for (i, &(name, color)) in GROUPS.iter().enumerate() {
@@ -290,14 +306,33 @@ fn panel(v: &Voxels, w: f32, h: f32) -> El {
     ))
 }
 
-pub(in crate::body) fn view(s: &AppState, _cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
-    let v = &s.body.voxels;
+pub(in crate::body) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
+    let explorer = &s.body.voxels;
+    let index = explorer.model;
+    let model = MODELS[index].0;
+    let exit = button("← Explore", false, |s| s.body.voxels = Default::default());
+    let Some(Some(v)) = explorer.viewer.get() else {
+        let mut status = col()
+            .size(w, h)
+            .fill(STAGE)
+            .padding(14.)
+            .gap(12.)
+            .child(exit);
+        if explorer.viewer.get().is_none() {
+            cx.wake_at_unix(cx.unix_ms() + 100);
+            status = status.child(txt(format!("Loading {model}…"), 13., 600., TEXT));
+        } else {
+            status = status
+                .child(txt(format!("Could not load {model}."), 13., 600., TEXT))
+                .child(button("Retry", true, move |s| s.body.voxels.load(index)));
+        }
+        return status.child(models(index));
+    };
     let narrow = w < 680.;
     let pw = if narrow { w } else { 264. };
     let ph = if narrow { (h * 0.4).min(300.) } else { h };
     let sw = if narrow { w } else { w - pw };
     let sh = if narrow { h - ph } else { h };
-    let (model, bytes) = MODELS[v.model];
     let id = if v.hover != 0 { v.hover } else { v.selected };
     let caption = if id != 0 {
         catalog().parts[id as usize - 1].name.clone()
@@ -317,10 +352,8 @@ pub(in crate::body) fn view(s: &AppState, _cx: &mut Cx<AppState>, w: f32, h: f32
         .px(10.)
         .center_y()
         .justify_between()
-        .child(button("← Explore", false, |s| {
-            *edit(s) = Default::default()
-        }))
-        .child(txt(format!("{model} · {} mm", bytes[3]), 11., 650., TEXT))
+        .child(exit)
+        .child(txt(format!("{model} · {} mm", v.data[3]), 11., 650., TEXT))
         .child(
             row()
                 .gap(4.)

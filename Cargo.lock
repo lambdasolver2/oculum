@@ -1552,6 +1552,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "js-sys",
+ "lz4_flex",
  "oculum-core",
  "oculum-optics",
  "oculum-vision",

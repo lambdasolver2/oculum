@@ -5,14 +5,11 @@ use crate::theme::*;
 use collection::{FILMS, Film};
 use rune::{El, LiveText, ScrollSpec, Tx, col, el, row};
 use std::{
-    borrow::Cow,
     cell::{Cell, OnceCell},
     rc::Rc,
 };
 
-const W: usize = 1080;
 const H: usize = 876;
-const FILM: &[u8; W * H] = include_bytes!("../../../../apps/web/anatomy/radiograph/chest.gray");
 
 // Coordinates in the exported film, measured from its upper left.
 const POINTS: &[(&str, f32, f32, &str)] = &[
@@ -83,7 +80,7 @@ impl Default for Radiograph {
     fn default() -> Self {
         Self {
             active: false,
-            frame: Frame::load(&FILMS[0]),
+            frame: Frame::new(&FILMS[0]),
             reveal: false,
             selected: 0,
         }
@@ -94,7 +91,8 @@ impl Default for Radiograph {
 // newer projection. Pixels and LiveText wake Rune directly on completion.
 struct Frame {
     film: &'static Film,
-    samples: OnceCell<Cow<'static, [u8]>>,
+    started: Cell<bool>,
+    samples: OnceCell<Vec<u8>>,
     image: Pixels,
     status: LiveText,
     level: Cell<i32>,
@@ -102,44 +100,47 @@ struct Frame {
 }
 
 impl Frame {
-    fn load(film: &'static Film) -> Rc<Self> {
-        let frame = Rc::new(Self {
+    fn new(film: &'static Film) -> Rc<Self> {
+        Rc::new(Self {
             film,
+            started: Cell::new(false),
             samples: OnceCell::new(),
             image: Pixels::new(),
             status: LiveText::new("Loading film…"),
             level: Cell::new(128),
             contrast: Cell::new(100),
-        });
-        if film.file == "chest" {
-            let _ = frame.samples.set(Cow::Borrowed(FILM));
-        } else {
-            #[cfg(target_arch = "wasm32")]
-            {
-                let target = Rc::downgrade(&frame);
-                wasm_bindgen_futures::spawn_local(async move {
-                    let result = fetch(film.file).await.ok();
-                    if let Some(frame) = target.upgrade() {
-                        frame.finish(result);
-                    }
-                });
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            frame.finish(
-                std::fs::read(format!(
-                    "{}/../../apps/web/anatomy/radiograph/{}.gray",
-                    env!("CARGO_MANIFEST_DIR"),
-                    film.file
-                ))
-                .ok(),
-            );
+        })
+    }
+
+    fn load(self: &Rc<Self>) {
+        if self.started.replace(true) {
+            return;
         }
-        frame
+        let film = self.film;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let target = Rc::downgrade(self);
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = fetch(film.file).await.ok();
+                if let Some(frame) = target.upgrade() {
+                    frame.finish(result);
+                }
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.finish(
+            std::fs::read(format!(
+                "{}/../../apps/web/anatomy/radiograph/{}.gray",
+                env!("CARGO_MANIFEST_DIR"),
+                film.file
+            ))
+            .ok(),
+        );
     }
 
     fn finish(&self, bytes: Option<Vec<u8>>) {
         if let Some(data) = bytes.filter(|v| v.len() == self.film.width * self.film.height) {
-            let _ = self.samples.set(Cow::Owned(data));
+            let _ = self.samples.set(data);
             self.refresh();
         } else {
             self.status.set("Unavailable · reselect view to retry");
@@ -182,10 +183,8 @@ async fn fetch(file: &str) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
 
 impl Radiograph {
     fn select(&mut self, film: &'static Film) {
-        self.frame = Frame::load(film);
-        if film.file == "chest" {
-            self.frame.refresh();
-        }
+        self.frame = Frame::new(film);
+        self.frame.load();
         self.selected = 0;
         self.reveal = false;
     }
@@ -377,7 +376,9 @@ mod tests {
 
     fn exercise<const W: usize, const H: usize>() {
         let mut state = AppState::new();
+        assert!(!state.body.radiograph.frame.started.get());
         open(&mut state);
+        assert_eq!(state.body.radiograph.frame.image.size(), (1080, 876));
         let mut rt = Runtime::new(
             state,
             |s, _| view(s, W as f32, H as f32),
@@ -432,7 +433,7 @@ pub(super) fn open(s: &mut AppState) {
     b.question = None;
     b.phone = Default::default();
     b.radiograph.active = true;
-    b.radiograph.frame.refresh();
+    b.radiograph.frame.load();
 }
 
 pub(super) fn view(s: &AppState, w: f32, h: f32) -> El {

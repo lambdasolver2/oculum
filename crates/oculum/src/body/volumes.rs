@@ -45,11 +45,17 @@ async fn download(
         return Err("Unexpected CT response".into());
     }
     let bytes = compressed.to_vec();
+    let expected = study.size.iter().product::<usize>();
+    // The original abdomen study is stored as raw voxels.
+    if study.file == STUDIES[0].file {
+        return (bytes.len() == expected)
+            .then_some(bytes)
+            .ok_or_else(|| "Unexpected CT size".into());
+    }
     // Pin the zlib trailer to this study; the decoder validates it against the output.
     if !bytes.ends_with(&study.adler.to_be_bytes()) {
         return Err("Wrong study".into());
     }
-    let expected = study.size.iter().product::<usize>();
     let mut data = Vec::with_capacity(expected + 1);
     let mut decoder = flate2::read::ZlibDecoder::new(bytes.as_slice());
     (&mut decoder)
@@ -62,10 +68,7 @@ async fn download(
     Ok(data)
 }
 
-const SIZE: [usize; 3] = STUDIES[0].size;
 const DEFAULT_CURSOR: [usize; 3] = [112, 100, 98];
-const DATA: &[u8; SIZE[0] * SIZE[1] * SIZE[2]] =
-    include_bytes!("../../../../apps/web/anatomy/volumes/abdomen.bin");
 // Screen horizontal, screen vertical, slice axis, in radiological convention.
 const AXES: [[usize; 3]; 3] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]];
 const PLANES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
@@ -93,7 +96,7 @@ pub(super) struct Volumes {
     pub active: bool,
     study: &'static Study,
     picking: bool,
-    download: Rc<Download>,
+    download: Option<Rc<Download>>,
     rendered: Cell<bool>,
     images: [Pixels; 3],
     cursor: [usize; 3],
@@ -109,7 +112,7 @@ impl Default for Volumes {
             active: false,
             study: &STUDIES[0],
             picking: false,
-            download: Rc::default(),
+            download: None,
             rendered: Cell::new(false),
             images: std::array::from_fn(|_| Pixels::new()),
             cursor: DEFAULT_CURSOR,
@@ -123,16 +126,17 @@ impl Default for Volumes {
 
 impl Volumes {
     fn data(&self) -> Option<&[u8]> {
-        if self.study.file == STUDIES[0].file {
-            Some(DATA)
-        } else {
-            self.download.get()?.as_deref().ok()
-        }
+        self.download.as_ref()?.get()?.as_deref().ok()
     }
 
     fn select(&mut self, study: &'static Study) {
         self.picking = false;
-        if study.file == self.study.file && !matches!(self.download.get(), Some(Err(_))) {
+        if study.file == self.study.file
+            && self
+                .download
+                .as_ref()
+                .is_some_and(|d| !matches!(d.get(), Some(Err(_))))
+        {
             return;
         }
         self.study = study;
@@ -146,13 +150,10 @@ impl Volumes {
         };
         self.rendered.set(false);
         // Only this selection owns its result. Late responses cannot replace a newer study.
-        self.download = Rc::default();
-        if self.data().is_some() {
-            return;
-        }
+        let download_slot = self.download.insert(Rc::default());
         #[cfg(target_arch = "wasm32")]
         {
-            let slot = Rc::downgrade(&self.download);
+            let slot = Rc::downgrade(download_slot);
             wasm_bindgen_futures::spawn_local(async move {
                 let result = download(study, &slot).await.map_err(|_| ());
                 if let Some(slot) = slot.upgrade() {
@@ -161,7 +162,16 @@ impl Volumes {
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = self.download.set(Err(()));
+        {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/web/anatomy/volumes")
+                .join(study.file);
+            let data = std::fs::read(path)
+                .ok()
+                .filter(|data| data.len() == study.size.iter().product::<usize>())
+                .ok_or(());
+            let _ = download_slot.set(data);
+        }
     }
 
     fn refresh(&self) {
@@ -322,8 +332,7 @@ pub(super) fn open(s: &mut AppState) {
     b.question = None;
     b.phone = Default::default();
     b.volumes.active = true;
-    b.volumes.picking = false;
-    b.volumes.refresh();
+    b.volumes.select(b.volumes.study);
 }
 
 pub(super) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
@@ -371,11 +380,7 @@ pub(super) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             .child(eyebrow("CHOOSE A CT STUDY"));
         for study in STUDIES {
             let current = study.file == v.study.file;
-            let detail = if study.file == STUDIES[0].file {
-                "Built in".to_string()
-            } else {
-                format!("{:.1} MB", study.bytes as f32 / 1e6)
-            };
+            let detail = format!("{:.1} MB", study.bytes as f32 / 1e6);
             list = list.child(
                 row()
                     .w(width)
@@ -404,7 +409,7 @@ pub(super) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     let Some(data) = v.data() else {
         let study = v.study;
         let mut status = col().absolute(0., 52.).size(w, h - 52.).center().gap(10.);
-        if v.download.get().is_none() {
+        if v.download.as_ref().and_then(|d| d.get()).is_none() {
             cx.wake_at_unix(cx.unix_ms() + 100);
             status = status.child(txt(format!("Loading {}…", study.title), 13., 600., TEXT));
         } else {
@@ -412,9 +417,12 @@ pub(super) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 .child(txt("Could not load this study.", 13., 600., TEXT))
                 .child(chip("Retry", true, move |s| s.body.volumes.select(study)));
         }
-        return root.child(status.child(chip("Open built-in CT", false, |s| {
-            s.body.volumes.select(&STUDIES[0])
-        })));
+        if study.file != STUDIES[0].file {
+            status = status.child(chip("Open abdomen CT", false, |s| {
+                s.body.volumes.select(&STUDIES[0])
+            }));
+        }
+        return root.child(status);
     };
     if !v.rendered.get() {
         v.refresh();
@@ -507,7 +515,9 @@ fn ct_catalog_matches_assets_and_landmarks() {
         let bytes = std::fs::read(dir.join(study.file)).unwrap();
         assert_eq!(bytes.len(), study.bytes, "{}", study.file);
         assert!(bytes.len() < 20_000_000);
-        if index != 0 {
+        if index == 0 {
+            assert_eq!(bytes.len(), study.size.iter().product::<usize>());
+        } else {
             total += bytes.len();
             assert!(
                 bytes.ends_with(&study.adler.to_be_bytes()),

@@ -67,6 +67,11 @@ jobs:
           test "$(find apps/web/dist/anatomy/volumes -name '*.ctz' | wc -l)" -eq 12
           test "$(find apps/web/dist/anatomy/archive -name '*.idx' | wc -l)" -eq 48
           test "$(find apps/web/dist/anatomy/radiograph -name '*.gray' | wc -l)" -eq 11
+          test "$(find apps/web/dist/anatomy/voxels -name '*.vox' | wc -l)" -eq 6
+          test -s apps/web/dist/anatomy/volumes/abdomen.bin
+          test -s apps/web/dist/anatomy/mr-male.bin
+          test -s apps/web/dist/anatomy/mr-female.bin
+          test "$(find apps/web/dist/anatomy/scans -name '*.bin' | wc -l)" -eq 3
           test "$(find apps/web/dist/anatomy -name '*.mesh' | wc -l)" -eq 36
           test -s apps/web/dist/anatomy/ATTRIBUTION.md
           for mesh in apps/web/dist/anatomy/{,detail/,extras/}*.mesh; do gzip -t < "$mesh"; done

@@ -68,6 +68,10 @@ outline!(
 );
 outline!(UP, "M6 15L12 9L18 15");
 outline!(DOWN, "M6 9L12 15L18 9");
+
+pub(super) fn chevron(up: bool) -> El {
+    icon(if up { &UP } else { &DOWN }, 18.).color(TEXT)
+}
 outline!(LIST, "M4 6H5M4 12H5M4 18H5M9 6H21M9 12H21M9 18H21");
 outline!(SEARCH, "M10 3A7 7 0 1 0 10 17A7 7 0 1 0 10 3M15 15L21 21");
 outline!(CUT, "M3 21L6 14L18 2L22 6L10 18ZM6 14L10 18M14 21H22");
@@ -193,24 +197,14 @@ fn tab(
         )
 }
 
-fn segment(
-    name: &'static str,
-    active: bool,
-    plane: bool,
-    action: impl Fn(&mut AppState) + 'static,
-) -> El {
-    let (tint, padding, size) = if plane {
-        (GOLD, 13., 10.8)
-    } else {
-        (TEXT, 8., 9.8)
-    };
+fn segment(name: &'static str, active: bool, action: impl Fn(&mut AppState) + 'static) -> El {
     target(name, action).child(
         el().h(36.)
-            .px(padding)
+            .px(8.)
             .center()
             .radius(18.)
-            .fill(if active { tint } else { Color::TRANSPARENT })
-            .child(txt(name, size, 600., if active { BG } else { MUTED })),
+            .fill(if active { TEXT } else { Color::TRANSPARENT })
+            .child(txt(name, 9.8, 600., if active { BG } else { MUTED })),
     )
 }
 
@@ -224,8 +218,8 @@ fn header(s: &AppState) -> El {
         .child(
             target("Home", |s| {
                 show_body(s);
+                slice::set(&mut s.body, 0);
                 s.body.load_system(0);
-                s.body.plane = 0;
             })
             .w(44.)
             .child(icon(&BONE, 19.).color(TEXT)),
@@ -237,8 +231,8 @@ fn header(s: &AppState) -> El {
                 .radius(23.)
                 .fill(PANEL_HEAD)
                 .border(1., BORDER)
-                .child(segment("3D view", !slice, false, |s| s.body.plane = 0))
-                .child(segment("Slice view", slice, false, |s| {
+                .child(segment("3D view", !slice, |s| slice::set(&mut s.body, 0)))
+                .child(segment("Slice view", slice, |s| {
                     if s.body.plane == 0 {
                         slice::set(&mut s.body, 2);
                     }
@@ -336,128 +330,6 @@ fn scene_controls(b: &Body, w: f32) -> El {
 fn add_to_scene(s: &mut AppState) {
     open(s, Sheet::Systems);
     s.body.adding = true;
-}
-
-fn slice_controls(root: El, b: &Body, w: f32, bottom: f32) -> El {
-    let mut planes = row().px(5.).radius(23.).fill(PANEL_HEAD).border(1., BORDER);
-    for (i, name) in [(2, "Axial"), (3, "Coronal"), (1, "Sagittal")] {
-        planes = planes.child(segment(name, b.plane.abs() == i, true, move |s| {
-            slice::set(&mut s.body, i);
-        }));
-    }
-    let root = root.child(
-        row()
-            .key("phone-planes")
-            .absolute(0., 58.)
-            .w_full()
-            .justify_center()
-            .child(planes),
-    );
-    let len = bottom - 108.;
-    if len < 140. {
-        return root;
-    }
-    let axis = b.plane.unsigned_abs() as usize - 1;
-    let mut lo = f32::INFINITY;
-    let mut hi = f32::NEG_INFINITY;
-    for id in b.visible() {
-        let bounds = &catalog().parts[id].bounds;
-        lo = lo.min(((bounds[0][axis] - b.pivot[axis]) * 1000.).floor());
-        hi = hi.max(((bounds[1][axis] - b.pivot[axis]) * 1000.).ceil());
-    }
-    if hi <= lo {
-        (lo, hi) = (-1., 1.);
-    }
-    let cut = b.cut.clamp(lo, hi);
-    let travel = len - 132.;
-    let y = travel * ((hi - cut) / (hi - lo));
-    let mut slider = el()
-        .absolute(4., 46.)
-        .size(48., travel + 40.)
-        .role("slider")
-        .focusable(true)
-        .label("Slice position")
-        .range_value(cut as f64, lo as f64, hi as f64)
-        .range_step(0.1)
-        .on_step(move |s: &mut AppState, n, _| slice::step(&mut s.body, 0.1 * n as f32))
-        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
-            if matches!(d.phase, Phase::Down) {
-                d.data = s.body.cut;
-            }
-            if d.cancelled() {
-                s.body.cut = d.data;
-                return;
-            }
-            let value = hi - (hi - lo) * ((d.y - 20.) / travel).clamp(0., 1.);
-            s.body.cut = (value * 10.).round() * 0.1;
-            tx.instant();
-        });
-    for i in 0..=10 {
-        slider = slider.child(
-            el().absolute(13., 20. + travel * i as f32 / 10.)
-                .size(22., 1.)
-                .fill(BORDER_HI),
-        );
-    }
-    slider = slider
-        .child(
-            el().absolute(20., 20.)
-                .size(8., travel)
-                .radius(4.)
-                .fill(BORDER),
-        )
-        .child(
-            el().absolute(20., 20. + y)
-                .size(8., travel - y)
-                .radius(4.)
-                .fill(GOLD.alpha(0.36)),
-        )
-        .child(
-            el().absolute(4., y)
-                .size(40., 40.)
-                .radius(20.)
-                .fill(GOLD)
-                .border(3., BG),
-        );
-    let mut rail = el()
-        .key("phone-rail")
-        .absolute(w - 62., 108.)
-        .size(56., len)
-        .radius(28.)
-        .fill(PANEL.alpha(0.94))
-        .border(1., BORDER)
-        .child(slider);
-    for (label, glyph, top, step) in [
-        ("Raise slice", &UP, 2., 1.),
-        ("Lower slice", &DOWN, len - 46., -1.),
-    ] {
-        rail = rail.child(
-            target(label, move |s| slice::step(&mut s.body, step))
-                .absolute(6., top)
-                .w(44.)
-                .fill(CARD)
-                .child(icon(glyph, 18.).color(TEXT)),
-        );
-    }
-    let label = if axis == 1 && !b.orbit {
-        format!("{:.1} cm from the floor", b.pivot[1] * 100. + cut * 0.1)
-    } else {
-        format!("{cut:+.1} mm")
-    };
-    root.child(rail).child(
-        row()
-            .key("phone-readout")
-            .absolute(w - 232., 158. + y)
-            .w(170.)
-            .justify_end()
-            .child(
-                txt(label, 10.4, 650., TEXT)
-                    .padding(8.)
-                    .radius(8.)
-                    .fill(PANEL)
-                    .border(1., GOLD.alpha(0.4)),
-            ),
-    )
 }
 
 fn shortcuts(s: &AppState, w: f32, y: f32, tools: bool) -> El {
@@ -563,7 +435,7 @@ fn tools(s: &AppState) -> El {
         }));
     if s.body.plane != 0 {
         menu = menu.child(item("Flip slice", &SCAN, |s| {
-            s.body.plane *= -1;
+            slice::flip(&mut s.body);
             dismiss(s);
         }));
     }
@@ -690,7 +562,7 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
         .size(w, h)
         .child(header(s));
     if b.plane != 0 {
-        controls = slice_controls(controls, b, w, shortcuts_y - 8.);
+        controls = controls.child(slice::controls(b, w, h, 0.));
     } else if b.system != 0 || b.only.is_some() || b.orbit {
         controls = controls.child(scene_controls(b, w));
     }
@@ -781,17 +653,35 @@ mod tests {
             assert_eq!(rt.state.body.system, 1);
             tap(&mut rt, "Structures");
             tap(&mut rt, "Close drawer");
+            let camera = (rt.state.body.angles, rt.state.body.half, rt.state.body.pan);
             tap(&mut rt, "Slice view");
             assert_eq!(rt.state.body.plane, 2);
+            let axial = rt.state.body.cut;
+            tap(&mut rt, "Previous slice");
+            assert_eq!(rt.state.body.cut, axial - 3.);
+            tap(&mut rt, "Coronal");
+            let b=&rt.state.body;
+            let (front,back)=b.visible().iter().fold((f32::NEG_INFINITY,f32::INFINITY),|(hi,lo),&id|{
+                let bounds=catalog().parts[id].bounds;
+                (hi.max(bounds[1][2]),lo.min(bounds[0][2]))
+            });
+            let posterior_mm=(front+back)*500.-(b.pivot[2]*1000.+b.cut);
+            assert!((posterior_mm-25.).abs()<=0.5);
+            tap(&mut rt, "Axial");
+            assert_eq!(rt.state.body.cut, axial - 3.);
             tap(&mut rt, "Sagittal");
-            assert_eq!(rt.state.body.plane, 1);
+            assert_eq!(rt.state.body.plane, -1);
             let cut = rt.state.body.cut;
-            tap(&mut rt, "Raise slice");
-            assert!(rt.state.body.cut > cut);
+            tap(&mut rt, "Next slice");
+            assert_eq!(rt.state.body.cut, cut + 3.);
             tap(&mut rt, "Scene tools");
             tap(&mut rt, "Flip slice");
-            assert_eq!(rt.state.body.plane, -1);
+            assert_eq!(rt.state.body.plane, 1);
             tap(&mut rt, "3D view");
+            assert_eq!(
+                (rt.state.body.angles, rt.state.body.half, rt.state.body.pan),
+                camera
+            );
             tap(&mut rt, "Compare");
             assert_eq!(current(&rt.state.body), Sheet::Compare);
             tap(&mut rt, "Other");

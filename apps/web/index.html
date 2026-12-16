@@ -264,7 +264,7 @@
           }
           // Shader compilation has no progress callback; ease toward 97% over ~15 s.
           const p = 72 + Math.round(25 * (1 - Math.exp(-elapsed / 6000)));
-          setProgress(Math.min(97, p), 'Preparing the 3D atlas…', 'SHADER');
+          setProgress(Math.min(97, p), 'Loading the skeleton…', 'SKELETON');
         }
         requestAnimationFrame(tick);
       };

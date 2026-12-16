@@ -30,6 +30,7 @@ pub struct Frame {
     pub ids: Vec<u8>,
     pub key: u64,
 }
+#[derive(Clone)]
 pub struct Job {
     pub key: u64,
     pub width: u32,
@@ -62,8 +63,22 @@ pub fn submit(job: Job) {
     });
 }
 fn finish(frame: Result<Frame, String>) {
-    FRAME.set(Some(frame));
     BUSY.set(false);
+    if let Ok(ref f) = frame {
+        if super::film::capture(f) {
+            return;
+        }
+    }
+    FRAME.set(Some(frame));
+}
+pub(super) fn idle() -> bool {
+    !BUSY.get()
+        && FRAME.with(|f| {
+            let v = f.take();
+            let idle = v.is_none();
+            f.set(v);
+            idle
+        })
 }
 async fn prepare(job: &Job) -> Result<(), String> {
     if GPU.with_borrow(Option::is_none) {
@@ -229,7 +244,7 @@ impl Studio {
             usage,
         })
     }
-    fn draw(&self, job: Job) {
+    fn draw(&self, mut job: Job) {
         let Job {
             width, height, key, ..
         } = job;
@@ -266,6 +281,19 @@ impl Studio {
                 .collect::<Vec<_>>(),
             BufferUsages::UNIFORM,
         );
+        // Mark only meshes straddling a static section. A visible backface
+        // alone can also mean an open mesh. Use a spare pose bit in the GPU
+        // copy, leaving both the catalogue ID and the opacity table intact.
+        let plane = job.view[8] as i32;
+        if plane != 0 && job.view[16] == 0.0 {
+            let axis = plane.unsigned_abs() as usize - 1;
+            let cut = job.view[7];
+            for (paint, part) in job.colors[1..].iter_mut().zip(&catalog().parts) {
+                if *paint != 0 && part.bounds[0][axis] < cut && cut < part.bounds[1][axis] {
+                    *paint |= 0x4000_0000;
+                }
+            }
+        }
         let colors = self.upload(
             &job.colors
                 .iter()

@@ -81,7 +81,7 @@ impl Frame {
         (*self.hits.get(index)? as usize).checked_sub(1)
     }
 
-    pub(super) fn paint(&mut self, v: &super::Voxels, w: f32, h: f32) {
+    pub(super) fn paint(&mut self, v: &super::Viewer, w: f32, h: f32) {
         let factor = (900. / w.max(h)).min(1.5);
         let [w, h] = [w, h].map(|n| (n * factor).round().max(1.) as usize);
         let cam = v.camera;

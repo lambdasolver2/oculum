@@ -2,7 +2,7 @@
 const prefix = 'oculum-static-' + self.registration.scope + '-';
 const cacheName = prefix + '__BUILD_ID__';
 const root = new URL(self.registration.scope);
-const anatomy = /^anatomy\/(?:(?:(?:detail|extras)\/)?[\w-]+\.mesh|archive\/[\w-]+\.idx|radiograph\/[\w-]+\.gray|volumes\/[\w-]+\.ctz)$/;
+const anatomy = /^anatomy\/(?:(?:(?:detail|extras)\/)?[\w-]+\.mesh|archive\/[\w-]+\.idx|radiograph\/[\w-]+\.gray|volumes\/[\w-]+\.(?:ctz|bin)|scans\/[\w-]+\.bin|mr-(?:male|female)\.bin|voxels\/[\w-]+\.vox)$/;
 const shell = /^(?:\.\/|index\.html|(?:app|render)\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js)$/;
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting());
@@ -29,7 +29,19 @@ self.addEventListener('fetch', event => {
         return new Response(null, {status:400});
       const key = new URL(path,root).href;
       const cache = await caches.open(cacheName);
-      if (!(await cache.match(key))) await cache.add(key);
+      if (!(await cache.match(key))) {
+        for(let attempt=0;attempt<3;attempt++){
+          try {
+            const response=await fetch(key,{priority:'low',cache:attempt?'reload':'default'});
+            if (!response.ok) return new Response(null,{status:response.status});
+            await cache.put(key,response);
+            break;
+          } catch(error) {
+            if(error.name==='QuotaExceededError') return new Response(null,{status:507});
+            if(attempt===2) throw error;
+          }
+        }
+      }
       return new Response(null,{status:204, headers:{'Cache-Control':'no-store'}});
     })().catch(() => new Response(null, {status:503})));
     return;

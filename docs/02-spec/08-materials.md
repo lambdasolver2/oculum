@@ -51,3 +51,24 @@ workflow pins Binaryen by checksum. These optimize the CPU/WebAssembly portion.
 The GPU driver compiles WGSL separately, so a speed build alone cannot
 remove first-use shader latency. Keep `scripts/web.sh dev` for iteration and
 `scripts/web.sh build` to compare with the size-oriented build.
+
+## What gets cached?
+
+The skeleton is the only mesh layer required to reveal the initial workspace.
+After the entrance movement, the service worker caches more files at low priority.
+MRI, CT, voxel and radiograph samples are fetched separately from the executable;
+only the studies a user opens are decoded into viewer memory.
+
+The eye worker prepares colour and tissue-ID planes for the initial globe
+and section, then warms the cell renderer. If a browser cannot start a module
+worker, the window uses the same WebGPU implementation. The 2D cell display
+keeps its spatial resolution during blood flow. Moving the camera may still
+select a lower-cost draft.
+
+**Detailed replay** is only used for body movements. It caches the current
+camera and movement at up to 1.5 million pixels per frame. A film has 48–97
+samples before any memory reduction. Each stores the losslessly compressed
+RGBA frame and its matching picking plane. The cache reduces temporal
+sampling first if it exceeds the budget, then falls back to live rendering
+if needed. Changing playback speed reuses the same frames. Rotating, resizing
+or changing the visible set invalidates the film.

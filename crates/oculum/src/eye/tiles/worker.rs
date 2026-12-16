@@ -15,7 +15,7 @@ thread_local! {
     static DISABLED: Cell<bool> = const { Cell::new(false) };
     static INITIALIZED: Cell<bool> = const { Cell::new(false) };
     static OPENED: Cell<f64> = const { Cell::new(0.) };
-    static PENDING: [Cell<Option<Frame>>;2] = const { [const { Cell::new(None) };2] };
+    static PENDING: [Cell<Option<Frame>>;LANES] = const { [const { Cell::new(None) };LANES] };
     static IN_WORKER: Cell<bool> = const { Cell::new(false) };
     static CANCELLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -196,6 +196,7 @@ pub fn eye_job(values: Vec<f32>) {
     let quality = match values[38] as u8 {
         0 => Quality::Preview,
         1 => Quality::Moving,
+        3 => Quality::Cells,
         _ => Quality::Still,
     };
     if quality == Quality::Still {

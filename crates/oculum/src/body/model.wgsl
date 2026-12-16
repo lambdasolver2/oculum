@@ -9,6 +9,7 @@ struct View {
 @group(0) @binding(0) var<uniform> camera: View;
 @group(0) @binding(1) var<storage, read> parts: array<u32>;
 const GHOST = 0x80000000u;
+const SECTION = 0x40000000u;
 // Separate depth ranges keep all opaque anatomy in front of regional
 // context, while retaining nearest-surface depth testing within each range.
 const DEPTH_CENTRE = 0.25;
@@ -131,7 +132,7 @@ fn pose(src:vec3f,segment:u32)->vec3f{
     return p;
 }
 @vertex fn model(@location(0) point: vec3f, @location(1) normal: vec4f, @location(2) id: u32) -> Vertex {
-    let segment=(parts[id]>>24u)&0x7fu;
+    let segment=(parts[id]>>24u)&0x3fu;
     let ghost=(parts[id]&GHOST)!=0u;
     let posed=pose(point,segment);
     let v = rotate(posed-camera.centre.xyz);
@@ -180,7 +181,17 @@ struct GBuffer {
     @location(0) normal: vec4f,
     @location(1) id: u32,
 }
-@fragment fn geometry(v: Vertex) -> GBuffer {
+fn section_normal() -> vec3f {
+    var axis=vec3f(0.0);
+    axis[i32(abs(camera.options.x))-1]=sign(camera.options.x);
+    return rotate(axis);
+}
+// Outside the diamond of valid octahedral normals. Keep the ID attachment
+// untouched: picking and depth tests still use the nearest retained triangle.
+fn section_pixel(tissue:vec4f) -> bool {
+    return all(tissue.xy==vec2f(1.0));
+}
+@fragment fn geometry(v: Vertex, @builtin(front_facing) front: bool) -> GBuffer {
     // Project after interpolation so a broad muscle fans continuously across
     // triangles. Soften convergence near the virtual attachment.
     let radius2=dot(v.fibre.xyz,v.fibre.xyz);
@@ -210,6 +221,11 @@ struct GBuffer {
     if (opacity < 1.0) {
         let screen = fract(52.982 * fract(dot(floor(v.pos.xy), vec2f(0.06711,0.005838))));
         if (screen >= opacity) {discard;}
+    }
+    // On a closed surface the first hit after cutting is an exit iff the
+    // ray entered the retained half-space inside that mesh.
+    if (!front && (parts[v.id]&SECTION)!=0u && section_normal().z>0.001) {
+        return GBuffer(vec4f(1.0,1.0,0.0,0.0),v.id);
     }
     var fibre=0.5;
     if (camera.options.w==0.0 && fibrous(paint)) {
@@ -258,7 +274,10 @@ fn decode_normal(encoded:vec2f)->vec3f {
     let depth = textureLoad(depths,px,0);
     if (depth>=0.5) {return vec2f(1.0);}
     let size = vec2f(textureDimensions(depths));
-    let n=decode_normal(textureLoad(normals,px,0).xy);
+    let tissue=textureLoad(normals,px,0);
+    // The exit surface depth is not the depth of the planar cut.
+    if (section_pixel(tissue)) {return vec2f(1.0);}
+    let n=decode_normal(tissue.xy);
     let scale = 2.0*camera.centre.w/size.y;
     // Contact shadows: sample the visible hemisphere in an expanding spiral.
     var occlusion = 0.0;
@@ -306,6 +325,68 @@ fn filter_contacts(px:vec2i,depth:f32,n:vec3f,scale:f32)->vec2f {
     }
     return max(vec2f(0.26,0.18),sum/weights);
 }
+fn section_edge(px:vec2i,id:u32,radius:f32,n:vec3f)->f32 {
+    let size=vec2i(textureDimensions(ids));
+    var hits=0.0;
+    var ray=vec2f(1,0);
+    for(var i=0;i<8;i++){
+        // Project a circle on the plane to an ellipse on screen.
+        let slope=n.xy*vec2f(1,-1);
+        let delta=ray-slope*(dot(slope,ray)/(1.0+n.z));
+        let tap=px+vec2i(round(delta*radius));
+        if(all(tap>=vec2i(0)) && all(tap<size)){
+            if(textureLoad(ids,tap,0).x!=id || !section_pixel(textureLoad(normals,tap,0))){
+                hits+=1.0;
+            }
+        }
+        ray=vec2f(ray.x-ray.y,ray.x+ray.y)*0.70710678;
+    }
+    return saturate(hits*0.36);
+}
+fn section_color(px:vec2i,id:u32,uv:vec2f,scale:f32,base:vec3f)->vec3f {
+    let n=section_normal();
+    let xy=(uv*vec2f(1,-1)-camera.pan.xy)*camera.centre.w*vec2f(camera.angles.z,1);
+    let axis=i32(abs(camera.options.x))-1;
+    let distance=(camera.angles.w-camera.centre[axis])*sign(camera.options.x);
+    let z=(distance-dot(xy,n.xy))/n.z;
+    let basis=mat3x3f(rotate(vec3f(1,0,0)),rotate(vec3f(0,1,0)),rotate(vec3f(0,0,1)));
+    let world=camera.centre.xyz+vec3f(xy,z)*basis;
+    let outline=section_edge(px,id,1.35,n);
+    var color=base;
+    if(camera.options.w==0.0){
+        // Illustrative material sampled on the plane, not measured interiors.
+        let variation=marble(world*145.0)-0.5;
+        if((parts[id]&0xffffffu)==0xf4deb5u){
+            var cortex=outline;
+            if(scale<0.001){
+                cortex=mix(outline,section_edge(px,id,0.0016/scale,n),
+                           1.0-smoothstep(0.0007,0.001,scale));
+            }
+            let detail=1.0-smoothstep(0.00022,0.0011,scale/n.z);
+            var lattice=0.0;
+            if(detail>0.0){
+                let fine=marble(world*1860.0)-0.5;
+                let field=marble(world*940.0)+0.38*fine;
+                lattice=detail*(0.59-smoothstep(0.01,0.16,abs(field-0.5))+0.55*fine);
+            }
+            let core=vec3f(0.88,0.75,0.57)+vec3f(0.12,0.16,0.18)*variation
+                     +vec3f(0.22,0.28,0.27)*lattice;
+            color=mix(core,vec3f(0.99,0.93,0.79),cortex);
+        }else{
+            color=base*(0.93+0.19*variation);
+        }
+        color*=0.84+0.19*max(0.0,dot(n,KEY));
+    }else if(camera.options.w==2.0){
+        color=vec3f(0.98,0.94,0.84);
+    }
+    return color*(1.0-0.79*outline);
+}
+fn highlight(id:u32,color:vec3f,edge:f32)->vec4f {
+    var result=color;
+    if (id == u32(camera.options.z)) { result = mix(result,vec3f(1.0,0.71,0.21),0.48+0.3*edge); }
+    if (id == u32(camera.options.y)) { result += vec3f(0.21,0.17,0.09)+0.12*edge; }
+    return vec4f(result,1.0);
+}
 @fragment fn studio(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let px = vec2i(pos.xy);
     let size = vec2f(textureDimensions(ids));
@@ -320,14 +401,17 @@ fn filter_contacts(px:vec2i,depth:f32,n:vec3f,scale:f32)->vec2f {
         let contact = exp(-dot(shadow_uv, shadow_uv))*max(0.0,cos(camera.angles.y));
         return vec4f(mix(bg*(1.0-0.60*contact),tissue.rgb,tissue.a),1.0);
     }
+    let scale = 2.0*camera.centre.w/size.y;
+    let packed = parts[id]&0xffffffu;
+    var base = vec3f(f32(packed>>16u),f32((packed>>8u)&255u),f32(packed&255u))/255.0;
+    if(section_pixel(tissue)){
+        return highlight(id,section_color(px,id,uv,scale,base),0.0);
+    }
     let n=decode_normal(tissue.xy);
     let depth = textureLoad(depths,px,0);
-    let scale = 2.0*camera.centre.w/size.y;
     let shadow=filter_contacts(px,depth,n,scale);
     let ao=shadow.x;
     let visibility=shadow.y;
-    let packed = parts[id]&0xffffffu;
-    var base = vec3f(f32(packed>>16u),f32((packed>>8u)&255u),f32(packed&255u))/255.0;
     let edge = (1.0-n.z)*(1.0-n.z);
     var color = base*(0.74+0.26*n.z)*ao;
     if (camera.options.w == 0.0) {
@@ -429,7 +513,5 @@ fn filter_contacts(px:vec2i,depth:f32,n:vec3f,scale:f32)->vec2f {
         color=min(color,vec3f(0.88))+excess/(1.0+8.333*excess);
     }
     if (camera.options.w == 2.0) { color = vec3f(0.98,0.94,0.84)*mix(0.16,1.0,smoothstep(0.0,0.72,n.z)*ao); }
-    if (id == u32(camera.options.z)) { color = mix(color,vec3f(1.0,0.71,0.21),0.48+0.3*edge); }
-    if (id == u32(camera.options.y)) { color += vec3f(0.21,0.17,0.09)+0.12*edge; }
-    return vec4f(color,1.0);
+    return highlight(id,color,edge);
 }

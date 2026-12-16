@@ -1,10 +1,13 @@
 //! MR-Eye population averages, right orbit, 1 mm isotropic.
+pub(crate) mod cache;
 mod stage;
 mod volume;
 
 use crate::{body, state::AppState, theme::*};
 use rune::{Color, El, Pixels, ScrollSpec, Tx, col, el, row};
-use volume::{AXES, Point, Volume};
+use std::rc::Rc;
+pub(crate) use volume::Volume;
+use volume::{AXES, Point};
 
 const PLANES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
 pub(crate) const TISSUES: [(&str, u32); 10] = [
@@ -35,7 +38,32 @@ const GUIDE: [&str; 10] = [
 
 pub struct Study {
     female: bool,
-    volume: Volume,
+    isolated: usize,
+    pending: Option<Rc<cache::Asset<Volume>>>,
+    viewer: Option<Viewer>,
+}
+
+impl Study {
+    fn load(&mut self) {
+        let asset = Volume::request(self.female);
+        let Some(volume) = asset.ready() else {
+            self.pending = Some(asset);
+            return;
+        };
+        self.pending = None;
+        if let Some(viewer) = &mut self.viewer {
+            viewer.female = self.female;
+            viewer.volume = volume;
+            viewer.centre();
+        } else {
+            self.viewer = Some(Viewer::new(self.female, self.isolated, volume));
+        }
+    }
+}
+
+struct Viewer {
+    female: bool,
+    volume: Rc<Volume>,
     plane: usize,
     cursor: Point,
     isolated: usize,
@@ -47,11 +75,11 @@ pub struct Study {
     images: [Pixels; 3],
 }
 
-impl Study {
-    fn new(female: bool, isolated: usize) -> Self {
+impl Viewer {
+    fn new(female: bool, isolated: usize, volume: Rc<Volume>) -> Self {
         let mut r = Self {
             female,
-            volume: Volume::new(female),
+            volume,
             plane: 0,
             cursor: [0; 3],
             isolated,
@@ -128,13 +156,24 @@ pub fn open_group(s: &mut AppState, female: bool) {
 /// IDs match the last component of the MR-{group}-{id} surface catalogue.
 pub fn open_tissue(s: &mut AppState, female: bool, id: usize) {
     body::open_eye(s);
-    s.mri = Some(Study::new(female, if id < TISSUES.len() { id } else { 0 }));
+    let mut study = Study {
+        female,
+        isolated: if id < TISSUES.len() { id } else { 0 },
+        pending: None,
+        viewer: None,
+    };
+    study.load();
+    s.mri = Some(study);
     s.right_open = true;
     s.phone_sheet = 0;
 }
 
-fn edit(s: &mut AppState) -> &mut Study {
-    s.mri.as_mut().unwrap()
+fn edit(s: &mut AppState) -> &mut Viewer {
+    s.mri.as_mut().unwrap().viewer.as_mut().unwrap()
+}
+
+fn viewer(s: &AppState) -> &Viewer {
+    s.mri.as_ref().unwrap().viewer.as_ref().unwrap()
 }
 
 fn sidebar() -> El {
@@ -149,7 +188,7 @@ fn sidebar() -> El {
         .gap(9.)
 }
 
-fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
+fn explore(s: &AppState, r: &Viewer, m: &Metrics) -> El {
     let female = r.female;
     let mut left = sidebar()
         .child(eyebrow("MR-EYE  /  RIGHT ORBIT"))
@@ -160,11 +199,10 @@ fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
     ] {
         left = left.child(
             button(title, female == group, move |s| {
-                let r = edit(s);
+                let r = s.mri.as_mut().unwrap();
                 if group != r.female {
                     r.female = group;
-                    r.volume = Volume::new(group);
-                    r.centre();
+                    r.load();
                 }
                 s.phone_sheet = 0;
             })
@@ -188,7 +226,7 @@ fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
             1.,
             format!("{:.0}%", 100. * r.opacity),
             width,
-            |s| s.mri.as_ref().unwrap().opacity,
+            |s| viewer(s).opacity,
             |s, x| {
                 let r = edit(s);
                 r.opacity = x;
@@ -204,7 +242,7 @@ fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
             255.,
             format!("{:.0}", r.level),
             width,
-            |s| s.mri.as_ref().unwrap().level,
+            |s| viewer(s).level,
             |s, x| {
                 let r = edit(s);
                 r.level = x;
@@ -219,7 +257,7 @@ fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
             510.,
             format!("{:.0}", r.width),
             width,
-            |s| s.mri.as_ref().unwrap().width,
+            |s| viewer(s).width,
             |s, x| {
                 let r = edit(s);
                 r.width = x;
@@ -262,7 +300,7 @@ fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
         .child(body::system_picker(&s.body))
 }
 
-fn legend(r: &Study) -> El {
+fn legend(r: &Viewer) -> El {
     let (signal, id) = r.volume.sample(r.cursor);
     let [x, y, z] = r.cursor.map(|v| v + 1);
     let index_note = "Choose a label to isolate it and jump to its largest section. Ranges give first and last slices; filled dots mark labels on this slice.";
@@ -350,7 +388,24 @@ fn legend(r: &Study) -> El {
         )
 }
 
-pub fn panels(s: &AppState, r: &Study, m: &Metrics) -> (El, El, El) {
+pub fn panels(s: &AppState, study: &Study, m: &Metrics) -> (El, El, El) {
+    if let Some(asset) = &study.pending {
+        let panel = asset.loading(
+            if study.female {
+                "female orbital MRI"
+            } else {
+                "male orbital MRI"
+            },
+            |s| {
+                if let Some(study) = &mut s.mri {
+                    study.load();
+                }
+            },
+            body::open_eye,
+        );
+        return (el(), panel, el());
+    }
+    let r = viewer(s);
     let phone = m.w < 860.;
     let close = || phone.then(|| button("Done", true, |s| s.phone_sheet = 0));
     let left = if m.left_open {

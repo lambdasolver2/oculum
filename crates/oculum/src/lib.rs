@@ -165,13 +165,13 @@ fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
         .center_y()
         .gap(6.0)
         .radius(17.0)
-        .fill(if active { CARD_HI } else { Color::TRANSPARENT })
-        .hover_fill(CARD_HI)
+        .fill(if active { TEXT } else { Color::TRANSPARENT })
+        .hover_fill(if active {TEXT}else{CARD_HI})
         .child(txt(
             mode.label(),
             10.8,
             600.0,
-            if active { ACCENT_INK } else { PANEL_TEXT },
+            if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut AppState| s.set_mode(mode));
     if !compact {
@@ -179,9 +179,9 @@ fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
             el()
                 .size(15.0, 15.0)
                 .center()
-                .radius(2.0)
-                .fill(if active { ACCENT_DIM } else { INSET })
-                .child(txt(mode.hotkey(), 8.0, 650.0, if active { ACCENT_INK } else { MUTED })),
+                .radius(8.0)
+                .fill(if active { GOLD } else { INSET })
+                .child(txt(mode.hotkey(), 8.0, 650.0, if active { BG } else { MUTED })),
         );
     }
     tab
@@ -194,16 +194,17 @@ fn render_controls(s: &AppState, w: f32) -> El {
         .key("ray-toggle")
         .role("button")
         .focusable(true)
-        .h(24.0)
-        .px(7.0)
+        .h(32.0)
+        .px(10.0)
         .center_y()
         .gap(5.0)
-        .radius(3.0)
+        .radius(16.0)
         .fill(if ray_on { GOLD_BG } else { CARD })
         .border(1.0, if ray_on { GOLD.alpha(0.65) } else { BORDER })
         .hover_fill(if ray_on { GOLD_BG } else { CARD_HI })
-        .child(el().size(6.0, 6.0).radius(1.5).fill(if ray_on { GOLD } else { DIM }))
-        .child(txt(if ray_on { "Ray-traced · on" } else { "Ray-traced · off" }, 9.0, 600.0, if ray_on { GOLD } else { PANEL_TEXT }))
+        .child(el().size(26.,16.).radius(8.).fill(if ray_on{GREEN}else{BORDER_HI})
+            .child(el().size(12.,12.).absolute(if ray_on{12.}else{2.},2.).radius(6.).fill(TEXT)))
+        .child(txt("Ray tracing", 10.5, 600.0, if ray_on { GOLD } else { PANEL_TEXT }))
         .on_press(|s: &mut AppState| {
             let on = !s.ray_tracing;
             s.set_ray_tracing(on);
@@ -215,23 +216,23 @@ fn render_controls(s: &AppState, w: f32) -> El {
             .role("button")
             .label(format!("Render quality: {}", q.label()))
             .focusable(true)
-            .h(22.0)
+            .h(28.0)
             .w(w)
             .center()
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })
-            .radius(11.0)
-            .child(txt(label, 9.0, 600.0, if active { BG } else { PANEL_TEXT }).align(rune::Align::Center))
+            .radius(14.0)
+            .child(txt(label, 10.0, 600.0, if active { BG } else { PANEL_TEXT }).align(rune::Align::Center))
             .on_press(move |s: &mut AppState| s.set_quality(q))
     };
     let quality_btn = row()
         .key("quality-seg")
-        .h(24.0)
+        .h(36.0)
+        .px(3.)
         .center_y()
-        .radius(3.0)
+        .radius(18.0)
         .border(1.0, BORDER)
         .fill(CARD)
-        .child(txt("Quality", 9.0, 600.0, MUTED).px(7.0))
         .child(q_seg("Fast", Quality::Performance, 40.0))
         .child(q_seg("Balanced", Quality::Balanced, 58.0))
         .child(q_seg(if narrow { "Max" } else { "Cinematic" }, Quality::Cinematic, if narrow { 38.0 } else { 62.0 }));
@@ -279,9 +280,9 @@ fn topbar(s: &AppState, w: f32) -> El {
                 .key("help-btn")
                 .role("button")
                 .focusable(true)
-                .size(24.0, 24.0)
+                .size(32.0, 32.0)
                 .center()
-                .radius(3.0)
+                .radius(16.0)
                 .fill(CARD)
                 .border(1.0, BORDER)
                 .hover_fill(CARD_HI)
@@ -745,7 +746,7 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     s.last_clock = t;
     s.clock = t;
     if s.mode == Mode::Simulation { return simulation::poll(s,dt as f32,tx); }
-    let mut changed = picking::poll(s, tx);
+    let mut changed = false;
     #[cfg(target_arch="wasm32")]
     {changed |= eye_changed;}
     let animating = s.auto_rotate || s.scenario_playing || s.tour_playing;
@@ -777,7 +778,11 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis(wait));
         }
     }
-    if s.cell_playing && s.mode == Mode::Atlas && s.micro {
+    #[cfg(target_arch="wasm32")]
+    let cells_ready=eye::tiles::retina::ready();
+    #[cfg(not(target_arch="wasm32"))]
+    let cells_ready=true;
+    if s.cell_playing && s.mode == Mode::Atlas && s.micro && cells_ready {
         if s.cell_stress!=0 {
             s.cell_sev=(s.cell_sev+dt as f32/24.).min(1.);
             s.cell_playing=s.cell_sev<1.;

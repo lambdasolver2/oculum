@@ -620,7 +620,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        let mut s = Self {
+        Self {
             body: crate::body::Body::new(),
             phone_sheet: 0,
             simulation: Default::default(),
@@ -715,9 +715,7 @@ impl AppState {
             optics_dirty: true,
             frame: None,
             caches: Caches::new(),
-        };
-        s.refresh_optics_if_needed();
-        s
+        }
     }
 
     /* ---------------------------- scenario helpers --------------------------- */

@@ -30,8 +30,11 @@ fn main() {
     for path in paths {
         let body = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
         let mut sources = vec![format!("{PRELUDE}\n{body}")];
-        if path.ends_with("eye/model.wgsl") || path.ends_with("eye/preview.wgsl"){
-            sources.push(shader::tiles(&body,path.ends_with("eye/preview.wgsl")));
+        if path.ends_with("eye/model.wgsl")
+            || path.ends_with("eye/preview.wgsl")
+            || path.ends_with("cells/model.wgsl")
+        {
+            sources.push(shader::tiles(&body, path.ends_with("eye/preview.wgsl")));
         }
         if body.contains("var<private> tissue:") {
             sources.push(shader::source(&body, path.ends_with("cells/model.wgsl")));

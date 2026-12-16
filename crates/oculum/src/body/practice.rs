@@ -1,6 +1,11 @@
 //! Right-orbit T1 recognition. The marker and reveal use the same consensus map.
-use crate::{eye::mri::TISSUES, state::AppState, theme::*};
+use crate::{
+    eye::mri::{TISSUES, Volume, cache::Asset},
+    state::AppState,
+    theme::*,
+};
 use rune::{Color, El, Pixels, ScrollSpec, col, el, row};
+use std::rc::Rc;
 
 const PLANES: [(&str, &str); 3] = [
     ("Axial", "Temporal ←   anterior ↑   → nasal"),
@@ -38,34 +43,16 @@ struct Slice {
 }
 
 impl Case {
-    fn slice(self) -> Slice {
-        // pack-mr-eye.py: interleaved T1 and maximum-probability ID, RAS, 1 mm.
-        let (dims, data): (_, &[u8]) = if self.female {
-            (
-                [77, 95, 94],
-                include_bytes!("../../../../apps/web/anatomy/mr-female.bin"),
-            )
-        } else {
-            (
-                [61, 70, 68],
-                include_bytes!("../../../../apps/web/anatomy/mr-male.bin"),
-            )
-        };
-        let [a, b, c] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]][self.plane];
-        let strides = [dims[1] * dims[2], dims[2], 1];
-        let (w, h) = (dims[a], dims[b]);
-        let mut counts = vec![0usize; dims[c]];
-        for (i, pair) in data.chunks_exact(2).enumerate() {
-            if pair[1] as usize == self.id {
-                counts[i / strides[c] % dims[c]] += 1;
-            }
-        }
-        let index = (0..dims[c]).max_by_key(|&i| counts[i]).unwrap();
+    fn slice(self, volume: &Volume) -> Slice {
+        let [w, h, depth] = volume.size(self.plane);
+        let index = (0..depth)
+            .max_by_key(|&i| volume.area(self.plane, i, self.id))
+            .unwrap();
         let mut samples = Vec::with_capacity(w * h);
-        for y in (0..h).rev() {
-            for x in (0..w).rev() {
-                let i = 2 * (x * strides[a] + y * strides[b] + index * strides[c]);
-                samples.push([data[i], data[i + 1]]);
+        for y in 0..h {
+            for x in 0..w {
+                let (value, label) = volume.sample(volume.point(self.plane, x, y, index));
+                samples.push([value, label as u8]);
             }
         }
         // Maximise distance to the edge of the mask. Centroids can land in the
@@ -117,6 +104,7 @@ pub(super) struct Practice {
     current: usize,
     chosen: Option<usize>,
     choices: [usize; 4],
+    pending: Option<Rc<Asset<Volume>>>,
     slice: Slice,
     image: Pixels,
     seed: u32,
@@ -156,7 +144,13 @@ impl Practice {
     fn load(&mut self) {
         self.chosen = None;
         let case = self.cases[self.current];
-        self.slice = case.slice();
+        let asset = Volume::request(case.female);
+        let Some(volume) = asset.ready() else {
+            self.pending = Some(asset);
+            return;
+        };
+        self.pending = None;
+        self.slice = case.slice(&volume);
         self.slice.draw(&self.image, false);
         let mut others: Vec<_> = (1..TISSUES.len()).filter(|&id| id != case.id).collect();
         shuffle(&mut others, &mut self.seed);
@@ -165,7 +159,7 @@ impl Practice {
     }
 
     fn answer(&mut self, id: usize) {
-        if self.chosen.is_some() {
+        if self.chosen.is_some() || self.pending.is_some() {
             return;
         }
         self.chosen = Some(id);
@@ -186,7 +180,8 @@ mod tests {
         for female in [false, true] {
             for plane in 0..3 {
                 for id in 1..TISSUES.len() {
-                    let slice = Case { id, plane, female }.slice();
+                    let volume = Volume::request(female).ready().unwrap();
+                    let slice = Case { id, plane, female }.slice(&volume);
                     assert_eq!(slice.samples[slice.target][1] as usize, id);
                 }
             }
@@ -339,6 +334,15 @@ fn question(p: &Practice, width: f32) -> El {
 
 pub(super) fn view(s: &AppState, w: f32, h: f32) -> El {
     let p = &s.body.practice;
+    if let Some(asset) = &p.pending {
+        return asset
+            .loading(
+                "orbital MRI",
+                |s| s.body.practice.load(),
+                |s| s.body.practice.active = false,
+            )
+            .size(w, h);
+    }
     let wide = w >= 660.;
     let width = (w - 32.).min(1080.);
     let panel_w = if wide {

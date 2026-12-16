@@ -14,6 +14,26 @@ enum Status {
 thread_local! {
     static STATUS: Cell<Status> = const { Cell::new(Status::Idle) };
     static RUN: Cell<u32> = const { Cell::new(0) };
+    static STARTED:Cell<bool> = const {Cell::new(false)};
+}
+/// Called once after the first skeleton settles. A single background
+/// transfer at a time leaves room for an immediately selected system.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn background() {
+    if STARTED.replace(true) || STATUS.get() != Status::Idle {
+        return;
+    }
+    let run = RUN.get();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = save(run).await;
+        if RUN.get() == run {
+            STATUS.set(if result.is_ok() {
+                Status::Done
+            } else {
+                Status::Error
+            });
+        }
+    });
 }
 #[cfg(target_arch = "wasm32")]
 async fn save(run: u32) -> Result<(), wasm_bindgen::JsValue> {
@@ -37,18 +57,41 @@ async fn save(run: u32) -> Result<(), wasm_bindgen::JsValue> {
     if count == 0 {
         return Err("empty manifest".into());
     }
-    for (i, path) in manifest.lines().enumerate() {
+    let mut paths = manifest.lines().collect::<Vec<_>>();
+    paths.sort_by_key(|path| match *path {
+        "anatomy/detail/skeletal.mesh" => 0,
+        "anatomy/detail/sensory.mesh" | "anatomy/mr-eye.mesh" => 1,
+        path if path.starts_with("anatomy/detail/") => 2,
+        path if path.ends_with(".mesh") => 3,
+        path if path.starts_with("anatomy/") => 4,
+        _ => 5,
+    });
+    let mut missing = 0;
+    for (i, path) in paths.into_iter().enumerate() {
         if RUN.get() != run {
             return Ok(());
         }
-        STATUS.set(Status::Saving(i, count));
-        get(&format!(
+        STATUS.set(Status::Saving(i - missing, count));
+        if get(&format!(
             "offline-step?asset={}",
             js_sys::encode_uri_component(path)
         ))
-        .await?;
+        .await
+        .is_err()
+        {
+            missing += 1;
+            // A bad or truncated file must not prevent later systems from
+            // downloading. Stop on repeated failures (e.g. offline or quota).
+            if missing >= 4 {
+                break;
+            }
+        }
     }
-    Ok(())
+    if missing == 0 {
+        Ok(())
+    } else {
+        Err("incomplete cache".into())
+    }
 }
 pub(super) fn open(s: &mut AppState) {
     s.body.offline = true;

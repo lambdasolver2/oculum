@@ -11,6 +11,7 @@ use std::{
 };
 use wasm_bindgen_futures::spawn_local;
 use wgpu::*;
+pub(crate) mod retina;
 mod worker;
 
 /// Initialize transport only once the atlas has an interactive first frame.
@@ -22,6 +23,8 @@ pub(crate) fn prepare() {
 const CAPACITY: u32 = 512 * 1024;
 const MODEL: usize = 0;
 const PREVIEW: usize = 1;
+const RETINA: usize = 2;
+const LANES: usize = 3;
 #[derive(Clone, Copy, PartialEq)]
 struct Scene {
     camera: CameraPreset,
@@ -34,14 +37,21 @@ enum Quality {
     Preview,
     Moving,
     Still,
+    Cells,
 }
 impl Quality {
     fn lane(self) -> usize {
-        (self == Self::Preview) as usize
+        match self {
+            Self::Preview => PREVIEW,
+            Self::Cells => RETINA,
+            _ => MODEL,
+        }
     }
 
     fn class(self, camera: CameraPreset) -> usize {
-        if self == Self::Preview {
+        if self == Self::Cells {
+            3
+        } else if self == Self::Preview {
             0
         } else if camera == CameraPreset::Fundus {
             1
@@ -67,11 +77,13 @@ struct View {
     hover: i32,
     requested: Option<Scene>,
     settle: i64,
-    busy: [bool; 2],
-    failed: [bool; 2],
+    busy: [bool; LANES],
+    failed: [bool; LANES],
     moving: bool,
     adjusting: bool,
-    budgets: [Option<f32>; 3],
+    budgets: [Option<f32>; 4],
+    initial: Option<Scene>,
+    warmed: bool,
     prepared: [bool; 2],
     cached: [Option<Frame>; 2],
     prefetch: Option<Scene>,
@@ -81,8 +93,8 @@ struct View {
 }
 thread_local! {
     static VIEW:RefCell<View>=RefCell::new(View::default());
-    static GPU: [Cell<Option<Renderer>>;2] = const { [const { Cell::new(None) }; 2] };
-    static READY: [Cell<Option<Result<Option<Frame>,String>>>;2] = const { [const { Cell::new(None) }; 2] };
+    static GPU: [Cell<Option<Renderer>>;LANES] = const { [const { Cell::new(None) }; LANES] };
+    static READY: [Cell<Option<Result<Option<Frame>,String>>>;LANES] = const { [const { Cell::new(None) }; LANES] };
 }
 fn params(s: &AppState, aspect: f32) -> [f32; 36] {
     let mut p = eye::params(s, aspect, 0);
@@ -175,11 +187,15 @@ pub(super) fn loading() -> Option<&'static str> {
 
 impl Frame {
     fn wanted(&self, v: &View) -> bool {
+        if self.quality == Quality::Cells
+            || (v.prefetch == Some(self.scene) && self.quality == Quality::Still)
+        {
+            return true;
+        }
         let Some(scene) = v.requested else {
             return false;
         };
-        if scene == self.scene || (v.prefetch == Some(self.scene) && self.quality == Quality::Still)
-        {
+        if scene == self.scene {
             return true;
         }
         // Continuous motion can outrun readback. Permit a recent camera/time
@@ -201,6 +217,32 @@ impl Frame {
             && a[27..33] == b[27..33]
             && a[34..] == b[34..]
     }
+}
+pub(crate) fn warm(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
+    if s.camera != CameraPreset::Home || s.micro {
+        return;
+    }
+    VIEW.with_borrow_mut(|v| {
+        if v.warmed || v.failed[MODEL] || v.busy[MODEL] || v.prepared[0] {
+            return;
+        }
+        v.warmed = true;
+        let m = crate::theme::Metrics::compute(w, h, true, false);
+        let [_, _, width, height, _, _] = eye::view::geometry(s, &m, false);
+        let [_, _, sw, sh, _, _] = eye::view::geometry(s, &m, true);
+        let aspect = width / height;
+        eye::set_section_fit(aspect, 0.5, 1.);
+        let scene = Scene {
+            camera: CameraPreset::Home,
+            params: params(s, aspect),
+            w: width.ceil() as u32,
+            h: height.ceil() as u32,
+        };
+        v.initial = Some(alternate_scene(s, scene, [sw, sh]));
+        v.prefetch = Some(scene);
+        v.dispatch(scene, Quality::Still);
+        cx.wake_at_unix(cx.unix_ms() + 100);
+    });
 }
 
 pub fn pick(x: f32, y: f32) -> Option<i32> {
@@ -308,6 +350,7 @@ pub fn surface(
         v.moving = moving;
         v.adjusting = s.slider_active;
         if v.requested != Some(scene) {
+            v.initial = None;
             if v.refining && v.prefetch != Some(scene) {
                 worker::cancel();
             }
@@ -415,16 +458,19 @@ pub fn surface(
 }
 pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
     let active = s.mode == Mode::Atlas && !s.body.active && !s.micro && s.mri.is_none();
-    if active {
+    let cells = s.mode == Mode::Atlas && !s.body.active && s.micro && s.mri.is_none();
+    if active || cells || s.body.active {
         worker::check_startup();
     }
+    let retina_changed = retina::poll(cells, tx);
     VIEW.with_borrow_mut(|v| {
-        if !active {
+        if !active && (!s.body.active || v.prefetch.is_none()) {
             if v.requested.is_some() && v.refining {
                 worker::cancel();
             }
             v.requested = None;
             v.prefetch = None;
+            v.initial = None;
         }
         let mut changed = false;
         for lane in [PREVIEW, MODEL] {
@@ -434,6 +480,8 @@ pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
             let Some(result) = READY.with(|r| r[lane].take()) else {
                 if active {
                     tx.wake_after(Duration::from_millis(12));
+                } else if v.prefetch.is_some() {
+                    tx.wake_after(Duration::from_millis(100));
                 }
                 continue;
             };
@@ -443,13 +491,19 @@ pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
             }
             changed = true;
             match result {
-                Ok(Some(f))
-                    if active && v.prefetch == Some(f.scene) && v.requested != Some(f.scene) =>
-                {
+                Ok(Some(f)) if v.prefetch == Some(f.scene) && v.requested != Some(f.scene) => {
                     let index = usize::from(f.scene.camera == CameraPreset::Section);
                     v.cached[index] = Some(f);
                     v.prepared[index] = true;
                     v.prefetch = None;
+                    if let Some(other) = v.initial.take() {
+                        v.prefetch = Some(other);
+                        v.dispatch(other, Quality::Still);
+                        tx.wake_after(Duration::from_millis(100));
+                    } else if s.body.active {
+                        retina::prepare();
+                        tx.wake_after(Duration::from_millis(120));
+                    }
                 }
                 Ok(Some(f)) if active && f.wanted(v) && f.scene.camera == s.camera => {
                     // Input can change before Rune calls surface again.
@@ -466,6 +520,7 @@ pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
                             Quality::Preview => "eye-preview",
                             Quality::Moving => "eye-moving",
                             Quality::Still => "eye-still",
+                            Quality::Cells => unreachable!(),
                         };
                         if f.quality == Quality::Still {
                             v.prepared[usize::from(f.scene.camera == CameraPreset::Section)] = true;
@@ -493,7 +548,7 @@ pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
         if loading {
             tx.wake_after(Duration::from_millis(75));
         }
-        active && (changed || loading)
+        retina_changed || (active && (changed || loading))
     })
 }
 struct Renderer {
@@ -535,7 +590,13 @@ async fn begin(frame: Frame) -> Result<(), String> {
         let read = buffer(bytes, BufferUsages::MAP_READ | BufferUsages::COPY_DST);
         let preview = lane == PREVIEW;
         let scope = dev.push_error_scope(ErrorFilter::Validation);
-        let src = if preview { PREVIEW_WGSL } else { EYE_WGSL };
+        let src = if lane == RETINA {
+            crate::cells::CELLS_WGSL
+        } else if preview {
+            PREVIEW_WGSL
+        } else {
+            EYE_WGSL
+        };
         let module = dev.create_shader_module(ShaderModuleDescriptor {
             label: Some("Eye tiles"),
             source: ShaderSource::Wgsl(crate::picking::shader::tiles(src, preview).into()),
@@ -605,7 +666,7 @@ impl Renderer {
             p[18] = -2.;
             p[17] = 0.;
         }
-        let pixels = if frame.quality == Quality::Still {
+        let pixels = if matches!(frame.quality, Quality::Still | Quality::Cells) {
             frame.strip as u32
         } else {
             CAPACITY
@@ -645,7 +706,7 @@ impl Renderer {
                 // Measure submission through map/copy, excluding pipeline setup.
                 // Bound changes so a single delayed callback cannot ruin quality.
                 let ms = (crate::perf::now() - start).max(1.) as f32;
-                if frame.quality == Quality::Still {
+                if matches!(frame.quality, Quality::Still | Quality::Cells) {
                     frame.strip = (frame.strip * (12. / ms).clamp(0.5, 1.5)).clamp(4096., 131072.);
                 } else {
                     let class = frame.quality.class(frame.scene.camera);

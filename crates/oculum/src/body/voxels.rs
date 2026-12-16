@@ -1,27 +1,21 @@
-//! Mesh-derived study volumes. IDs in the embedded runs index the atlas catalogue.
+//! Mesh-derived study volumes. IDs in the runs index the atlas catalogue.
 use super::{AppState, Cx, El, LAYERS, Pixels, catalog};
-use std::cell::RefCell;
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 mod render;
 mod ui;
 pub(super) use ui::view;
 
-macro_rules! volume {
-    ($name:literal) => {
-        include_bytes!(concat!(
-            "../../../../apps/web/anatomy/voxels/",
-            $name,
-            ".vox"
-        ))
-    };
-}
-const MODELS: [(&str, &[u8]); 6] = [
-    ("Abdomen", volume!("abdomen")),
-    ("Thorax", volume!("thorax")),
-    ("Lungs", volume!("lungs")),
-    ("Brain", volume!("brain")),
-    ("Left knee", volume!("knee")),
-    ("Skeleton", volume!("skeleton")),
+const MODELS: [(&str, &str); 6] = [
+    ("Abdomen", "abdomen"),
+    ("Thorax", "thorax"),
+    ("Lungs", "lungs"),
+    ("Brain", "brain"),
+    ("Left knee", "knee"),
+    ("Skeleton", "skeleton"),
 ];
 const SKELETON: usize = 5;
 const GROUPS: [(&str, u32); 28] = {
@@ -151,6 +145,62 @@ struct Block {
 pub(super) struct Voxels {
     pub active: bool,
     model: usize,
+    viewer: Rc<OnceCell<Option<Viewer>>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn fetch(path: &str) -> Option<Vec<u8>> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    let response = JsFuture::from(web_sys::window()?.fetch_with_str(path))
+        .await
+        .ok()?
+        .dyn_into::<web_sys::Response>()
+        .ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let bytes = JsFuture::from(response.array_buffer().ok()?).await.ok()?;
+    Some(js_sys::Uint8Array::new(&bytes).to_vec())
+}
+
+impl Voxels {
+    fn load(&mut self, model: usize) {
+        self.active = true;
+        self.model = model;
+        self.viewer = Rc::default();
+        let path = format!("anatomy/voxels/{}.vox", MODELS[model].1);
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Switching models or leaving drops the old slot before a late response can publish.
+            let slot = Rc::downgrade(&self.viewer);
+            wasm_bindgen_futures::spawn_local(async move {
+                let bytes = fetch(&path).await;
+                if let Some(slot) = slot.upgrade() {
+                    let _ = slot.set(bytes.and_then(|data| Viewer::decode(model, data)));
+                }
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = format!("{}/../../apps/web/{path}", env!("CARGO_MANIFEST_DIR"));
+            let bytes = std::fs::read(path).ok();
+            let _ = self
+                .viewer
+                .set(bytes.and_then(|data| Viewer::decode(model, data)));
+        }
+    }
+
+    fn edit(&mut self) -> Option<&mut Viewer> {
+        // The fetch task releases its handle before the loaded controls become interactive.
+        Rc::get_mut(&mut self.viewer)?.get_mut()?.as_mut()
+    }
+}
+
+#[derive(Default)]
+struct Viewer {
+    model: usize,
+    data: Vec<u8>,
     available: u32,
     enabled: u32,
     tool: Tool,
@@ -174,10 +224,44 @@ pub(super) fn open(s: &mut AppState) {
     s.body.voxels.load(0);
 }
 
-impl Voxels {
-    fn load(&mut self, model: usize) {
+impl Viewer {
+    fn decode(model: usize, data: Vec<u8>) -> Option<Self> {
+        // Validate once before the interactive rebuilds use unchecked file offsets.
+        let header = data.get(..4)?;
+        if header.contains(&0) || data.len() == 4 {
+            return None;
+        }
+        let mut tail = &data[4..];
+        while !tail.is_empty() {
+            let id = u16::from_le_bytes(tail.get(..2)?.try_into().ok()?);
+            let count = u32::from_le_bytes(tail.get(2..6)?.try_into().ok()?) as usize;
+            let (runs, rest) = tail[6..].split_at_checked(count.checked_mul(4)?)?;
+            if id == 0
+                || id as usize > catalog().parts.len()
+                || runs.chunks_exact(4).any(|r| {
+                    r[0] as usize + r[3] as usize > header[0] as usize
+                        || r[1] >= header[1]
+                        || r[2] >= header[2]
+                        || r[3] == 0
+                })
+            {
+                return None;
+            }
+            tail = rest;
+        }
+        let mut viewer = Self {
+            model,
+            data,
+            ..Default::default()
+        };
+        viewer.restore();
+        Some(viewer)
+    }
+
+    fn restore(&mut self) {
+        let model = self.model;
         *self = Self {
-            active: true,
+            data: std::mem::take(&mut self.data),
             model,
             brush: 4,
             enabled: u32::MAX,
@@ -194,7 +278,7 @@ impl Voxels {
     }
 
     fn shape(&self) -> [usize; 3] {
-        let data = MODELS[self.model].1;
+        let data = &self.data;
         [data[0], data[1], data[2]].map(usize::from)
     }
 
@@ -209,7 +293,7 @@ impl Voxels {
         let address = |x: usize, y: usize, z: usize| (z + 1) * plane + (y + 1) * row + x + 1;
         let mut grid = vec![0u16; plane * (nz + 2)];
         let mut groups = vec![0; catalog().parts.len() + 1];
-        let mut data = &MODELS[self.model].1[4..];
+        let mut data = &self.data[4..];
         while !data.is_empty() {
             let id = u16::from_le_bytes(data[..2].try_into().unwrap());
             let count = u32::from_le_bytes(data[2..6].try_into().unwrap()) as usize;
@@ -291,11 +375,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_volumes_support_picking_digging_and_cutting() {
-        let mut v = Voxels::default();
+    fn volumes_support_picking_digging_and_cutting() {
+        let mut explorer = Voxels::default();
         for model in 0..MODELS.len() {
-            v.load(model);
-            v.frame.borrow_mut().paint(&v, 320., 360.);
+            explorer.load(model);
+            let v = explorer.edit().expect("model must load");
+            v.frame.borrow_mut().paint(v, 320., 360.);
             let hit = (0..100)
                 .find_map(|i| v.hit(i as f32 / 100., 0.5))
                 .expect("model must intersect the middle scan line");

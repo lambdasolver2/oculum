@@ -42,7 +42,7 @@ try {
       if(i) await click('Next section');
       await page.getByText(title,{exact:true}).first().waitFor();
       await click('Pause');
-      await page.getByRole('button',{name:'Play',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Play',exact:true}).first().waitFor();
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
       const screenshot=path.join(out,`${String(results.length+1).padStart(2,'0')}.jpg`);
       const {data}=await cdp.send('Page.captureScreenshot',{format:'jpeg',quality:92,fromSurface:false});

@@ -10,12 +10,12 @@ pub(super) use movement::controller;
 use movement::{GROUPS, MOTIONS, movement};
 use regions::{REGIONAL, regional, views};
 
-#[derive(Default)]
+#[derive(Default,Clone)]
 pub(super) struct Explorer {
     pub scene: Option<&'static str>,
     pub motion: Option<usize>,
     pub playing: bool,
-    progress: f32,
+    pub(super) progress: f32,
     speed: usize,
     last: f64,
     reverse: bool,
@@ -26,6 +26,9 @@ pub(super) struct Explorer {
     preset: Option<(usize, usize)>,
     view: usize,
     labels: bool,
+}
+impl Explorer {
+    pub(super) fn hold(&mut self,t:f64){self.last=t;}
 }
 fn matches(name: &str, terms: &str) -> bool {
     terms.split('|').any(|term| name.contains(term))

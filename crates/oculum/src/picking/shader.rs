@@ -55,10 +55,15 @@ fn tile_scene(mut scene: &str) -> String {
 pub fn tiles(body: &str, preview: bool) -> String {
     let (scene, _) = body.split_once("@fragment").unwrap();
     let scene = tile_scene(scene);
-    if !preview {
-        assert!(scene.contains("return oc_slice_color("), "missing 2D render path");
+    if !preview && !scene.contains("fn cell_pixel(") {
+        assert!(
+            scene.contains("return oc_slice_color("),
+            "missing 2D render path"
+        );
     }
-    let sample = if preview {
+    let sample = if scene.contains("fn cell_pixel(") {
+        "let rgb=cell_pixel(uv, 1.0/dimensions()); let id=tissue;"
+    } else if preview {
         "let hit=preview_hit(uv); let rgb=hit.color; let id=hit.id;"
     } else {
         "let rgb=oc_pixel(uv, 1.0/dimensions()); let id=tissue;"

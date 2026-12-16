@@ -40,13 +40,15 @@ nine labelled tissues from [MR-Eye](https://doi.org/10.5281/zenodo.13325371).
 | Other → Voxel anatomy | Explore, slice and excavate six [labelled voxel models](apps/web/anatomy/voxels/README.md) generated from atlas geometry. |
 | Other → Dissection | Search 48 [historical illustrations](apps/web/anatomy/archive/README.md) from Gray’s Anatomy. |
 | Other → Illustrated sections | Explore 40 original animated diagrams with selectable labels. These explanatory illustrations are separate from the 3D meshes. |
-| Offline | On the HTTPS deployment, save the current bundle, imaging collections and all 36 mesh files in the browser. The service worker must control the page. External collections require a connection. |
+| Offline | After the skeleton appears, OCULUM prepares Eye and caches the remaining anatomy and imaging files in the background. Use Offline to see progress, cancel or retry. Browser storage and a service worker are required. External collections require a connection. |
 
 The default detail atlas uses [Z-Anatomy via Easy Anat](apps/web/anatomy/detail/DETAIL.md)
 under CC BY-SA 4.0: 2,828 meshes and 841 attachment patches plus
 [231 supplemental meshes](apps/web/anatomy/extras/README.md) for dermatomes, peripheral
 sensory territories, female pelvic anatomy, hearing and renal pelves. **Muscles → Movements**
-contains 35 illustrative motions in eight categories. The joint model is approximate.
+contains 35 illustrative motions in eight categories. **Detailed replay** prepares a
+bounded set of colour and picking frames for the current camera before playback.
+**Live** trades resolution for immediate interaction. The joint model is approximate.
 The FMA reference geometry is **BodyParts3D 4.0**, © The Database Center for Life Science,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), via the web-optimised human-atlas
 distribution. See [attribution and transformations](apps/web/anatomy/ATTRIBUTION.md).

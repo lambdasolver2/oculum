@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 mod archive;
 mod compare;
 #[cfg(target_arch = "wasm32")]
+mod film;
+#[cfg(target_arch = "wasm32")]
 mod gpu;
 mod landmarks;
 mod learning;
@@ -241,6 +243,8 @@ const REGIONS: [(&str, f32, f32); 8] = [
     ("Lower limbs", 0.452, 0.60),
 ];
 pub struct Body {
+    live_motion: bool,
+    slice: slice::State,
     micro: micro::Study,
     offline: bool,
     previous: Option<Box<Scene>>,
@@ -316,6 +320,8 @@ impl Body {
             plates: Default::default(),
             volumes: Default::default(),
             scans: Default::default(),
+            slice: Default::default(),
+            live_motion: false,
             micro: Default::default(),
             voxels: Default::default(),
             practice: Default::default(),
@@ -359,7 +365,11 @@ impl Body {
             region: 0,
             pivot: [0.0, 0.90, 0.0],
             half: 1.15,
-            angles: [0.0; 2],
+            angles: if cfg!(all(target_arch = "wasm32", not(feature = "review"))) {
+                [-0.38, 0.035]
+            } else {
+                [0.; 2]
+            },
             pan: [0.0; 2],
             start: [0.0; 2],
             dragging: false,
@@ -445,6 +455,7 @@ impl Body {
         self.hover = None;
     }
     fn load_system(&mut self, index: usize) {
+        self.slice = Default::default();
         if self.system != index {
             self.phone = phone::Sheet::None;
         }
@@ -658,8 +669,8 @@ pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
             b.page = 0;
             tx.focus_when_shown("body-search", true);
         }
-        Key::Up if b.plane != 0 => slice::step(b, 1.),
-        Key::Down if b.plane != 0 => slice::step(b, -1.),
+        Key::Up if b.plane != 0 => slice::step(b, 3.),
+        Key::Down if b.plane != 0 => slice::step(b, -3.),
         Key::Escape if b.library.active => b.library.active = false,
         Key::Escape if b.plates.active => b.plates.active = false,
         Key::Escape if b.other => b.other = false,
@@ -701,8 +712,21 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     if b.error.is_some() {
         return;
     }
+    let eligible = !cfg!(feature = "review")
+        && b.muscle.motion.is_some()
+        && !b.live_motion
+        && !b.dragging
+        && b.flight.is_none()
+        && b.plane == 0
+        && b.selected.is_none();
+    if !eligible {
+        film::clear();
+    }
+    let movie = eligible && !film::live();
     let factor = if b.dragging || b.flight.is_some() {
         0.52
+    } else if movie {
+        (1_500_000. / (w * h)).sqrt().min(1.25)
     } else if b.muscle.playing {
         0.72
     } else {
@@ -725,7 +749,10 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         .iter()
         .fold(0u64, |m, &i| m | (1 << catalog().parts[i].pack()));
     let axis = b.plane.unsigned_abs().saturating_sub(1) as usize;
-    let motion = b.muscle.uniform();
+    let mut motion = b.muscle.uniform();
+    if movie {
+        motion[1..].fill(0.);
+    }
     let [x, y, z, half, yaw, pitch, px, py] = b.pose();
     let view = [
         x,
@@ -741,14 +768,20 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         w / h,
         b.pivot[axis] + b.cut / 1000.,
         b.plane as f32,
-        b.hover.map_or(0, |i| i + 1) as f32,
+        if movie {
+            0.
+        } else {
+            b.hover.map_or(0, |i| i + 1) as f32
+        },
         if b.only.as_ref().is_some_and(|v| v.len() == 1) {
             0.0
         } else {
             b.selected.map_or(0, |i| i + 1) as f32
         },
         b.style as f32,
-        px + if context && b.left && b.selected.is_none() && w >= 980. {
+        px + if b.plane != 0 && b.left && b.selected.is_none() && w >= 980. {
+            198. / w
+        } else if context && b.left && b.selected.is_none() && w >= 980. {
             286. / w
         } else {
             0.
@@ -783,6 +816,12 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     )
         .hash(&mut hash);
     let key = hash.finish();
+    if movie && film::current(key) {
+        if film::progress().is_some() {
+            cx.wake_at_unix(cx.unix_ms() + 50);
+        }
+        return;
+    }
     if b.key == key {
         #[cfg(feature = "review")]
         review::ready(b);
@@ -882,27 +921,42 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
                 0xf6c868
             } else if b.compare_mode && b.selected == Some(i) {
                 0x71d6ff
-            } else if b.muscle.is_prime(p) {
+            } else if !movie && b.muscle.is_prime(p) {
                 0xf7a337
             } else {
                 paint(p)
             };
     }
-    gpu::submit(gpu::Job {
+    let job = gpu::Job {
         width,
         height,
         key,
         view,
         mask,
         colors,
-    });
+    };
+    if movie {
+        film::start(b, job);
+    } else {
+        gpu::submit(job);
+    }
     cx.wake_at_unix(cx.unix_ms() + 16);
 }
 pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     if b.micro.active {
         return micro::advance(b, t, tx);
     }
-    let mut changed = b.muscle.advance(t, tx);
+    #[cfg(target_arch = "wasm32")]
+    let buffering = film::progress().is_some() && b.muscle.motion.is_some();
+    #[cfg(not(target_arch = "wasm32"))]
+    let buffering = false;
+    let mut changed = if buffering {
+        b.muscle.hold(t);
+        tx.wake_after(std::time::Duration::from_millis(50));
+        true
+    } else {
+        b.muscle.advance(t, tx)
+    };
     #[cfg(all(feature = "review", target_arch = "wasm32"))]
     {
         changed |= review::poll(b, tx);
@@ -927,17 +981,33 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     if let Some(result) = gpu::take() {
         match result {
             Ok(frame) => {
-                if b.ids.is_empty() {
-                    crate::eye::tiles::prepare();
-                }
+                let first = b.ids.is_empty();
                 b.key = frame.key;
                 b.ids = frame.ids;
                 b.size = [frame.width, frame.height];
                 b.pixels.set(frame.width, frame.height, frame.rgba);
+                if first
+                    && !cfg!(feature = "review")
+                    && b.system == 0
+                    && b.only.is_none()
+                    && !b.dragging
+                    && b.plane == 0
+                {
+                    b.fly(0.018);
+                    b.angles = [0.; 2];
+                    tx.wake_after(std::time::Duration::from_millis(16));
+                }
             }
-            Err(message) => b.error = Some(message),
+            Err(message) => {
+                film::clear();
+                b.error = Some(message);
+            }
         }
         return true;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        changed |= film::present(b, tx);
     }
     changed
 }
@@ -1041,6 +1111,8 @@ const SYSTEMS: [(&str, u32, &str); 9] = [
 ];
 
 pub(crate) fn open_eye(s: &mut AppState) {
+    #[cfg(target_arch = "wasm32")]
+    film::clear();
     s.mri = None;
     s.body.orbit = false;
     s.body.active = false;
@@ -2330,7 +2402,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        crate::publish_shader_state(true, false);
+        crate::publish_shader_state(!b.ids.is_empty(), b.error.is_some());
+        #[cfg(not(feature = "review"))]
+        if !b.ids.is_empty() && b.flight.is_none() && !b.dragging {
+            crate::eye::tiles::prepare();
+            offline::background();
+            crate::eye::tiles::warm(s, cx, w, h);
+        }
         render(s, cx, w, h);
     }
     let small = w < 980.0;
@@ -2446,6 +2524,37 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             tx.instant();
         });
     let mut root = el().key("app-root").w_full().h_full().fill(BG).child(stage);
+    #[cfg(target_arch = "wasm32")]
+    if let Some((done, total)) = film::progress() {
+        let width = (w - 32.).min(256.);
+        root = root.child(
+            col()
+                .absolute((w - width) * 0.5, if w < 860. { 114. } else { h - 166. })
+                .w(width)
+                .gap(8.)
+                .padding(12.)
+                .radius(15.)
+                .fill(PANEL)
+                .border(1., BORDER_HI)
+                .child(txt(
+                    format!("Preparing movement  ·  {done} / {total}"),
+                    11.5,
+                    600.,
+                    TEXT,
+                ))
+                .child(
+                    el().w_full().h(5.).radius(3.).fill(BORDER_HI).child(
+                        el().w((width - 26.) * done as f32 / total as f32)
+                            .h(5.)
+                            .radius(3.)
+                            .fill(GOLD),
+                    ),
+                )
+                .child(button("Play live instead", false, |s| {
+                    s.body.live_motion = true
+                })),
+        );
+    }
     if b.plates.active {
         return root.child(plates::overlay(s, w, h));
     }
@@ -2470,8 +2579,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         .fill(glass())
         .border(1.0, BORDER)
         .child(chip("3D view", b.plane == 0 && b.question.is_none(), |s| {
-            s.body.plane = 0;
-            s.body.question = None;
+            slice::set(&mut s.body, 0);
         }))
         .child(chip("Slice view", b.plane != 0, |s| {
             slice::set(&mut s.body, 2);

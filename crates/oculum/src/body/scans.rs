@@ -1,7 +1,8 @@
 //! Linked MR reformats. Data and landmarks: scripts/scans.py.
 use super::chip;
-use crate::{state::AppState, theme::*};
+use crate::{eye::mri::cache::Asset, state::AppState, theme::*};
 use rune::{Color, Drag, El, Phase, Pixels, ScrollSpec, Tx, WheelEvent, col, el, row};
+use std::{cell::RefCell, rc::Rc};
 
 const AXES: [[usize; 3]; 3] = [[0, 1, 2], [0, 2, 1], [1, 2, 0]];
 const PLANES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
@@ -57,16 +58,55 @@ const STUDIES: [Study; 3] = [
     },
 ];
 
-fn brain() -> Vec<u8> {
-    let mut bytes = &include_bytes!("../../../../apps/web/anatomy/scans/brain.bin")[..];
+fn request(study: usize) -> Rc<Asset<Vec<u8>>> {
+    thread_local! {
+        static SCANS: RefCell<[Option<Rc<Asset<Vec<u8>>>>; 3]> = const { RefCell::new([None, None, None]) };
+    }
+    SCANS.with_borrow_mut(|slots| {
+        Asset::request(
+            &mut slots[study],
+            #[cfg(all(target_arch = "wasm32", not(test)))]
+            [
+                "anatomy/scans/brain.bin",
+                "anatomy/scans/abdomen.bin",
+                "anatomy/scans/hip.bin",
+            ][study],
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            match study {
+                0 => include_bytes!("../../../../apps/web/anatomy/scans/brain.bin"),
+                1 => include_bytes!("../../../../apps/web/anatomy/scans/abdomen.bin"),
+                _ => include_bytes!("../../../../apps/web/anatomy/scans/hip.bin"),
+            },
+            move |bytes| {
+                if study == 0 {
+                    brain(&bytes)
+                } else {
+                    (bytes.len() == STUDIES[study].dims.iter().product::<usize>()).then_some(bytes)
+                }
+            },
+        )
+    })
+}
+
+fn brain(mut bytes: &[u8]) -> Option<Vec<u8>> {
     let mut voxels = vec![0; STUDIES[0].dims.iter().product()];
     for row in voxels.chunks_exact_mut(STUDIES[0].dims[0]) {
-        let (start, len) = (bytes[0] as usize, bytes[1] as usize);
-        row[start..start + len].copy_from_slice(&bytes[2..2 + len]);
+        let (start, len) = (*bytes.first()? as usize, *bytes.get(1)? as usize);
+        row.get_mut(start..start + len)?
+            .copy_from_slice(bytes.get(2..2 + len)?);
         bytes = &bytes[2 + len..];
     }
-    assert!(bytes.is_empty());
-    voxels
+    bytes.is_empty().then_some(voxels)
+}
+
+#[test]
+fn regional_volumes_match_dimensions_and_reject_bad_runs() {
+    for (i, study) in STUDIES.iter().enumerate() {
+        let data = request(i).ready().unwrap();
+        assert_eq!(data.len(), study.dims.iter().product::<usize>());
+    }
+    assert!(brain(&[0, 3, 42]).is_none());
+    assert!(brain(&[133, 1, 42]).is_none());
 }
 
 #[derive(Default)]
@@ -77,16 +117,17 @@ pub(super) struct Scans {
     cursor: Point,
     guides: bool,
     contrast: bool,
-    brain: Vec<u8>,
+    pending: Option<Rc<Asset<Vec<u8>>>>,
+    data: Option<Rc<Vec<u8>>>,
     images: [Pixels; 3],
 }
 
 impl Scans {
     fn select(&mut self, study: usize) {
-        if study == 0 && self.brain.is_empty() {
-            self.brain = brain();
-        }
         self.study = study;
+        let asset = request(study);
+        self.data = asset.ready();
+        self.pending = self.data.is_none().then_some(asset);
         self.plane = 0;
         self.contrast = false;
         self.locate(STUDIES[study].landmarks[0].1);
@@ -103,18 +144,10 @@ impl Scans {
         self.refresh();
     }
 
-    fn data(&self) -> &[u8] {
-        match self.study {
-            0 => &self.brain,
-            1 => include_bytes!("../../../../apps/web/anatomy/scans/abdomen.bin"),
-            _ => include_bytes!("../../../../apps/web/anatomy/scans/hip.bin"),
-        }
-    }
-
     fn refresh(&self) {
         let dims = STUDIES[self.study].dims;
         let stride = [1, dims[0], dims[0] * dims[1]];
-        let data = self.data();
+        let Some(data) = &self.data else { return };
         for (i, [a, b, c]) in AXES.into_iter().enumerate() {
             let mut rgba = Vec::with_capacity(dims[a] * dims[b] * 4);
             for y in 0..dims[b] {
@@ -265,6 +298,25 @@ pub(super) fn view(s: &AppState, w: f32, h: f32) -> El {
         studies = studies.child(chip(study.name, i == v.study, move |s| {
             s.body.scans.select(i)
         }));
+    }
+    if let Some(asset) = &v.pending {
+        let status = asset.loading(
+            STUDIES[v.study].name,
+            |s| {
+                let scans = &mut s.body.scans;
+                scans.select(scans.study);
+            },
+            |s| {
+                s.body.scans.active = false;
+                s.body.left = true;
+            },
+        );
+        return col()
+            .size(w, h)
+            .fill(BG)
+            .padding(12.)
+            .child(studies)
+            .child(status.h(h - 70.));
     }
     let mut planes = row().gap(5.);
     for (i, name) in PLANES.into_iter().enumerate() {
