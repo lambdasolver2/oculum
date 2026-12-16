@@ -346,6 +346,7 @@ impl Explorer {
     }
 }
 fn reset(b: &mut Body) {
+    b.phone=phone::Sheet::None;
     b.hidden.clear();
     b.only = None;
     b.selected = None;
@@ -443,6 +444,7 @@ fn movement(b: &mut Body, i: usize) {
     }
     b.only = Some(ids);
     b.muscle.motion = Some(i);
+    b.phone=phone::Sheet::Movement;
     b.muscle.playing = true;
     (b.pivot, b.half) = match group {
         0 | 1 => ([0., 0.87, 0.], 1.22),

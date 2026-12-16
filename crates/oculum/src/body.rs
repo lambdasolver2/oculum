@@ -10,6 +10,8 @@ use rune::{
 use serde::Deserialize;
 use std::sync::OnceLock;
 mod muscles;
+mod tree;
+mod phone;
 
 pub const LAYERS: [(&str, &str, u32, &str); 16] = [
     (
@@ -205,6 +207,10 @@ const QUESTIONS: [(&str, &str, usize); 8] = [
     ),
 ];
 pub struct Body {
+    phone: phone::Sheet,
+    tree:tree::Tree,
+    flight:Option<Flight>,
+    last_frame:f64,
     muscle: muscles::Explorer,
     bone_opacity: f32,
     orbit: bool,
@@ -254,6 +260,10 @@ pub struct Body {
 impl Body {
     pub fn new() -> Self {
         Self {
+            phone:Default::default(),
+            tree:Default::default(),
+            flight:None,
+            last_frame:0.,
             orbit: false,
             muscle: Default::default(),
             bone_opacity: 1.,
@@ -301,7 +311,34 @@ impl Body {
             page: 0,
         }
     }
+    fn pose(&self)->[f32;8]{
+        let mut to=[self.pivot[0],self.pivot[1],self.pivot[2],self.half,self.angles[0],self.angles[1],self.pan[0],self.pan[1]];
+        if let Some(f)=&self.flight{
+            let t=f.elapsed/0.55;
+            let smooth=t*t*(3.-2.*t);
+            for (i,v) in to.iter_mut().enumerate(){
+                let mut diff=*v-f.from[i];
+                if i==4 {diff=diff.sin().atan2(diff.cos());}
+                *v=if i==3{
+                    f.from[i]*(*v/f.from[i]).powf(smooth)*(1.+f.pull*(std::f32::consts::PI*t).sin())
+                }else{f.from[i]+diff*smooth};
+            }
+        }
+        to
+    }
+    fn fly(&mut self,pull:f32){
+        if !self.ids.is_empty(){
+            self.flight=Some(Flight{from:self.pose(),elapsed:0.,pull});
+        }
+    }
+    fn interrupt(&mut self){
+        let [x,y,z,half,yaw,pitch,px,py]=self.pose();
+        self.pivot=[x,y,z];self.half=half;self.angles=[yaw,pitch];self.pan=[px,py];
+        self.flight=None;
+    }
     fn region(&mut self, i: usize) {
+        self.fly(0.06);
+        self.tree=Default::default();
         self.region = i;
         self.pivot = [0.0, REGIONS[i].1, 0.0];
         self.half = REGIONS[i].2;
@@ -311,6 +348,7 @@ impl Body {
         self.hover = None;
     }
     fn load_system(&mut self, index: usize) {
+        if self.system != index {self.phone=phone::Sheet::None;}
         self.muscle = Default::default();
         self.error = None;
         self.bone_opacity = 1.;
@@ -347,25 +385,10 @@ impl Body {
         }
     }
     fn toggle(&mut self, i: usize) {
-        if let Some(group) = &mut self.only {
-            if group.iter().any(|&id| catalog().parts[id].layer == i) {
-                group.retain(|&id| catalog().parts[id].layer != i);
-            } else {
-                group.extend(
-                    catalog()
-                        .parts
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(id, p)| (p.layer == i && p.primary()).then_some(id)),
-                );
-            }
-        } else {
-            self.mask ^= 1 << i;
-        }
-        self.selected = None;
-        self.hover = None;
+        tree::toggle(self,i);
     }
     fn focus(&mut self, group: &[usize]) {
+        self.fly(0.);
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for &i in group {
@@ -384,9 +407,12 @@ impl Body {
         self.cut = 0.0;
     }
     fn isolate(&mut self, group: Vec<usize>) {
+        self.phone=phone::Sheet::None;
         if group.is_empty() {
             return;
         }
+        self.tree.original=group.clone();
+        self.tree.scene=None;
         self.focus(&group);
         self.hover = None;
         self.selected = (group.len() == 1).then_some(group[0]);
@@ -437,10 +463,6 @@ impl Body {
         self.hover = None;
         if let Some(group) = &mut self.only {
             group.retain(|&x| x != i);
-            if group.is_empty() {
-                self.only = None;
-                self.region(self.region);
-            }
         }
     }
     fn hit(&self, x: f32, y: f32, w: f32, h: f32) -> Option<usize> {
@@ -453,6 +475,7 @@ impl Body {
         id.checked_sub(1).filter(|i| *i < catalog().parts.len())
     }
     fn quiz(&mut self, i: usize) {
+        self.phone=phone::Sheet::None;
         self.orbit = false;
         if i == 0 {
             self.score = 0;
@@ -473,6 +496,8 @@ impl Body {
         }
     }
 }
+struct Flight {from:[f32;8],elapsed:f32,pull:f32}
+
 pub fn key(b: &mut Body, k: &Key) -> bool {
     match k {
         Key::Text(t) if t == " " && b.muscle.motion.is_some() => {
@@ -501,7 +526,7 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     if b.error.is_some() {
         return;
     }
-    let factor = if b.dragging {
+    let factor = if b.dragging || b.flight.is_some() {
         0.52
     } else if b.muscle.playing {
         0.72
@@ -516,13 +541,9 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         .fold(0u32, |m, &i| m | (1 << catalog().parts[i].pack()));
     let axis = b.plane.unsigned_abs().saturating_sub(1) as usize;
     let motion = b.muscle.uniform();
+    let [x,y,z,half,yaw,pitch,px,py]=b.pose();
     let view = [
-        b.pivot[0],
-        b.pivot[1],
-        b.pivot[2],
-        b.half,
-        b.angles[0],
-        b.angles[1],
+        x,y,z,if w<860. && b.region==0 && b.only.is_none(){half*1.03}else{half},yaw,pitch,
         w / h,
         b.pivot[axis] + b.cut / 1000.,
         b.plane as f32,
@@ -533,9 +554,8 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             b.selected.map_or(0, |i| i + 1) as f32
         },
         b.style as f32,
-        b.pan[0],
-        b.pan[1],
-        if b.dragging { 0.0 } else { 1.0 },
+        px,py+if w<860. && b.region==0 && b.only.is_none(){0.10}else{0.},
+        if b.dragging || b.flight.is_some() { 0.0 } else { 1.0 },
         b.bone_opacity,
         motion[0],
         motion[1],
@@ -632,7 +652,14 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     cx.wake_at_unix(cx.unix_ms() + 16);
 }
 pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
-    let changed = b.muscle.advance(t, tx);
+    let mut changed = b.muscle.advance(t, tx);
+    if let Some(f)=&mut b.flight{
+        f.elapsed+=(t-b.last_frame).clamp(0.,0.07) as f32;
+        if f.elapsed>=0.55 {b.flight=None;}
+        changed=true;
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    b.last_frame=t;
     #[cfg(target_arch = "wasm32")]
     if let Some(result) = crate::body_gpu::take() {
         match result {
@@ -774,6 +801,7 @@ pub(crate) fn show_body(s: &mut AppState) {
     s.cell_playing = false;
     s.exit_tour();
     s.body.active = true;
+    s.body.phone=phone::Sheet::None;
     s.body.orbit = false;
     s.mri = None;
     s.body.left = true;
@@ -994,6 +1022,7 @@ fn system_tree(b: &Body) -> El {
     if b.system == 1 {
         return muscles::tree(b);
     }
+    if b.system==0{return tree::skeleton(b);}
     let (name, _, scenes) = SYSTEMS[b.system];
     let mut choices = row()
         .w_full()
@@ -1224,10 +1253,11 @@ fn explore(s: &AppState) -> El {
     if !b.layers && b.hidden.is_empty() && !s.dissect {
         return list;
     }
+    if b.layers{list=list.child(tree::layers(b)).child(rule_line());}
     list = list.child(
         row()
             .gap(5.0)
-            .child(chip("Layers", !b.scenes, |s| s.body.scenes = false))
+            .child(chip("Regions", !b.scenes, |s| s.body.scenes = false))
             .child(chip("Scenes", b.scenes, |s| s.body.scenes = true)),
     );
     if b.scenes {
@@ -1257,35 +1287,7 @@ fn explore(s: &AppState) -> El {
                     s.body.plane = 0;
                 })),
         );
-    let mut systems = row().w_full().flex_wrap().gap(6.0);
-    for (i, &(_, title, color, _)) in LAYERS.iter().enumerate() {
-        let active = b.mask() & (1 << i) != 0;
-        systems = systems.child(
-            row()
-                .role("button")
-                .focusable(true)
-                .label(title)
-                .h(31.0)
-                .px(10.0)
-                .radius(16.0)
-                .gap(6.0)
-                .center_y()
-                .fill(if active { ACCENT_DIM } else { CARD })
-                .border(1.0, if active { ACCENT } else { BORDER })
-                .hover_fill(CARD_HI)
-                .child(el().size(8.0, 8.0).radius(4.0).fill(Color::srgb(color)))
-                .child(txt(
-                    title,
-                    10.5,
-                    550.0,
-                    if active { ACCENT_INK } else { PANEL_TEXT },
-                ))
-                .on_press(move |s: &mut AppState| {
-                    s.body.toggle(i);
-                }),
-        );
-    }
-    list = list.child(systems).child(rule_line()).child(
+    list = list.child(rule_line()).child(
         row()
             .w_full()
             .gap(6.0)
@@ -1515,25 +1517,26 @@ fn scene_bar(b: &Body, w: f32) -> El {
         .fill(glass())
         .border(1.0, BORDER)
         .shadow(4.0, 16.0, BG.alpha(0.55))
-        .child(col().px(7.0).child(eyebrow("SCENE")).child(txt(
+        .child(col().px(7.0).child(eyebrow(if b.tree.scene.is_some(){"BONES BY REGION"}else{"SCENE"})).child(txt(
             if b.orbit {
                 "Orbit"
             } else {
-                b.muscle.scene.unwrap_or(SYSTEMS[b.system].0)
+                b.tree.scene.or(b.muscle.scene).unwrap_or(SYSTEMS[b.system].0)
             },
             10.8,
             650.0,
             TEXT,
         )));
     let compact = w < 1320.0 || b.selected.is_some() || b.resources || b.listing;
-    for (idx, i) in [3, 4, 15, 11, 0].into_iter().enumerate() {
-        if compact && idx == 3 {
+    let order:&[usize]=if b.tree.scene.is_some(){&[0,2,1,15,3,4]}else{&[3,4,15,11,0]};
+    for (idx, &i) in order.iter().enumerate() {
+        if compact && idx == 3 && b.tree.scene.is_none() {
             continue;
         }
         let (_, title, color, _) = LAYERS[i];
-        let title = if i == 15 { "Nerves" } else { title };
+        let title = match i {15=>"Nerves",2=>"Ligaments",_=>title};
         let active = b.mask() & (1 << i) != 0;
-        if w < 1080.0 && !active {
+        if (w < 1080.0 || (compact && idx>=4)) && !active {
             continue;
         }
         bar = bar.child(
@@ -1567,6 +1570,9 @@ fn scene_bar(b: &Body, w: f32) -> El {
                 .on_press(move |s: &mut AppState| s.body.toggle(i)),
         );
     }
+    if b.tree.scene.is_some() && !compact {
+        bar=bar.child(chip("All",false,|s|{s.body.listing=true;s.body.resources=false;}));
+    }
     bar.child(
         el().role("button")
             .focusable(true)
@@ -1591,7 +1597,7 @@ fn scene_bar(b: &Body, w: f32) -> El {
         b.compare = if b.compare_mode { b.selected } else { None };
     }))
     .child(
-        chip("☰", b.listing, |s| {
+        chip(if b.only.is_some(){format!("☰  {}",b.visible().len())}else{"☰".into()}, b.listing, |s| {
             s.body.listing = !s.body.listing;
             s.body.resources = false;
         })
@@ -2037,12 +2043,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             }
         })
         .on_wheel(|s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
+            s.body.interrupt();
             let d = e.ticks.filter(|v| v.abs() > 0.001).unwrap_or(e.dy * 0.012);
             s.body.half = (s.body.half * (-0.15 * d).exp()).clamp(0.002, 3.0);
             tx.instant();
             true
         })
         .on_magnify(|s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
+            s.body.interrupt();
             s.body.half = (s.body.half / (1.0 + e.delta).max(0.2)).clamp(0.002, 3.0);
             tx.instant();
             true
@@ -2051,6 +2059,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             let b = &mut s.body;
             match d.phase {
                 Phase::Down => {
+                    b.interrupt();
                     d.data = if d.press_mods().shift || d.press_mods().alt || d.press_mods().ctrl {
                         1.0
                     } else {
@@ -2092,6 +2101,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                                     b.compare = Some(i);
                                 }
                                 b.selected = Some(i);
+                                b.phone=phone::Sheet::Detail;
                                 b.resources = false;
                                 b.listing = false;
                                 b.landmarks = false;
@@ -2102,9 +2112,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                                 } else {
                                     2
                                 };
-                                if !b.compare_mode && b.only.is_none() && b.half > 0.6 {
+                                if !b.compare_mode && b.muscle.motion.is_none() && b.plane==0 {
+                                    let old=b.half;
                                     b.focus(&[i]);
-                                    b.half = b.half.max(0.36);
+                                    b.half = b.half.clamp(old*0.32,old);
                                     b.hover = None;
                                 }
                             }
@@ -2118,7 +2129,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             tx.instant();
         });
     let mut root = el().key("app-root").w_full().h_full().fill(BG).child(stage);
-    if b.landmarks {
+    if w<860. {return phone::view(root,s,w,h);}
+    if b.landmarks && b.flight.is_none() {
         root = root.child(femur_labels(b, w, h));
     }
     let bar = row()
@@ -2205,7 +2217,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             20.0,
             76.0,
             side,
-            panel_h.min(if open {
+            panel_h.min(if b.system==0 && b.subsection>0 && !b.orbit && !b.layers && b.search.text.is_empty() && b.hidden.is_empty() && !s.dissect {
+                if b.tree.branch.is_some(){735.}else if b.tree.scene.is_some(){632.}else{577.}
+            } else if open {
                 800.0
             } else if small {
                 525.0

@@ -173,8 +173,16 @@ mod web {
         s.cell_hovered = None;
     }
 
-    pub fn request(s: &AppState, tx: &mut Tx, w: f32, h: f32, x: f32, y: f32, click: bool) {
+    pub fn request(s: &mut AppState, tx: &mut Tx, w: f32, h: f32, x: f32, y: f32, click: bool) {
         if w <= 0.0 || h <= 0.0 || (!click && PENDING.get().is_some_and(|r| r.click)) {
+            return;
+        }
+        if !s.micro && s.camera!=crate::state::CameraPreset::Section {
+            let Some(id)=crate::eye_tiles::pick(x/w,y/h) else{return};
+            let key=oculum_core::STRUCTURES.get(id as usize).map(|p|p.id);
+            s.hovered=key;
+            if click {s.select_structure(key);}
+            tx.instant();
             return;
         }
         if click && s.sound {
@@ -187,7 +195,7 @@ mod web {
         let aspect = (w / h).clamp(0.35, 3.0);
         let mut params = [0.0; 39];
         if s.micro {
-            params[..19].copy_from_slice(&crate::cells::params(s, aspect, false));
+            params[..22].copy_from_slice(&crate::cells::params(s, aspect, false));
         } else {
             params[..36].copy_from_slice(&crate::eye_shader::params(s, aspect, 0));
         }

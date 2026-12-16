@@ -66,9 +66,10 @@ fn left(s: &AppState, m: &Metrics) -> El {
         .padding(8.0)
         .gap(8.0)
         .child(eye_system(s,m))
-        .child(block_title("WHAT CAN KILL THESE CELLS?"))
+        .child(block_title("WHAT CAN KILL THESE CELLS?").w_full().wrap())
         .child(killers)
-        .child(block_title("CELLS · LIGHT ENTERS FROM THE VITREOUS (LEFT)"))
+        .child(block_title("RETINAL CELLS"))
+        .child(para("Light travels from the vitreous side, through the inner retina to the rods and cones.",10.2,PANEL_TEXT))
         .child(cells);
     flat_panel(m.left_x(), 8.0, m.left_w, m.panel_h(), "CELLULAR RETINA", Some(badge("µm", ACCENT)), Some(true), body)
 }
@@ -247,31 +248,30 @@ fn progression_bar(s: &AppState, center_w: f32) -> El {
         0.0,
         1.0,
         format!("{:.0}%", s.cell_sev * 100.0),
-        (inner - 120.0).max(120.0),
+        inner,
         |s| s.cell_sev,
         |s, v| s.set_cell_sev(v),
     );
     let play = stage_btn(
         if s.cell_playing { "❚❚ Pause" } else if s.cell_sev >= 0.999 { "↺ Replay" } else { "▶ Play" },
         s.cell_playing,
-        |s: &mut AppState| {
-            if s.cell_stress == 0 {
-                s.guide_cell_stress(1);
-                return;
-            }
-            if s.cell_sev >= 0.999 {
-                s.cell_sev = 0.0;
-            }
-            s.cell_playing = !s.cell_playing;
-        },
+        AppState::toggle_cell_play,
     );
     let stage_i = ((s.cell_sev * 4.0) as usize).min(3);
-    let narration = format!("{} / 4 · {}", stage_i + 1, k.stages[stage_i]);
+    let narration = if s.cell_stress==0{
+        "Light → inner retina → photoreceptors. Red cells move inside the vessels; flow is shown in slow motion.".to_string()
+    }else{format!("{} / 4 · {}", stage_i + 1, k.stages[stage_i])};
+    let mut stages=row().w_full().gap(4.);
+    for (i,title) in ["Onset","Stress","Injury","Outcome"].iter().enumerate(){
+        stages=stages.child(stage_btn(*title,i==stage_i,move|s|{
+            s.set_cell_sev(i as f32*0.25);
+        }).grow(1.));
+    }
     col()
         .w(center_w)
         .gap(4.0)
         .padding(8.0)
-        .radius(3.0)
+        .radius(12.0)
         .fill(glass())
         .border(1.0, glass_border())
         .child(
@@ -279,13 +279,34 @@ fn progression_bar(s: &AppState, center_w: f32) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(txt(k.name, 10.0, 650.0, TEXT))
-                .child(txt(format!("kills: {}", k.kills), 8.6, 600.0, if s.cell_stress == 0 { GREEN } else { RED }))
-                .child(el().grow(1.0))
+                .child(txt(if center_w<650.{k.short}else{k.name}, 11.0, 650.0, TEXT).grow(1.).min_w(0.).wrap())
                 .child(play),
         )
-        .child(txt(narration, 10.0, 600.0, if s.cell_stress == 0 { PANEL_TEXT } else { ACCENT_INK }).w_full().wrap())
-        .child(sl)
+        .child(if s.cell_stress==0{el()}else{stages})
+        .child(para(narration, 10.8, if s.cell_stress == 0 { PANEL_TEXT } else { ACCENT_INK }))
+        .child(if s.cell_stress==0{el()}else{sl})
+}
+
+fn cue(s:&AppState,m:&Metrics,aspect:f32,bar_y:f32)->El{
+    let (label,point)=crate::cells::focus(s);
+    let Some((x,y))=project(s,aspect,point,m.w,m.main_h)else{return el()};
+    if x<m.center_x || x>m.center_x+m.center_w || y<58. || y>bar_y{return el()}
+    let cw=184_f32.min(m.center_w-8.);
+    let left=m.center_x+(m.center_w-cw)*if x>m.center_x+m.center_w*0.5{0.14}else{0.86};
+    let top=if m.w<860.{60.}else if m.center_w<640.{103.}else{79.};
+    let pulse=(s.circulation.time*4.).sin() as f32;
+    let r=10.+pulse*2.8;
+    let mut sh=Shape::new();
+    for (width,col) in [(4.,BG),(1.6,GOLD)]{
+        sh=sh.line([left+cw*0.5,top+14.],[x,y],width,rune::LineCap::Round,col);
+    }
+    sh=sh.rounded_rect([x-r,y-r,2.*r,2.*r],r,GOLD.alpha(0.32))
+        .rounded_rect([x-5.,y-5.,10.,10.],5.,BG)
+        .rounded_rect([x-3.,y-3.,6.,6.],3.,GOLD);
+    el().absolute(0.,0.).size(m.w,m.main_h)
+        .child(canvas(sh).absolute(0.,0.).size(m.w,m.main_h))
+        .child(el().absolute(left,top).size(cw,29.).center().radius(10.).fill(BG).border(1.,GOLD)
+            .child(txt(label,10.4,650.,ACCENT_INK)))
 }
 
 /// "Where am I?" inset: the whole eye with light entering through cornea and lens, a magnifier
@@ -491,14 +512,18 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     } else {
         flat_bar(row().gap(3.0).center_y().child(tools).child(el().size(1.0, 13.0).fill(BORDER)).child(zoom))
     };
-    let bar_h = 92.0;
+    let bar_h = if s.cell_stress==0{86.}else if m.center_w<500.{166.}else{142.};
     let bar_y = (m.main_h - 10.0 - bar_h).max(120.0);
     host = host
         .child(row().absolute(m.center_x, 8.0).w(m.center_w).justify_center().child(cam))
         .child(row().absolute(m.center_x, 37.0).w(m.center_w).justify_center().child(view))
-        .child(col().absolute(m.center_x, bar_y).w(m.center_w).child(progression_bar(s, m.center_w)))
-        .child(col().absolute(m.center_x + m.center_w - 262.0, bar_y - 176.0).child(eye_context(s)));
-    if s.cell_o2 {
+        .child(col().absolute(m.center_x, bar_y).w(m.center_w).child(progression_bar(s, m.center_w)));
+    if s.cell_stress!=0 && !s.labels {
+        host=host.child(cue(s,m,aspect,bar_y));
+    }else if m.center_w>910. && m.main_h>670. && !s.labels{
+        host=host.child(col().absolute(m.center_x+m.center_w-262.,bar_y-165.).child(eye_context(s)));
+    }
+    if s.cell_o2 && (s.cell_stress==0 || m.center_w>750.) {
         // Colour key for the oxygen map.
         let mut key = row().gap(0.0);
         for (i, c) in [0x331a73u32, 0x1a73d9, 0x33c773, 0xfac733, 0xe6382a].iter().enumerate() {
@@ -507,7 +532,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         }
         host = host.child(
             col()
-                .absolute(m.center_x + m.center_w * 0.5 - 120.0, if narrow { 96.0 } else { 70.0 })
+                .absolute(if s.cell_stress==0{m.center_x + m.center_w * 0.5 - 120.0}else{m.center_x+m.center_w*0.5-110.}, if narrow { 96.0 } else { 70.0 })
                 .gap(2.0)
                 .padding(5.0)
                 .radius(3.0)

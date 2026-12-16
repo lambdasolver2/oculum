@@ -486,6 +486,7 @@ pub const TOUR_STEPS: [TourStep; 11] = [
 pub const MAX_ACCOMMODATION_D: f64 = 9.5;
 
 pub struct AppState {
+    pub phone_sheet: u8,
     pub body: crate::body::Body,
     pub simulation: crate::simulation::Player,
     pub mri: Option<crate::mr_eye::Study>,
@@ -562,6 +563,7 @@ pub struct AppState {
     /// Clock time of the last Vision Lab raster refresh (playback throttling).
     pub last_vision_refresh: f64,
     pub cell_playing: bool,
+    pub circulation: crate::cells::Circulation,
     pub cell_selected: Option<i32>,
     pub cell_hovered: Option<i32>,
     /// 3D slicer: clip the 3D scene at the same plane / offset as the 2D section.
@@ -620,6 +622,7 @@ impl AppState {
     pub fn new() -> Self {
         let mut s = Self {
             body: crate::body::Body::new(),
+            phone_sheet: 0,
             simulation: Default::default(),
             mri: None,
             mode: Mode::Atlas,
@@ -671,6 +674,7 @@ impl AppState {
             show_adjust: false,
             last_vision_refresh: -1.0,
             cell_playing: false,
+            circulation: Default::default(),
             cell_selected: None,
             cell_hovered: None,
             slicer_3d: false,
@@ -842,6 +846,7 @@ impl AppState {
     /* --------------------------------- modes -------------------------------- */
 
     pub fn set_mode(&mut self, mode: Mode) {
+        self.phone_sheet=0;
         if self.mode == mode {
             return;
         }
@@ -891,6 +896,7 @@ impl AppState {
     /* --------------------------------- atlas -------------------------------- */
 
     pub fn select_structure(&mut self, id: Option<&'static str>) {
+        if id.is_some() && self.quiz.is_none() && !self.dissect {self.phone_sheet=2;}
         // Eye structures live at the eye scale (cross-links from other tabs land here).
         if let Some(key) = id {
             if self.sound { crate::picking::tick(); }
@@ -935,6 +941,7 @@ impl AppState {
     }
 
     pub fn select_cell(&mut self, kind: Option<i32>) {
+        if kind.is_some(){self.phone_sheet=2;}
         if kind.is_some() {
             if self.sound { crate::picking::tick(); }
             self.right_open = true;
@@ -1044,6 +1051,7 @@ impl AppState {
 
     /// Eye / Cells scale switch.
     pub fn set_micro(&mut self, on: bool) {
+        self.phone_sheet=0;
         self.quiz = None;
         if self.micro == on {
             return;
@@ -1064,6 +1072,7 @@ impl AppState {
     /// Guided animation for a cell killer: best view (2D illustration or 3D), O2 map, then play
     /// the progression from onset to end stage with narrated stages.
     pub fn guide_cell_stress(&mut self, i: usize) {
+        self.phone_sheet=0;
         self.right_open = true;
         let k = crate::cells::stress(i);
         self.cell_stress = i;
@@ -1071,11 +1080,22 @@ impl AppState {
         self.cell_o2 = k.guide_o2;
         self.cell_histo = false;
         self.set_dimension_2d(k.guide_2d);
-        self.cell_playing = i != 0;
+        self.cell_selected=None;
+        self.cell_hovered=None;
+        self.cell_playing=true;
+        self.orbit_yaw=0.;
+        self.orbit_pitch=0.;
+        self.labels=false;
+    }
+
+    pub fn toggle_cell_play(&mut self){
+        if self.cell_sev>=1.{self.cell_sev=0.;}
+        self.cell_playing=!self.cell_playing;
     }
 
     pub fn set_cell_sev(&mut self, v: f32) {
         if v.is_finite() {
+            self.cell_playing=false;
             self.cell_sev = v.clamp(0.0, 1.0);
         }
     }
@@ -1146,10 +1166,12 @@ impl AppState {
     }
 
     pub fn toggle_left_panel(&mut self) {
+        self.phone_sheet=0;
         self.left_open = !self.left_open;
     }
 
     pub fn toggle_right_panel(&mut self) {
+        self.phone_sheet=0;
         self.right_open = !self.right_open;
     }
 
@@ -1274,6 +1296,7 @@ impl AppState {
     /* ------------------------------- scenarios ------------------------------ */
 
     pub fn set_scenario(&mut self, id: ScenarioId) {
+        self.phone_sheet=0;
         self.quiz = None;
         self.right_open = true;
         self.dissect = false;

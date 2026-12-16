@@ -887,6 +887,16 @@ fn camera_bar(s: &AppState, center_w: f32) -> El {
 }
 
 fn view_bar(s: &AppState, center_w: f32) -> El {
+    if center_w<450. {
+        return flat_bar(row().gap(3.)
+            .child(stage_btn("Labels",s.labels,AppState::toggle_labels))
+            .child(stage_btn("Rotate",s.auto_rotate,|s|s.auto_rotate=!s.auto_rotate))
+            .child(stage_btn("Slicer",s.slicer_3d,|s|s.set_slicer_3d(!s.slicer_3d)))
+            .child(stage_btn("−",false,|s|s.zoom_by(0.85)))
+            .child(stage_btn("+",false,|s|s.zoom_by(1.18)))
+            .child(stage_btn("Fit",false,AppState::reset_zoom))
+            .child(stage_btn("Pan",s.pan_mode,|s|s.pan_mode=!s.pan_mode)));
+    }
     let show_quality = center_w >= 600.0;
     let mut r = row().gap(3.0).center_y();
     r = r
@@ -1080,8 +1090,8 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
     use crate::state::SlicePlane;
     let loc_w = 132.0;
     let loc_h = 62.0;
-    let inner = (center_w - 16.0 - 2.0 - loc_w - 12.0).max(120.0);
-    let mut planes = row().gap(3.0).center_y();
+    let inner = (center_w - 18.0 - if center_w<520.{0.}else{loc_w+12.}).max(120.0);
+    let mut planes = row().w(inner).flex_wrap().gap(3.0).center_y();
     for p in SlicePlane::ALL {
         planes = planes.child(stage_btn(p.label(), s.slice_plane == p, move |s: &mut AppState| s.set_slice_plane(p)));
     }
@@ -1166,7 +1176,7 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
         .border(1.0, glass_border())
         .items_start()
         .child(left)
-        .child(localizer)
+        .child(if center_w>=520.{localizer}else{el()})
 }
 
 fn sliders_bar(s: &AppState, center_w: f32) -> El {
@@ -1484,45 +1494,29 @@ fn shader_failed_overlay(m: &Metrics) -> El {
         )
 }
 
-fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
-    let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
-    crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
+fn surface_for(s:&AppState,cx:&mut Cx<AppState>,m:&Metrics,aspect:f32)->(El,ShaderStatus){
+    #[cfg(target_arch="wasm32")]
+    if s.camera!=CameraPreset::Section {
+        return crate::eye_tiles::surface(s,cx,m.w,m.main_h,aspect);
+    }
     let spec = ShaderSpec::new(crate::eye_shader::EYE_WGSL);
     let shader_state = cx.shader_status(&spec);
-    crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
     // Adaptive quality: draft while the camera moves, refined full-quality frame once still.
     let mut draft_kind = s.draft_kind();
     // Any click / toggle that changes the image renders a lite frame immediately, then refines.
     if draft_kind == 0 && refine_pending(cx, scene_sig(s, aspect)) {
         draft_kind = 1;
     }
-    let loading=shader_state==ShaderStatus::Pending;
-    let preview=loading && matches!(s.camera,CameraPreset::Home|CameraPreset::Anterior|CameraPreset::Lateral)
-        && !s.slicer_3d && s.cutaway==0. && s.explode==0. && !s.isolate_active();
-    let moving=draft_kind>0 || s.scenario_playing;
-    let budget = if preview || draft_kind==2 {
-        850_000.
-    }else if moving {
-        match s.camera {
-            CameraPreset::Fundus=>550_000.,
-            CameraPreset::Section=>480_000.,
-            CameraPreset::Pathway=>245_000.,
-            _=>135_000.,
-        }
-    }else if s.quality==crate::state::Quality::Performance {
-        480_000.
-    }else{
-        f32::INFINITY
-    };
-    let shader = eye_shader(s, aspect, draft_kind,preview);
-    let mut surface=crate::eye_shader::raster_layer(shader,m.w,m.main_h,budget);
-    if preview && cx.is_shader_ready(&ShaderSpec::new(crate::eye_shader::PREVIEW_WGSL)) {
-        // Trigger compilation only after the first interactive preview. Rune
-        // ignores prewarm_shader on wasm; a one-pixel draw schedules the job.
-        surface=el().absolute(0.,0.).size(m.w,m.main_h)
-            .child(el().absolute(0.,0.).size(1.,1.).shader(eye_shader(s,aspect,0,false)))
-            .child(surface);
-    }
+    let budget=if draft_kind>0 {480_000.}else{f32::INFINITY};
+    let shader=eye_shader(s,aspect,draft_kind,false);
+    (crate::eye_shader::raster_layer(shader,m.w,m.main_h,budget),shader_state)
+}
+
+fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
+    let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
+    crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
+    let (surface,shader_state)=surface_for(s,cx,m,aspect);
+    crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -1637,7 +1631,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let slicing_bar = s.camera == CameraPreset::Section || s.slicer_3d;
     let playable = s.scenario().time.play_speed > 0.0;
     let bar_h = if slicing_bar {
-        112.0
+        if m.center_w<520.{138.}else{112.}
     } else if s.show_adjust {
         if bar_rows == 1.0 { 96.0 } else { 134.0 }
     } else if playable {
@@ -1702,12 +1696,12 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             .justify_center()
             .child(view_bar(s, m.center_w)),
     )
-    .child(
+    .child(if m.w<860. {el()}else{
         row()
             .absolute(m.center_x, 8.0 + if two_cam_rows { 86.0 } else { 58.0 })
             .w(m.center_w)
             .justify_center()
-            .child(status),
+            .child(status)},
     )
     .child(instruments);
     if s.camera == CameraPreset::Section || s.slicer_3d {

@@ -233,6 +233,7 @@ fn choose(s: &AppState, m: &Metrics) -> El {
             s.simulation.film == i,
             move |s| {
                 s.simulation.film = i;
+                s.phone_sheet=0;
                 s.simulation.seek(0.0);
                 s.simulation.playing = true;
                 if s.sound {
@@ -388,6 +389,13 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             _ => 0.39 * (std::f32::consts::PI * t).sin().max(0.),
         };
         let anchor = cells::anchor_world(cells::cell_type(cell).unwrap(), s);
+        // Integrate over the chapter so seeking and playback have identical flow.
+        let mut blood=cells::Circulation::default();
+        for n in 0..48{
+            let x=(n as f32+0.5)*t/48.;
+            let sev=if kind==Pamm{x*x*(3.-2.*x)}else{0.39*(std::f32::consts::PI*x).sin()};
+            blood.advance(f64::from(t*CHAPTER/48.),stress as usize,sev);
+        }
         let half = (176. / aspect).max(75.);
         let cfg = eye::CamCfg {
             yaw: 0.36 - 0.58 * ease,
@@ -417,6 +425,7 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             0.,
             0.,
             0.,
+            blood.travel[0] as f32,blood.travel[1] as f32,blood.travel[2] as f32,
         ];
         let point = if section {
             Some((

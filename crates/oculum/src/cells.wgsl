@@ -3,6 +3,7 @@
 // 0 aspect | 1 time | 2 yaw | 3 pitch | 4 dist (3D) / half-height µm (2D) | 5..7 target
 // 8 fov scale | 9 mode (0 3D diorama, 1 2D H&E histology) | 10 stressor | 11 severity 0..1
 // 12 O2/ROS overlay | 13 quality (<0 draft) | 14 selected label kind | 15 hovered | 16 2D x offset (q)
+// 19..21 integrated travel (choroid, inner retinal, deep retinal) in illustrative µm.
 //
 // Local frame: q.x = a (lateral, world +Y), q.y = d (depth from Bruch's membrane toward the
 // vitreous, world x = 85 - d, so light enters from screen-left like a textbook figure), q.z = z.
@@ -141,17 +142,22 @@ fn c_po2_color(v: f32) -> vec3<f32> {
 
 // --- tissue blocks ----------------------------------------------------------------------------
 
-fn c_vessel_z(q: vec3<f32>, a0: f32, d0: f32, r: f32, wall: f32, flow: f32, rbc: vec3<f32>, res: CHit, wall_id: i32) -> CHit {
+fn c_vessel_z(q: vec3<f32>, a0: f32, d0: f32, r: f32, wall: f32, travel: f32, res: CHit, wall_id: i32) -> CHit {
     var o = res;
     let c = vec2<f32>(q.x - a0, q.y - d0);
     let rr = length(c);
     let dw = abs(rr - r) - wall;
     if (dw < o.d) { o = CHit(dw, wall_id); }
-    // Red cells stream along the vessel (z), deformed into parachute-like discs in capillaries.
-    let per = rbc.z * 3.2;
-    let lz = ((q.z - u(1u) * flow) % per + per) % per - per * 0.5;
-    let drb = c_ell(vec3<f32>(c.x, c.y, lz), vec3<f32>(rbc.x, rbc.x, rbc.y));
-    if (rbc.x > 0.01 && drb < o.d) { o = CHit(drb, 3); }
+    // Independent phases for neighbouring lumens. The cells elongate in
+    // narrow capillaries, but retain their size when the flow stops.
+    let narrow=r<3.0;
+    let radius=min(3.5,r-wall-0.18);
+    let spacing=select(8.7,10.2,narrow);
+    let phase=c_h21(vec2f(a0,d0));
+    let z=(fract((q.z-travel)/spacing+phase)-0.5)*spacing;
+    let bow=0.56*clamp(rr*rr/(radius*radius),0.,1.);
+    let drb=c_ell(vec3f(c,z+bow),vec3f(radius,radius,select(1.34,3.55,narrow)))*0.82;
+    if (drb < o.d) { o = CHit(drb, 3); }
     return o;
 }
 
@@ -166,18 +172,31 @@ fn c_map(qin: vec3<f32>) -> CHit {
     if (q.y < 0.0) {
         // Stroma slab with large vessels (Haller's, Sattler's) cut open at the front face.
         var stroma = max(abs(q.y + 37.0) - 23.0, abs(q.x) - 62.0);
-        let lv1 = length(vec2<f32>(((q.x + 15.0) % 40.0 + 40.0) % 40.0 - 20.0, q.y + 47.0)) - 11.0;
-        let lv2 = length(vec2<f32>(((q.x + 5.0) % 26.0 + 26.0) % 26.0 - 13.0, q.y + 25.0)) - 6.5;
+        // Longitudinal cut through a larger vessel. The lumen, wall and cell
+        // tracks share one centreline in illustration, histology and 3D.
+        let axis=vec2f(q.y+47.0-1.25*sin(q.x*0.055),q.z+1.6);
+        let lv1=length(axis)-10.3;
+        let lane=clamp(round((q.x-8.)/26.),-2.,2.)*26.+8.;
+        let lv2=length(vec2f(q.x-lane,q.y+25.))-6.5;
         stroma = max(stroma, -min(lv1, lv2));
         if (stroma < res.d) { res = CHit(stroma, 1); }
-        let flow = select(30.0, 30.0 * (1.0 - s), st == 1);
-        let rbc_on = select(1.0, 1.0 - 0.8 * s, st == 1);
-        res = c_vessel_z(q, ((q.x + 20.0) % 40.0 + 40.0) % 40.0 - 20.0 + q.x - (((q.x + 20.0) % 40.0 + 40.0) % 40.0 - 20.0) + (-15.0 + 20.0) * 0.0, -47.0, 11.0, 0.7, flow * 0.6, vec3<f32>(3.6 * rbc_on, 1.1, 5.0), res, 2);
+        let wall=abs(lv1)-0.65;
+        if(wall<res.d){res=CHit(wall,2);}
+        for(var j=0;j<3;j++){
+            let k=f32(j)-1.;
+            let period=13.0+1.6*k;
+            let dx=(fract((q.x-u(19u)*(1.-0.16*abs(k)))/period+0.38*k)-0.5)*period;
+            let across=axis.x-5.8*k-0.41*sin(q.x*0.11+k);
+            let depth=axis.y-0.9+0.34*sin(q.x*0.19+2.7*k);
+            let rb=c_ell(vec3f(dx,across,depth),vec3f(3.65,2.38,1.52));
+            if(rb<res.d){res=CHit(rb,3);}
+        }
+        res=c_vessel_z(q,lane,-25.,6.5,0.54,0.72*u(19u),res,2);
         // Choriocapillaris: wide fenestrated capillaries just under Bruch's membrane.
         let ai = round(q.x / 12.0);
         let cc_a = ai * 12.0;
         if (abs(ai) <= 5.0) {
-            res = c_vessel_z(q, cc_a, -9.6, 4.6, 0.45, flow, vec3<f32>(3.4 * rbc_on, 1.0, 4.2), res, 2);
+            res = c_vessel_z(q, cc_a, -9.6, 4.6, 0.45, u(19u),res,2);
         }
     }
     // ---------------- Bruch's membrane + drusen + RPE ----------------
@@ -339,18 +358,14 @@ fn c_map(qin: vec3<f32>) -> CHit {
         }
         // Retinal capillary plexuses: deep (OPL/INL), intermediate (INL/IPL), superficial (GCL).
         {
-            var flow = 18.0;
-            var rbc = 2.1;
-            if (st == 2) { flow = 18.0 * (1.0 - s); rbc = 2.1 * (1.0 - 0.85 * s); }
             let shifted = vec3<f32>(q.x, id_, q.z);
-            var dflow = flow;
-            var drbc = rbc;
-            if (st == 10) { dflow = flow * (1.0 - s); drbc = rbc * (1.0 - 0.85 * s); }
-            res = c_vessel_z(shifted, select(-45.0, 35.0, q.x > -5.0) + select(0.0, -40.0, q.x > -5.0 && q.x < 15.0), 118.0, 2.6, 0.45, dflow, vec3<f32>(drbc, 0.9, 3.4), res, 17);
-            res = c_vessel_z(shifted, select(-25.0, 15.0, q.x > -5.0) + select(0.0, 40.0, q.x > 35.0), 165.0, 2.6, 0.45, flow, vec3<f32>(rbc, 0.9, 3.4), res, 17);
+            let deep=clamp(round((q.x+5.)/40.),-1.,1.)*40.-5.;
+            let middle=clamp(round((q.x-15.)/40.),-1.,1.)*40.+15.;
+            res = c_vessel_z(shifted,deep,118.,2.6,0.45,u(21u),res,17);
+            res = c_vessel_z(shifted,middle,165.,2.6,0.45,u(20u),res,17);
             var sup_a = select(-35.0, 5.0, q.x > -15.0);
             sup_a = select(sup_a, 45.0, q.x > 25.0);
-            res = c_vessel_z(shifted, sup_a, 213.0, 2.8, 0.45, flow, vec3<f32>(rbc, 0.9, 3.4), res, 17);
+            res = c_vessel_z(shifted,sup_a,213.,2.8,0.45,u(20u),res,17);
             // Diabetic retinopathy: a microaneurysm on the deep plexus.
             if (st == 8 && s > 0.05) {
                 let ma = length(vec3<f32>(q.x - 35.0, id_ - 118.0, q.z + 5.0)) - (2.6 + 5.0 * s);

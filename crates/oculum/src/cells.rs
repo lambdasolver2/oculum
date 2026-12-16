@@ -8,6 +8,27 @@ use crate::state::AppState;
 
 pub const CELLS_WGSL: &str = include_str!("cells.wgsl");
 
+/// Continuous travel in micrometres. Integrating speed prevents red cells
+/// from reversing or teleporting when perfusion or severity changes.
+#[derive(Default)]
+pub struct Circulation {
+    pub time:f64,
+    pub travel:[f64;3],
+}
+impl Circulation {
+    pub fn advance(&mut self,dt:f64,stress:usize,s:f32) {
+        let remaining=|start:f32,end:f32|{
+            let x=f64::from(((s-start)/(end-start)).clamp(0.,1.));
+            1.-x*x*(3.-2.*x)
+        };
+        let choroid=if stress==1{remaining(0.,0.26)}else{1.};
+        let inner=match stress{2=>remaining(0.,0.2),8=>0.4+0.6*remaining(0.3,0.82),_=>1.};
+        let deep=match stress{10=>remaining(0.,0.25),8=>remaining(0.35,0.8),_=>inner};
+        self.time+=dt;
+        for (x,v) in self.travel.iter_mut().zip([23.*choroid,11.*inner,9.*deep]){*x+=v*dt;}
+    }
+}
+
 /// A cell type / layer shown in the cellular view (`kind` matches the shader ids).
 pub struct CellType {
     pub kind: i32,
@@ -186,7 +207,7 @@ pub const CELL_TYPES: &[CellType] = &[
         kind: 3,
         name: "Red blood cell",
         layer: "lumen",
-        anchor: [-36.0, -47.0, 0.4],
+        anchor: [-36.0, -47.0, -1.0],
         color: 0xcc1412,
         role: "Haemoglobin delivers O2; the choroid's very high flow keeps venous blood almost arterial (~90% saturated) — oxygen supply exceeds extraction.",
         supply: "—",
@@ -441,7 +462,39 @@ pub fn cell_type(kind: i32) -> Option<&'static CellType> {
 pub fn anchor_world(c: &CellType, state: &AppState) -> [f32; 3] {
     let gap = if state.cell_stress == 5 { 28.0 * state.cell_sev } else { 0.0 };
     let d = if c.anchor[1] > 12.0 { c.anchor[1] + gap } else { c.anchor[1] };
+    if c.kind==3 {
+        let a=(state.circulation.travel[0] as f32+6.5).rem_euclid(13.)-6.5-39.;
+        return [132.-1.25*(a*0.055).sin(),a,-0.7]
+    }
     [85.0 - d, c.anchor[0], c.anchor[2]]
+}
+
+/// One anatomical target for each of the four teaching stages per mechanism.
+/// A lost cell's marker denotes its former layer, not a surviving cell.
+pub fn focus(state:&AppState)->(&'static str,[f32;3]){
+    const TARGETS:[[i32;4];13]=[
+        [2,8,17,15],[2,8,6,5],[17,15,13,16],[6,5,7,5],[15,16,15,16],
+        [5,8,6,10],[6,6,7,5],[4,5,5,2],[17,17,17,15],[16,16,15,16],
+        [17,13,12,13],[5,8,6,10],[10,7,10,6],
+    ];
+    let stage=((state.cell_sev*4.) as usize).min(3);
+    let kind=TARGETS[state.cell_stress][stage];
+    let c=cell_type(kind).unwrap();
+    let mut at=anchor_world(c,state);
+    let label=match (state.cell_stress,stage){
+        (5,0)=>{at=[73.-14.*state.cell_sev,0.,0.];"Subretinal space"}
+        (7,0)=>{at=[86.,-28.,0.];"Drusen under the RPE"}
+        (7,3)=>{at=[85.,-26.,-2.];"Choroidal vessels"}
+        (8,1)=>{at=[-33.,35.,-5.];"Microaneurysm"}
+        (10,0)|(8,0)|(8,2)=>{at=[-33.,-5.,0.];"Deep capillary plexus"}
+        (2,0)=>{at=[-128.,5.,0.];"Superficial plexus"}
+        (_,_)=>match kind{
+            2=>"Choriocapillaris",5=>"Pigment epithelium",6=>"Rod outer segments",7=>"Cone outer segments",
+            8=>"Inner-segment mitochondria",10=>"Photoreceptor nuclei",12=>"Horizontal cell layer",
+            13=>"Bipolar cell layer",15=>"Ganglion cell layer",16=>"Nerve fibre layer",_=>c.name,
+        }
+    };
+    (label,at)
 }
 
 pub fn two_d(state: &AppState) -> bool {
@@ -457,11 +510,15 @@ pub fn cell_cfg(state: &AppState) -> CamCfg {
 }
 
 fn cell_cfg_base(state: &AppState) -> CamCfg {
+    let [aspect,centre,span]=crate::eye_shader::stage_fit();
+    let frame=(aspect*span).clamp(0.25,1.9);
+    let dist=(660./frame).max(410.)/state.zoom.clamp(0.45,4.);
+    let yaw=0.28+state.orbit_yaw;
+    let pitch=(0.12+state.orbit_pitch).clamp(-1.2,1.2);
+    let shift=(centre*2.-1.)*aspect*dist*17_f32.to_radians().tan();
     CamCfg {
-        yaw: 0.42 + state.orbit_yaw,
-        pitch: (0.16 + state.orbit_pitch).clamp(-1.2, 1.2),
-        dist: 390.0 / state.zoom.clamp(0.45, 4.0),
-        target: [0.0, 0.0, -6.0],
+        yaw,pitch,dist,
+        target: [-shift*yaw.cos(),0.,-6.+shift*yaw.sin()],
         view_mode: 0.0,
         fov_deg: 34.0,
     }
@@ -470,8 +527,8 @@ fn cell_cfg_base(state: &AppState) -> CamCfg {
 /// 2D histology framing: (half-height µm, x offset in q units).
 pub fn histo_fit(state: &AppState) -> (f32, f32) {
     let [aspect, cfrac, wfrac] = crate::eye_shader::stage_fit();
-    let usable = (wfrac * 0.62).clamp(0.12, 1.0);
-    let half = (330.0 / (2.0 * aspect.max(0.2) * usable)).clamp(70.0, 600.0) / state.zoom.clamp(0.45, 4.0);
+    let usable = (wfrac * if state.labels{0.62}else{0.87}).clamp(0.12, 1.0);
+    let half = (355.0 / (2.0 * aspect.max(0.2) * usable)).clamp(118.0, 760.0) / state.zoom.clamp(0.45, 4.0);
     (half, (cfrac * 2.0 - 1.0) * aspect + state.pan[0])
 }
 
@@ -500,13 +557,14 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
     ElementShader::new(CELLS_WGSL).uniforms(u)
 }
 
-pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 19] {
+pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 22] {
     let cfg = cell_cfg(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let (half, qoff) = histo_fit(state);
-    let floats: [f32; 19] = [
+    let [choroid,retinal,deep]=state.circulation.travel.map(|x|x as f32);
+    let floats = [
         aspect.max(0.2),
-        if state.cell_playing {state.shader_time}else{0.},
+        state.circulation.time as f32,
         cfg.yaw,
         cfg.pitch,
         if two_d(state) { half } else { cfg.dist },
@@ -525,6 +583,7 @@ pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 19] {
         state.pan[1],
         // 18: 2D style (0 cell illustration, 1 H&E histology).
         if state.cell_histo { 1.0 } else { 0.0 },
+        choroid,retinal,deep,
     ];
     floats
 }

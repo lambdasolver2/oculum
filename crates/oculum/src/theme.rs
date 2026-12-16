@@ -507,6 +507,9 @@ impl Metrics {
             (204.0, 248.0)
         };
         let main_h = (h - TOPBAR_H - FOOTER_H).max(120.0);
+        if w<860.{
+            return Self{w,h,main_h,left_w:w-16.,right_w:w-16.,center_x:6.,center_w:w-12.,left_open:true,right_open:true};
+        }
         let left_edge = if left_open { 8.0 + left_w } else { 8.0 + RAIL_W };
         let right_edge = if right_open { 8.0 + right_w } else { 8.0 + RAIL_W };
         let center_x = left_edge + 10.0;

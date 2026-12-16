@@ -122,6 +122,8 @@ mod cells_ui;
 mod case_ui;
 mod ddx_ui;
 mod eye_shader;
+#[cfg(target_arch="wasm32")]
+mod eye_tiles;
 mod flashes_ui;
 mod optics_ui;
 mod raster;
@@ -242,6 +244,18 @@ fn render_controls(s: &AppState, w: f32) -> El {
 }
 
 fn topbar(s: &AppState, w: f32) -> El {
+    if w<860. {
+        let controls=if s.mode==Mode::Atlas && s.mri.is_none(){
+            row().center_y().gap(4.).child(atlas_ui::dim_switch(s)).child(atlas_ui::scale_switch(s))
+        }else{
+            row().center_y().gap(7.).child(button("Eye",false,body::open_eye))
+                .child(section_title(if s.mri.is_some(){"Orbital MRI"}else{s.mode.label()}))
+        };
+        return row().w_full().h(TOPBAR_H).px(8.).center_y().justify_between()
+            .child(button("‹",false,body::show_body).label("Full body").h(33.).w(32.))
+            .child(controls)
+            .child(button("⋯",false,|s|s.phone_sheet=3).label("More").w(32.).h(33.));
+    }
     let mut tabs = row().gap(1.0).center_y().padding(4.0).radius(22.0).fill(glass()).border(1.0,BORDER);
     for mode in Mode::ALL {
         tabs = tabs.child(mode_tab(mode, s.mode == mode, w < 1240.0));
@@ -387,6 +401,15 @@ fn tour_controls(s: &AppState) -> El {
 }
 
 fn footer(s: &AppState, w: f32) -> El {
+    if w<860.{
+        let mut bar=row().w_full().center_y().h(FOOTER_H).px(5.).gap(4.).fill(PANEL);
+        for (i,label) in [(1,if s.mode==Mode::Simulation{"Causes"}else{"Systems"}),(2,"Details"),(3,"More")]{
+            bar=bar.child(button(label,s.phone_sheet==i,move|s|s.phone_sheet=if s.phone_sheet==i{0}else{i}).h(34.).grow(1.));
+        }
+        return bar.child(if s.mode==Mode::Simulation{
+            button(if s.simulation.playing{"Pause"}else{"Play"},true,|s|s.simulation.toggle()).h(34.)
+        }else{button("Simulation",false,|s|s.set_mode(Mode::Simulation)).h(34.)});
+    }
     if s.mode == Mode::Simulation { return simulation::transport(s,w); }
     if s.mri.is_some() {
         return row().w_full().h(FOOTER_H).px(14.).center_y().gap(10.).fill(PANEL)
@@ -394,7 +417,7 @@ fn footer(s: &AppState, w: f32) -> El {
             .child(el().grow(1.))
             .child(button("Patient case simulation",false,|s|s.set_mode(Mode::Simulation)));
     }
-    let show_scenario = matches!(s.mode, Mode::Atlas | Mode::Vision);
+    let show_scenario = s.mode == Mode::Vision;
     let mut bar = row()
         .w_full()
         .h(FOOTER_H)
@@ -675,15 +698,28 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Mode::Optics => optics_ui::panels(s, cx, &m),
     };
     // The middle element fills the remaining height; side panels float over it with absolute pins.
-    let main = el()
+    let mut main = el()
         .key("main-stack")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .fill(BG)
-        .child(stage)
-        .child(left)
-        .child(right);
+        .child(stage);
+    if w>=860. {main=main.child(left).child(right);}
+    else if s.phone_sheet!=0 {
+        let content=match s.phone_sheet{
+            1=>left,2=>right,
+            _=>{
+                let mut options=col().w_full().gap(8.).padding(12.).scroll(ScrollSpec{stick_bottom:false});
+                for mode in Mode::ALL{
+                    options=options.child(button(mode.label(),s.mode==mode,move|s|s.set_mode(mode)).h(34.));
+                }
+                options=options.child(button("Human anatomy",false,body::show_body).h(34.));
+                flat_panel(8.,8.,w-16.,m.panel_h(),"EXPLORE",None,None,options)
+            }
+        };
+        main=main.child(content);
+    }
     let mut root = col()
         .key("app-root")
         .w_full()
@@ -705,6 +741,8 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
+    #[cfg(target_arch="wasm32")]
+    let eye_changed = eye_tiles::poll(s,tx);
     if s.body.active {
         return body::poll(&mut s.body, t, tx);
     }
@@ -713,6 +751,8 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     s.clock = t;
     if s.mode == Mode::Simulation { return simulation::poll(s,dt as f32,tx); }
     let mut changed = picking::poll(s, tx);
+    #[cfg(target_arch="wasm32")]
+    {changed |= eye_changed;}
     let animating = s.auto_rotate || s.scenario_playing || s.tour_playing;
     let new_time = t as f32;
     if new_time != s.shader_time {
@@ -743,16 +783,13 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         }
     }
     if s.cell_playing && s.mode == Mode::Atlas && s.micro {
-        // Disease progression playback (~16 s from onset to end stage, then loops).
-        let next = s.cell_sev + dt as f32 / 18.0;
-        if next >= 1.0 {
-            s.cell_sev = 1.0;
-            s.cell_playing = false;
-        } else {
-            s.cell_sev = next;
+        if s.cell_stress!=0 {
+            s.cell_sev=(s.cell_sev+dt as f32/24.).min(1.);
+            s.cell_playing=s.cell_sev<1.;
         }
+        s.circulation.advance(dt,s.cell_stress,s.cell_sev);
         changed = true;
-        tx.wake_after(Duration::from_millis(80));
+        tx.wake_after(Duration::from_millis(33));
     }
     if s.auto_rotate && s.mode == Mode::Atlas {
         s.orbit_yaw = (s.orbit_yaw + dt as f32 * 0.35).rem_euclid(std::f32::consts::TAU);
@@ -878,14 +915,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "7" => { s.set_mode(Mode::Simulation); true }
             " " => {
                 if s.mode == Mode::Atlas && s.micro {
-                    if s.cell_stress == 0 {
-                        s.guide_cell_stress(1);
-                    } else {
-                        if s.cell_sev >= 0.999 {
-                            s.cell_sev = 0.0;
-                        }
-                        s.cell_playing = !s.cell_playing;
-                    }
+                    s.toggle_cell_play();
                     true
                 } else if matches!(s.mode, Mode::Atlas | Mode::Vision) {
                     s.toggle_play();
@@ -930,7 +960,7 @@ pub fn start() {
     let spec = AppSpec {
         title: "OCULUM — Human Anatomy Atlas",
         size: (1280.0, 860.0),
-        min_size: Some((940.0, 640.0)),
+        min_size: Some((320.0, 480.0)),
         init: AppState::new,
         view,
         scenes: &[],
