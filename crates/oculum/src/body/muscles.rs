@@ -35,6 +35,30 @@ impl Explorer {
 fn matches(name: &str, terms: &str) -> bool {
     terms.split('|').any(|term| name.contains(term))
 }
+
+// Tint the visible pixels at presentation time. Even when a replay drops
+// samples, the colours follow the exact phase selected in the controller.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) fn highlight(b: &Body, rgba: &mut [u8], ids: &[u8]) {
+    let parts = &catalog().parts;
+    let mut gold = vec![false; parts.len() + 1];
+    for &id in &b.tree.original {
+        gold[id + 1] = b.muscle.is_prime(&parts[id]);
+    }
+    for (pixel, hit) in rgba.chunks_exact_mut(4).zip(ids.chunks_exact(4)) {
+        if hit == [0; 4] {
+            continue;
+        }
+        let id = u32::from_le_bytes(hit.try_into().unwrap()) as usize;
+        if gold.get(id) == Some(&true) {
+            // Retain shadows and fibre detail across all three model styles.
+            let light = (2 * pixel[0] as u16 + pixel[1] as u16 + pixel[2] as u16) / 4;
+            pixel[0] = (118 + light).min(255) as u8;
+            pixel[1] = (68 + light * 3 / 4).min(255) as u8;
+            pixel[2] = (10 + light / 3) as u8;
+        }
+    }
+}
 fn center(p: &Part) -> [f32; 3] {
     std::array::from_fn(|i| (p.bounds[0][i] + p.bounds[1][i]) * 0.5)
 }

@@ -11,14 +11,13 @@ struct Sample {
 struct Film {
     base: gpu::Job,
     motion: muscles::Explorer,
-    movers: Vec<usize>,
     samples: Vec<Sample>,
     count: usize,
     bytes: usize,
     stride: usize,
     cursor: usize,
     waiting: Option<u64>,
-    last: Option<(usize, Option<usize>)>,
+    last: Option<(usize, Option<usize>, [usize; 2])>,
     live: bool,
 }
 
@@ -42,11 +41,6 @@ impl Film {
         };
         self.motion.progress = self.cursor as f32 / steps as f32;
         job.view[16..20].copy_from_slice(&self.motion.uniform());
-        for &i in &self.movers {
-            if self.motion.is_prime(&catalog().parts[i]) {
-                job.colors[i + 1] = (job.colors[i + 1] & 0xff00_0000) | 0xf7a337;
-            }
-        }
         job.key = job.key.rotate_left(11) ^ (self.cursor as u64 + 1);
         self.waiting = Some(job.key);
         gpu::submit(job);
@@ -66,15 +60,9 @@ pub(super) fn current(key: u64) -> bool {
     })
 }
 pub(super) fn start(b: &Body, base: gpu::Job) {
-    let movers = b
-        .visible()
-        .into_iter()
-        .filter(|&i| catalog().parts[i].layer == 1)
-        .collect();
     let mut film = Film {
         base,
         motion: b.muscle.clone(),
-        movers,
         samples: vec![],
         count: match b.muscle.motion {
             Some(0 | 1) => 48,
@@ -159,10 +147,11 @@ pub(super) fn present(b: &mut Body, tx: &mut Tx) -> bool {
         } else {
             (b.muscle.progress * (n - 1) as f32).round() as usize
         };
-        if f.last == Some((i, b.hover)) {
+        let key = (i, b.hover, b.muscle.focus_phases());
+        if f.last == Some(key) {
             return false;
         }
-        f.last = Some((i, b.hover));
+        f.last = Some(key);
         let sample = &f.samples[i];
         let (w, h) = (f.base.width, f.base.height);
         let bytes = (w * h * 4) as usize;
@@ -175,6 +164,7 @@ pub(super) fn present(b: &mut Body, tx: &mut Tx) -> bool {
             f.live = true;
             return true;
         }
+        muscles::highlight(b, &mut color, &b.ids);
         if let Some(id) = b.hover {
             let target = ((id + 1) as u32).to_le_bytes();
             for (p, hit) in color.chunks_exact_mut(4).zip(b.ids.chunks_exact(4)) {

@@ -25,7 +25,7 @@ struct Vertex {
     @location(4) fibre: vec4f, // transverse pair, longitudinal, fan radius
 }
 fn fibrous(paint: u32) -> bool {
-    return paint==0xd56855u || paint==0xe7d8c5u || paint==0xf7a337u;
+    return paint==0xd56855u || paint==0xe7d8c5u;
 }
 fn rotate(v: vec3f) -> vec3f {
     let c = cos(camera.angles.x);
@@ -83,7 +83,10 @@ fn pose(src:vec3f,segment:u32)->vec3f{
         p=joint(p,shoulder,X,arm*stride*0.48);
         p.y+=0.025*run*sin(2.0*t);
     }else if(k<=4){
-        let bend=select(cycle,0.5+0.5*sin(2.0*t),k==3);
+        let phase=camera.motion.y;
+        let crouch=smoothstep(0.0,0.24,phase)*(1.0-smoothstep(0.24,0.38,phase));
+        let landing=smoothstep(0.62,0.73,phase)*(1.0-smoothstep(0.73,1.0,phase));
+        let bend=select(cycle,crouch+0.78*landing,k==3);
         // Cancel the net shin rotation at the ankle to keep the soles level.
         p=joint(p,ankle,X,-foot*0.48*bend);
         p=joint(p,knee,X,shin*1.52*bend);
@@ -91,7 +94,7 @@ fn pose(src:vec3f,segment:u32)->vec3f{
         p=joint(p,shoulder,X,-arm*1.46);
         p.y-=0.424*(1.0-cos(1.04*bend))+0.36*(1.0-cos(0.48*bend));
         p.z-=0.424*sin(1.04*bend)-0.36*sin(0.48*bend);
-        if(k==3){p.y+=0.21*max(0.0,-sin(t));}
+        if(k==3){p.y+=0.21*sin(3.14159265*clamp((phase-0.38)/0.24,0.0,1.0));}
     }else if(k<=6){
         p=joint(p,elbow,X,-forearm*1.54*cycle);
         p=joint(p,shoulder,X,arm*(0.77*cycle-select(0.0,1.57,k==5)));
@@ -424,7 +427,7 @@ fn highlight(id:u32,color:vec3f,edge:f32)->vec4f {
             let fibres=tissue.a-0.48;
             // Pale septa continue into the insertion along the same fascicles.
             let insertion=select(smoothstep(0.09,0.89,tissue.b+0.27*fibres),1.0,packed==0xe7d8c5u);
-            let belly=select(vec3f(0.79,0.296,0.243),base,packed==0xf7a337u);
+            let belly=vec3f(0.79,0.296,0.243);
             let septa=smoothstep(0.19,0.50,fibres);
             base=mix(belly+vec3f(0.26,0.20,0.17)*fibres,
                      vec3f(0.948,0.906,0.836)+0.13*fibres,

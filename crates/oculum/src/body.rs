@@ -957,8 +957,6 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
                 0xf6c868
             } else if b.compare_mode && b.selected == Some(i) {
                 0x71d6ff
-            } else if !movie && b.muscle.is_prime(p) {
-                0xf7a337
             } else {
                 paint(p)
             };
@@ -1016,8 +1014,11 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     if let Some(result) = gpu::take() {
         match result {
-            Ok(frame) => {
+            Ok(mut frame) => {
                 let first = b.ids.is_empty();
+                if b.muscle.motion.is_some() {
+                    muscles::highlight(b, &mut frame.rgba, &frame.ids);
+                }
                 b.key = frame.key;
                 b.ids = frame.ids;
                 b.size = [frame.width, frame.height];
@@ -2767,7 +2768,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             w - rw - 20.,
             84.,
             rw,
-            panel_h.min(675.),
+            // Keep the last muscle row clear of the floating scene tools.
+            panel_h.min((h - 84. - 90.).clamp(140., 780.)),
             muscles::controller(b),
         ));
     }

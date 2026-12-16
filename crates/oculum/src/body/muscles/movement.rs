@@ -2,6 +2,7 @@ use super::*;
 use std::time::Duration;
 const SPEEDS: [(f32, &str); 4] = [(1., "1×"), (0.5, "0.5×"), (0.25, "0.25×"), (0.1, "0.1×")];
 const GAIT: &str = "gluteus maximus|gluteus medius|vastus|rectus femoris|biceps femoris|semitendinosus|semimembranosus|soleus|gastrocnemius|tibialis anterior|iliacus|psoas major";
+const PRESS: &str = "pectoralis major|triceps brachii|clavicular part of deltoid|serratus anterior";
 pub(super) const GROUPS: [&str; 8] = [
     "Locomotion",
     "Strength training",
@@ -21,7 +22,7 @@ pub(super) const MOTIONS: [(usize, &str, f32, &str); 35] = [
         0,
         "Vertical jump",
         0.,
-        "gluteus maximus|vastus|gastrocnemius",
+        "gluteus maximus|rectus femoris|vastus|biceps femoris|semitendinosus|semimembranosus|gastrocnemius|soleus",
     ),
     (
         1,
@@ -29,13 +30,8 @@ pub(super) const MOTIONS: [(usize, &str, f32, &str); 35] = [
         0.,
         "gluteus maximus|rectus femoris|vastus|biceps femoris|semitendinosus|semimembranosus|gastrocnemius|soleus|gluteus medius",
     ),
-    (
-        1,
-        "Push-ups",
-        0.,
-        "pectoralis major|triceps brachii|serratus anterior",
-    ),
-    (1, "Dips", 0., "triceps brachii|pectoralis major"),
+    (1, "Push-ups", 0., PRESS),
+    (1, "Dips", 0., PRESS),
     (
         2,
         "Abduction",
@@ -101,7 +97,7 @@ pub(super) const MOTIONS: [(usize, &str, f32, &str); 35] = [
         5,
         "Extension",
         20.,
-        "gluteus maximus|semitendinosus|biceps femoris",
+        "gluteus maximus|semitendinosus|semimembranosus|long head of biceps femoris",
     ),
     (
         5,
@@ -252,7 +248,7 @@ fn action(i: usize) -> &'static str {
         }
     }
 }
-fn phases(i: usize) -> &'static [(f32, &'static str, &'static str)] {
+pub(super) fn phases(i: usize) -> &'static [(f32, &'static str, &'static str)] {
     match i {
         0 => &[
             (
@@ -288,7 +284,7 @@ fn phases(i: usize) -> &'static [(f32, &'static str, &'static str)] {
             (
                 0.73,
                 "Mid-swing",
-                "The thigh advances and the knee begins to straighten.",
+                "Tibialis anterior keeps the toes clear as the knee straightens.",
             ),
             (
                 0.87,
@@ -297,42 +293,124 @@ fn phases(i: usize) -> &'static [(f32, &'static str, &'static str)] {
             ),
         ],
         1 => &[
-            (0., "Contact", "The foot meets the ground."),
             (
-                0.14,
-                "Support",
-                "The hip and knee extensors support the trunk.",
+                0.,
+                "Shock absorption",
+                "The gluteals, quadriceps and calf control loading on contact.",
             ),
-            (0.3, "Push-off", "The calf helps drive the body forward."),
             (
-                0.5,
-                "Recovery",
-                "Knee flexion brings the heel up as the thigh swings forward.",
+                0.16,
+                "Propulsion",
+                "The quadriceps and calf help drive the body forward.",
             ),
-            (0.85, "Reach", "The knee extends before contact."),
+            (
+                0.36,
+                "First flight phase",
+                "Iliopsoas starts bringing the thigh forward after toe-off.",
+            ),
+            (
+                0.50,
+                "Leg recovery",
+                "The hip flexes and tibialis anterior lifts the forefoot.",
+            ),
+            (
+                0.86,
+                "Second flight phase",
+                "The hamstrings slow the leg before the next contact.",
+            ),
         ],
         2 => &[
-            (0., "Countermovement", "The knees and hips bend."),
             (
-                0.125,
-                "Take-off",
-                "The hips and knees extend to accelerate the body upward.",
+                0.,
+                "Countermovement",
+                "Hip and knee extensors control the downward movement.",
             ),
-            (0.5, "Flight", "The feet clear the ground."),
-            (0.875, "Landing", "The knees bend to absorb the landing."),
+            (
+                0.24,
+                "Take-off",
+                "Hip, knee and ankle extensors accelerate the body upward.",
+            ),
+            (
+                0.38,
+                "Flight",
+                "The feet clear the ground. There is no ground push in flight.",
+            ),
+            (
+                0.62,
+                "Landing",
+                "Hip, knee and ankle muscles absorb the landing.",
+            ),
+            (
+                0.73,
+                "Recovery",
+                "The gluteals and quadriceps return the body to standing.",
+            ),
         ],
-        3..=5 => &[
+        3 => &[
             (
                 0.,
                 "Descent",
                 "The extensors lengthen under load to control the descent.",
             ),
             (
+                0.42,
+                "Bottom position",
+                "The calf controls shin position as hip and knee motion reverses.",
+            ),
+            (
+                0.58,
+                "Ascent",
+                "The gluteus maximus and quadriceps straighten the hips and knees.",
+            ),
+        ],
+        4 => &[
+            (
+                0.,
+                "Hand support",
+                "Triceps holds the elbows straight. Serratus steadies the shoulder blades.",
+            ),
+            (
+                0.08,
+                "Descent",
+                "Pectoralis major and triceps control the descent.",
+            ),
+            (
                 0.45,
                 "Bottom position",
-                "The movement slows before changing direction.",
+                "Pectoralis major and anterior deltoid control the shoulder at the bottom.",
             ),
-            (0.55, "Ascent", "The extensors shorten to raise the body."),
+            (
+                0.55,
+                "Pressing up",
+                "The chest and anterior deltoid assist as triceps straightens the elbows.",
+            ),
+            (
+                0.88,
+                "End of the press",
+                "Triceps finishes elbow extension and serratus draws the shoulder blades forward.",
+            ),
+        ],
+        5 => &[
+            (
+                0.,
+                "Bar support",
+                "Triceps holds the elbows straight while serratus steadies the shoulder blades.",
+            ),
+            (
+                0.09,
+                "Descent",
+                "The chest, anterior deltoid and triceps control the descent.",
+            ),
+            (
+                0.45,
+                "Bottom position",
+                "Pectoralis major and anterior deltoid help reverse shoulder extension.",
+            ),
+            (
+                0.55,
+                "Ascent",
+                "The chest and anterior deltoid assist as triceps extends the elbows.",
+            ),
         ],
         _ => &[
             (0., "Prime movers", ""),
@@ -347,6 +425,40 @@ fn phases(i: usize) -> &'static [(f32, &'static str, &'static str)] {
                 "Scrub back toward the start to compare the two positions. The angle describes this example, not a limit for every joint.",
             ),
         ],
+    }
+}
+
+fn phase_at(i: usize, progress: f32) -> usize {
+    phases(i)
+        .partition_point(|step| step.0 <= progress)
+        .saturating_sub(1)
+}
+
+// Teaching emphasis, not an EMG estimate. Stabilizers can contribute even
+// when they aren't the focus of the current phase.
+fn focus(i: usize, phase: usize) -> &'static str {
+    match (i, phase) {
+        (0, 0) | (1, 4) => {
+            "gluteus maximus|biceps femoris|semitendinosus|semimembranosus|tibialis anterior"
+        }
+        (0, 1) => "gluteus maximus|gluteus medius|vastus|rectus femoris|tibialis anterior",
+        (0, 2) => "gluteus medius|soleus|gastrocnemius",
+        (0, 3) => "soleus|gastrocnemius",
+        (0, 4) => "soleus|gastrocnemius|iliacus|psoas major",
+        (0, 5) | (1, 3) => "iliacus|psoas major|tibialis anterior",
+        (0, 6) => "tibialis anterior",
+        (0, 7) => "biceps femoris|semitendinosus|semimembranosus|tibialis anterior",
+        (1, 0) => "gluteus maximus|gluteus medius|vastus|rectus femoris|soleus|gastrocnemius",
+        (1, 1) => "vastus|rectus femoris|soleus|gastrocnemius",
+        (1, 2) => "iliacus|psoas major",
+        (2, 2) => "",
+        (2, 1 | 3) | (3, 1) => "gluteus maximus|rectus femoris|vastus|soleus|gastrocnemius",
+        (2 | 3, _) => "gluteus maximus|rectus femoris|vastus",
+        (4 | 5, 0) | (4, 4) => "triceps brachii|serratus anterior",
+        (4, 1) => "pectoralis major|triceps brachii",
+        (4 | 5, 2) => "pectoralis major|clavicular part of deltoid",
+        (4 | 5, _) => "pectoralis major|triceps brachii|clavicular part of deltoid",
+        _ => MOTIONS[i].3,
     }
 }
 
@@ -380,6 +492,16 @@ impl Explorer {
         self.progress = progress;
         self.reverse = progress >= 1.;
     }
+    pub fn focus_phases(&self) -> [usize; 2] {
+        let Some(i) = self.motion else { return [0; 2] };
+        let right = phase_at(i, self.progress);
+        let left = if i < 2 {
+            phase_at(i, (self.progress + 0.5).fract())
+        } else {
+            right
+        };
+        [right, left]
+    }
     pub fn is_prime(&self, p: &Part) -> bool {
         let Some(i) = self.motion else {
             return false;
@@ -387,25 +509,9 @@ impl Explorer {
         if p.layer != 1 {
             return false;
         }
-        let terms = match i {
-            0 | 1 => {
-                let t =
-                    (self.progress + if p.name.starts_with("Left ") { 0.5 } else { 0. }).fract();
-                if t < 0.1 {
-                    "gluteus maximus|vastus|rectus femoris|tibialis anterior"
-                } else if t < 0.3 {
-                    "gluteus medius|vastus|soleus"
-                } else if t < 0.6 {
-                    "gluteus medius|soleus|gastrocnemius"
-                } else if t < 0.87 {
-                    "iliacus|psoas major|rectus femoris|tibialis anterior"
-                } else {
-                    "biceps femoris|semitendinosus|semimembranosus|tibialis anterior"
-                }
-            }
-            _ => MOTIONS[i].3,
-        };
-        matches(&p.name, terms)
+        let phase = self.focus_phases()[usize::from(p.name.starts_with("Left "))];
+        let terms = focus(i, phase);
+        !terms.is_empty() && matches(&p.name, terms)
     }
     pub fn uniform(&self) -> [f32; 4] {
         let Some(i) = self.motion else { return [0.; 4] };
@@ -453,7 +559,13 @@ pub(super) fn movement(b: &mut Body, i: usize) {
         .muscle
         .motion
         .is_some_and(|j| MOTIONS[j].0 == MOTIONS[i].0);
-    let (speed, both) = (b.muscle.speed, b.muscle.both);
+    // Walking/running default to a right-side cycle; the jump and strength
+    // exercises are bilateral. Preserve the user's choice within each set.
+    let both = match b.muscle.motion {
+        Some(j) if same_group && (j < 2) == (i < 2) => b.muscle.both,
+        _ => (2..=5).contains(&i),
+    };
+    let speed = b.muscle.speed;
     reset(b);
     b.muscle.motion = Some(i);
     b.muscle.last = b.last_frame;
@@ -464,7 +576,7 @@ pub(super) fn movement(b: &mut Body, i: usize) {
     } else {
         0
     };
-    b.muscle.both = same_group && both;
+    b.muscle.both = both;
     b.phone = phone::Sheet::Movement;
     b.muscle.playing = true;
     b.region = match MOTIONS[i].0 {
@@ -486,7 +598,7 @@ fn load_parts(b: &mut Body, i: usize) {
         let left = n.starts_with("Left ");
         let include = if p.layer == 1 {
             (!left || (group < 2 && b.muscle.both))
-                && !matches(n, "sheath|bursa")
+                && !matches(n, "sheath|bursa|tendon of")
                 && (matches(n, terms) || (!antagonist(i).is_empty() && n.contains(antagonist(i))))
         } else {
             let seg = segment(p);
@@ -552,9 +664,7 @@ pub(in crate::body) fn controller(b: &Body) -> El {
     };
     let steps = phases(i);
     let current = if g < 2 {
-        steps
-            .partition_point(|s| s.0 <= m.progress)
-            .saturating_sub(1)
+        phase_at(i, m.progress)
     } else {
         m.lesson
     };
@@ -591,7 +701,7 @@ pub(in crate::body) fn controller(b: &Body) -> El {
     }
     let mut panel = col()
         .w_full()
-        .gap(12.)
+        .gap(8.)
         .child(heading("MOVEMENTS", |s| {
             reset(&mut s.body);
             s.body.load_system(1);
@@ -602,50 +712,83 @@ pub(in crate::body) fn controller(b: &Body) -> El {
         .child(section_title(title))
         .child(
             row()
+                .w_full()
                 .gap(6.)
                 .center_y()
-                .child(chip("‹", false, move |s| {
-                    let prev = if current == 0 && g < 2 {
-                        steps.len() - 1
-                    } else {
-                        current.saturating_sub(1)
-                    };
-                    jump(&mut s.body, prev)
-                }))
-                .child(txt(format!("{:02}  {label}", current + 1), 11., 600., TEXT))
-                .child(chip("›", false, move |s| {
-                    let next = if g < 2 {
-                        (current + 1) % steps.len()
-                    } else {
-                        (current + 1).min(steps.len() - 1)
-                    };
-                    jump(&mut s.body, next)
-                })),
+                .child(
+                    chip("‹", false, move |s| {
+                        let prev = if current == 0 && g < 2 {
+                            steps.len() - 1
+                        } else {
+                            current.saturating_sub(1)
+                        };
+                        jump(&mut s.body, prev)
+                    })
+                    .w(34.)
+                    .px(0.)
+                    .key("phase-prev"),
+                )
+                .child(
+                    txt(format!("{:02}  {label}", current + 1), 11., 600., TEXT)
+                        .grow(1.)
+                        .min_w(0.)
+                        .single_line()
+                        .align(rune::Align::Center),
+                )
+                .child(
+                    chip("›", false, move |s| {
+                        let next = if g < 2 {
+                            (current + 1) % steps.len()
+                        } else {
+                            (current + 1).min(steps.len() - 1)
+                        };
+                        jump(&mut s.body, next)
+                    })
+                    .w(34.)
+                    .px(0.)
+                    .key("phase-next"),
+                ),
         )
         .child(phases)
-        .child(para(
-            if g >= 2 && current == 0 {
-                action(i)
-            } else {
-                hint
-            },
-            11.,
-            TEXT,
-        ));
+        .child(
+            col().w_full().h(if g < 2 { 74. } else { 94. }).child(
+                para(
+                    if g >= 2 && current == 0 {
+                        action(i)
+                    } else {
+                        hint
+                    },
+                    11.,
+                    TEXT,
+                )
+                .key("phase-caption"),
+            ),
+        );
     if g >= 2 {
         panel = panel.child(para(plane(i), 10.5, MUTED));
     }
     panel = panel
         .child(speeds)
-        .child(row().w_full().gap(4.).flex_wrap()
-            .child(button("Detailed replay",!b.live_motion,|s|s.body.live_motion=false))
-            .child(button("Live",b.live_motion,|s|s.body.live_motion=true)))
+        .child(
+            row()
+                .w_full()
+                .gap(4.)
+                .flex_wrap()
+                .child(button("Detailed replay", !b.live_motion, |s| {
+                    s.body.live_motion = false
+                }))
+                .child(button("Live", b.live_motion, |s| s.body.live_motion = true)),
+        )
         .child(
             row()
                 .gap(6.)
-                .child(chip(if m.playing { "Pause" } else { "Play" }, true, |s| {
-                    s.body.muscle.playing = !s.body.muscle.playing
-                }))
+                .child(
+                    chip(if m.playing { "Pause" } else { "Play" }, true, |s| {
+                        s.body.muscle.playing = !s.body.muscle.playing
+                    })
+                    .w(74.)
+                    .key("motion-play"),
+                )
                 .child(chip("Reframe", false, move |s| reframe(&mut s.body, i))),
         )
         .child(stepped_slider(
@@ -665,10 +808,10 @@ pub(in crate::body) fn controller(b: &Body) -> El {
             |s, t| s.body.muscle.scrub(t),
         ))
         .child(rule_line())
-        .child(eyebrow(if g < 2 && !m.both {
-            "RIGHT SIDE"
+        .child(eyebrow(if g < 2 && (!m.both || (i < 2 && !m.expanded)) {
+            "RIGHT SIDE · GOLD = IN FOCUS"
         } else {
-            "MUSCLES IN FOCUS"
+            "MUSCLES · GOLD = IN FOCUS"
         }));
     let mut options = row().w_full().flex_wrap().gap(5.);
     if g < 2 {
@@ -681,36 +824,69 @@ pub(in crate::body) fn controller(b: &Body) -> El {
         s.body.muscle.expanded = !s.body.muscle.expanded
     })));
     let visible = b.visible();
+    let mut rows = col().w_full().gap(3.);
     for muscle in prime
         .split('|')
         .chain(std::iter::once(antagonist(i)))
         .filter(|t| !t.is_empty())
     {
         let opposing = muscle == antagonist(i);
+        // The compound exercises use phase-level muscle groups. Keep each
+        // group in a fixed row; All muscles exposes the individual meshes.
+        let group = if g < 2 && !m.expanded {
+            match muscle {
+                "vastus" => "Quadriceps",
+                "biceps femoris" => "Hamstrings",
+                "gastrocnemius" => "Triceps surae",
+                "iliacus" => "Iliopsoas",
+                "rectus femoris" | "semitendinosus" | "semimembranosus" | "soleus"
+                | "psoas major" => continue,
+                "clavicular part of deltoid" => "Anterior deltoid",
+                "gluteus maximus" => "Gluteus maximus",
+                "gluteus medius" => "Gluteus medius",
+                "tibialis anterior" => "Tibialis anterior",
+                "pectoralis major" => "Pectoralis major",
+                "triceps brachii" => "Triceps brachii",
+                "serratus anterior" => "Serratus anterior",
+                _ => muscle,
+            }
+        } else {
+            ""
+        };
         for &id in visible
             .iter()
             .filter(|&&id| {
                 let p = &catalog().parts[id];
-                p.layer == 1 && p.name.contains(muscle)
+                p.layer == 1
+                    && p.name.contains(muscle)
+                    && (m.expanded || !p.name.starts_with("Left "))
             })
             .take(if m.expanded { usize::MAX } else { 1 })
         {
             let p = &catalog().parts[id];
             let active = m.is_prime(p);
+            let name = if group.is_empty() {
+                p.name.as_str()
+            } else {
+                group
+            };
             let title = format!(
                 "{}  {}{}",
                 if active { "●" } else { "○" },
-                p.name,
+                name,
                 if opposing { " · antagonist" } else { "" }
             );
-            panel = panel.child(
-                txt(title, 10.6, 550., if active { GOLD } else { TEXT })
+            rows = rows.child(
+                txt(title, 10.6, 550., if active { GOLD } else { MUTED })
                     .w_full()
                     .wrap()
+                    .radius(7.)
+                    .fill(if active { GOLD_BG } else { CARD })
+                    .px(8.)
                     .py(4.)
                     .role("button")
                     .focusable(true)
-                    .label(&p.name)
+                    .label(name)
                     .on_press(move |s: &mut AppState| {
                         s.body.muscle.playing = false;
                         s.body.selected = Some(id);
@@ -719,5 +895,5 @@ pub(in crate::body) fn controller(b: &Body) -> El {
             );
         }
     }
-    panel.child(para("Illustrative motion. Joint centres and muscle deformation are approximate. Angles are teaching examples, not measured biomechanics.",10.0,MUTED))
+    panel.child(rows).child(para("Gold marks the muscles featured in this phase. Motion and deformation are illustrative, not measured biomechanics.",10.0,MUTED))
 }
