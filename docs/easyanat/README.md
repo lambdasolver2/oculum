@@ -11,9 +11,10 @@ Z-Anatomy and BodyParts3D meshes, photography, scans and other resources.
 
 For implemented coverage see the [mesh audit](coverage.md), [system presets](organ-system-coverage.md)
 and [initial desktop comparison](comparison.md). Menu counts below describe the reference.
-OCULUM's lessons, quizzes and notes are original. The imaging collection covers a
-CT study, PA chest radiograph, two orbital MRI templates, numbered model plates,
-voxel models and historical drawings. This is a subset of the reference collection.
+OCULUM's lessons, quizzes and notes are original. The imaging collection covers
+13 CT crops, 11 radiographs, three regional MRI volumes and two orbital MRI templates,
+numbered model plates, voxel models and 48 historical drawings. This is a subset
+of the reference collection. See [the screen evidence matrix](screens.md).
 
 - [Explore and 3D anatomy](3d-atlas.md) — 9 top-level systems, 34 expandable menus,
   323 paths. This is a count of navigable entries; not every destination was tested.
@@ -32,15 +33,38 @@ not form a screenshot of every possible combination.
 
 | Workflow | Implementation |
 |---|---|
-| Explore | Rust/Rune full-screen workspace with 10 system shortcuts, 16 layer controls, regional camera presets, selected scene groups, search and FMA groups. The scene tree is a subset of the reference. |
-| Rendering | Rust `wgpu` geometry and lighting passes. The first records normals, depth and per-mesh IDs. The second uses studio lighting, screen-space ambient occlusion and model-space material variation. Rune presents the image. No Three.js runtime. |
-| Interaction | Pointer ID lookup from the presented frame, name tooltip, selection, optional synthesised click, focus, isolate, add, compare, dissection and undo. Eye and cell shaders use a one-ray compute query instead of a mesh ID. |
-| Detail | System context, related groups, bounds, identifiers and selected applied anatomy notes. Femurs include seven approximate landmarks per side. These are not a complete landmark atlas. |
+| Explore | Rust/Rune full-screen workspace with 10 system shortcuts, 19 layer controls, regional camera presets, selected scene groups, search and FMA groups. The scene tree is a subset of the reference. |
+| Rendering | Rust `wgpu` geometry, contact and lighting passes. See [materials and lighting](../02-spec/08-materials.md). |
+| Interaction | Pointer ID lookup from the presented frame, name tooltip, selection, optional synthesised click, focus, isolate, add, compare, dissection and undo. The eye returns tissue IDs with each frame. Retinal cell picking uses a one-ray compute query. |
+| Detail | 1,230 landmark anchors across 204 meshes, including all 202 detailed bone meshes. Surface alignment is not independent clinical validation. |
 | Sections | Axial, coronal and sagittal clipping with adjustable offset and flip. This does not reconstruct tissue inside surface meshes and is not diagnostic imaging. |
-| Practice | Local skeletal identification and eye quizzes. No account, progress sync, timed curriculum or daily challenge. |
+| Practice | 186 original lessons, 25 units, timed practice, 17 interactive plates, eye quizzes and MRI recognition. Progress is local; no account or cross-device sync. |
 | Eye | Procedural eye, detailed orbit, bilateral visual pathway, cellular retina, case simulations and MR-Eye templates and surfaces. |
 | Muscles | Regional dissections, attachment patches and 35 motion options. The motion model uses illustrative joint pivots and weighted deformation, not a validated musculoskeletal solver. It does not duplicate every lesson or exercise prop. |
-| External resources | Imaging and Library link to original collections. The complete clinical imaging collection, voxel viewer, plates and full clinical library are not reproduced locally. |
+| Collections | Six local voxel models, 40 animated teaching diagrams, the local anatomy library and regional imaging studies. External links lead to additional collections. |
+
+### Reproducing screen checks
+
+Use the development-only review feature in a separate directory; the production
+build does not expose a scene-control interface. Install Playwright Core and
+provide `PLAYWRIGHT_CORE` (module path) and `CHROME` (executable path).
+
+```sh
+OCULUM_OUT=.tmp/review-web scripts/web.sh build --features review
+OCULUM_OUT=.tmp/review-web scripts/web.sh serve 5291
+# From another shell, with the production preview also running on 5199:
+node scripts/review.mjs --url http://localhost:5291/ --out .tmp/review
+node scripts/imaging.mjs
+node scripts/illustrations.mjs
+python3 scripts/screens.py --sweep .tmp/review/results.json \
+  --imaging .tmp/imaging/manifest.json --illustrations .tmp/illustrations/results.json \
+  > docs/easyanat/screens.md
+```
+
+The review build frames each preset using its own Rust action. It checks picking
+IDs against scene membership and records the actual rendered viewport. This is
+distinct from traversing the menu by hand. The two collection drivers navigate
+the release canvas using the positions of Rune accessibility controls.
 
 ### Data limits
 

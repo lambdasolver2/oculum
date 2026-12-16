@@ -517,6 +517,34 @@ fn level(depth: usize, title: &str, items: El) -> El {
             .child(items),
     )
 }
+#[cfg(all(feature = "review", target_arch = "wasm32"))]
+pub(super) fn review(cases: &mut review::Cases) {
+    for (section, names) in [(1, REGIONAL), (2, JOINTS), (3, DENTAL)] {
+        for &parent in names {
+            let group = children(section, parent);
+            let branch = (!group.is_empty()).then_some(parent);
+            let leaves = if group.is_empty() {
+                std::slice::from_ref(&parent)
+            } else {
+                group
+            };
+            for &name in leaves {
+                // These are explanatory labels, not destinations in leaves().
+                if matches!(name, "Enamel, dentine, cementum" | "Pulp and canals") {
+                    continue;
+                }
+                cases.add("skeleton", name, move |b| {
+                    b.load_system(0);
+                    b.subsection = section;
+                    b.tree.branch = branch;
+                    choose(b, name);
+                    b.tree.scene == Some(name)
+                });
+            }
+        }
+    }
+}
+
 fn leaves(b: &Body, names: &[&'static str]) -> El {
     let mut row = row().w_full().flex_wrap().gap(4.);
     for &name in names {
@@ -535,7 +563,9 @@ fn leaves(b: &Body, names: &[&'static str]) -> El {
             _ => name,
         };
         if matches!(name, "Enamel, dentine, cementum" | "Pulp and canals") {
-            row = row.child(txt(name, 9.8, 500., MUTED).px(7.).py(6.));
+            row = row.child(node(name, false, true, move |s| {
+                micro::open(s, 0, usize::from(name == "Pulp and canals"))
+            }));
             continue;
         }
         let title = if group.is_empty() {
@@ -598,7 +628,7 @@ pub fn skeleton(b: &Body) -> El {
         if b.subsection == 3 {
             section = section.child(
                 txt(
-                    "Tooth tissues and pulp are not separate meshes in this atlas.",
+                    "Enamel and pulp open as annotated teaching sections.",
                     10.,
                     500.,
                     MUTED,
@@ -928,13 +958,39 @@ pub fn layers(b: &Body) -> El {
                         .on_press(move |s: &mut AppState| self::toggle(&mut s.body, layer)),
                 )
                 .child(if active {
-                    let value=if layer==0{b.bone_opacity}else{b.opacity[layer]};
-                    el().size(28.,30.).center().radius(7.).role("button")
-                        .label(format!("{title} opacity")).focusable(true).hover_fill(CARD_HI)
-                        .child(txt(if value>=0.999 {"◐".to_string()}else{format!("{:.0}%",value*100.)},
-                            if value>=0.999{15.}else{9.},600.,if b.opacity_editor==Some(layer){GOLD}else{PANEL_TEXT}))
-                        .on_press(move|s:&mut AppState|s.body.opacity_editor=(s.body.opacity_editor!=Some(layer)).then_some(layer))
-                }else{el().w(28.)})
+                    let value = if layer == 0 {
+                        b.bone_opacity
+                    } else {
+                        b.opacity[layer]
+                    };
+                    el().size(28., 30.)
+                        .center()
+                        .radius(7.)
+                        .role("button")
+                        .label(format!("{title} opacity"))
+                        .focusable(true)
+                        .hover_fill(CARD_HI)
+                        .child(txt(
+                            if value >= 0.999 {
+                                "◐".to_string()
+                            } else {
+                                format!("{:.0}%", value * 100.)
+                            },
+                            if value >= 0.999 { 15. } else { 9. },
+                            600.,
+                            if b.opacity_editor == Some(layer) {
+                                GOLD
+                            } else {
+                                PANEL_TEXT
+                            },
+                        ))
+                        .on_press(move |s: &mut AppState| {
+                            s.body.opacity_editor =
+                                (s.body.opacity_editor != Some(layer)).then_some(layer)
+                        })
+                } else {
+                    el().w(28.)
+                })
                 .child(if layer == 0 {
                     el().size(26., 30.)
                 } else {
@@ -947,25 +1003,50 @@ pub fn layers(b: &Body) -> El {
                         .on_press(move |s: &mut AppState| disclose(&mut s.body, layer))
                 }),
         );
-        if active && b.opacity_editor==Some(layer) {
-            let value=if layer==0{b.bone_opacity}else{b.opacity[layer]};
-            let set=move|b:&mut Body,x:f32|{
-                let value=(x.clamp(0.,1.)*100.).round()*0.01;
-                if layer==0 {b.bone_opacity=value;} else {b.opacity[layer]=value;}
+        if active && b.opacity_editor == Some(layer) {
+            let value = if layer == 0 {
+                b.bone_opacity
+            } else {
+                b.opacity[layer]
             };
-            layers=layers.child(row().w_full().h(32.).gap(6.).center_y()
-                .child(txt("Opacity",10.,550.,TEXT))
-                .child(el().grow(1.).h(30.).center_y().role("slider").focusable(true)
-                    .label(format!("{title} transparency control")).range_value(value as f64,0.,1.).range_step(0.01)
-                    .on_step(move|s:&mut AppState,n,_|set(&mut s.body,value+n as f32*0.01))
-                    .on_drag(move|s:&mut AppState,d:&mut Drag,tx:&mut Tx|{
-                        set(&mut s.body,(d.x-7.)/(d.w-14.).max(1.));
-                        s.body.dragging=!matches!(d.phase,Phase::Up);tx.instant();
-                    })
-                    .child(el().grow(value).h(4.).radius(2.).fill(GOLD))
-                    .child(el().size(14.,14.).radius(7.).fill(GOLD))
-                    .child(el().grow(1.-value).h(4.).radius(2.).fill(BORDER_HI)))
-                .child(txt(format!("{:.0}%",value*100.),10.,600.,TEXT).w(34.)));
+            let set = move |b: &mut Body, x: f32| {
+                let value = (x.clamp(0., 1.) * 100.).round() * 0.01;
+                if layer == 0 {
+                    b.bone_opacity = value;
+                } else {
+                    b.opacity[layer] = value;
+                }
+            };
+            layers = layers.child(
+                row()
+                    .w_full()
+                    .h(32.)
+                    .gap(6.)
+                    .center_y()
+                    .child(txt("Opacity", 10., 550., TEXT))
+                    .child(
+                        el().grow(1.)
+                            .h(30.)
+                            .center_y()
+                            .role("slider")
+                            .focusable(true)
+                            .label(format!("{title} transparency control"))
+                            .range_value(value as f64, 0., 1.)
+                            .range_step(0.01)
+                            .on_step(move |s: &mut AppState, n, _| {
+                                set(&mut s.body, value + n as f32 * 0.01)
+                            })
+                            .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                                set(&mut s.body, (d.x - 7.) / (d.w - 14.).max(1.));
+                                s.body.dragging = !matches!(d.phase, Phase::Up);
+                                tx.instant();
+                            })
+                            .child(el().grow(value).h(4.).radius(2.).fill(GOLD))
+                            .child(el().size(14., 14.).radius(7.).fill(GOLD))
+                            .child(el().grow(1. - value).h(4.).radius(2.).fill(BORDER_HI)),
+                    )
+                    .child(txt(format!("{:.0}%", value * 100.), 10., 600., TEXT).w(34.)),
+            );
         }
         if active
             && !open

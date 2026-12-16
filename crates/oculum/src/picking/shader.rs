@@ -36,41 +36,32 @@ fn pick() {{
     )
 }
 
-/// Reuse the fragment renderer, including its material IDs. The only screen
-/// derivative (pixel footprint) is supplied explicitly to the compute pass.
-pub fn tiles(body: &str, preview: bool) -> String {
-    let (scene, entry) = body.split_once("@fragment").unwrap();
-    let (entry, sample) = if preview {
-        (
-            String::new(),
-            "let hit=preview_hit(uv); let rgb=hit.color; let id=hit.id;",
-        )
-    } else {
-        // Resolve IDs by sample coverage, not whichever rotated-grid ray ran
-        // last. A tie goes to the first sample; no extra scene evaluation.
-        let entry = entry
-            .replace("@location(0)", "")
-            .replace("fwidth(uv)", "1.0 / dimensions()")
-            .replace("var acc =", "var ids:array<i32,4>; var acc =")
-            .replace("px.y * 2.0);", "px.y * 2.0); ids[i]=tissue;")
-            .replace(
-                "var tm = acc",
-                r#"
-    if (n_s == 4) {
-        let a=ids[0]; let b=ids[1]; let c=ids[2]; let d=ids[3];
-        tissue=a;
-        if (b==c && c==d) { tissue=b; }
-        else if (a!=b && a!=c && a!=d) {
-            if (b==c || b==d) { tissue=b; }
-            else if (c==d) { tissue=c; }
-        }
+/// The analytic hull has a separate preview pipeline. Keep both the detailed
+/// 3D model and the physical 2D slice in the shared worker pipeline.
+fn tile_scene(mut scene: &str) -> String {
+    let mut out = String::with_capacity(scene.len());
+    while let Some((keep, rest)) = scene.split_once("// @raster-begin") {
+        out.push_str(keep);
+        scene = rest
+            .split_once("// @raster-end")
+            .expect("unclosed raster block")
+            .1;
     }
-    var tm = acc"#,
-            );
-        (
-            entry,
-            "let rgb=fs_main(RuneShaderIn(uv)).rgb; let id=tissue;",
-        )
+    out.push_str(scene);
+    out
+}
+
+/// Reuse the fragment renderer, supplying the pixel footprint explicitly.
+pub fn tiles(body: &str, preview: bool) -> String {
+    let (scene, _) = body.split_once("@fragment").unwrap();
+    let scene = tile_scene(scene);
+    if !preview {
+        assert!(scene.contains("return oc_slice_color("), "missing 2D render path");
+    }
+    let sample = if preview {
+        "let hit=preview_hit(uv); let rgb=hit.color; let id=hit.id;"
+    } else {
+        "let rgb=oc_pixel(uv, 1.0/dimensions()); let id=tissue;"
     };
     format!(
         r#"
@@ -78,10 +69,7 @@ pub fn tiles(body: &str, preview: bool) -> String {
 @group(0) @binding(1) var<storage,read_write> pixels:array<u32>;
 fn rune_param(i:u32)->f32{{return params[i];}}
 fn dimensions()->vec2f{{return vec2f(params[36],params[37]);}}
-fn rune_from_srgb(c:vec4f)->vec4f{{return c;}}
-struct RuneShaderIn{{uv:vec2f}}
 {scene}
-{entry}
 @compute @workgroup_size(8,8)
 fn render_tile(@builtin(global_invocation_id) xy:vec3u){{
     if(xy.x>=u32(params[36]) || xy.y>=u32(params[39])){{return;}}

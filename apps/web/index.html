@@ -151,20 +151,35 @@
           await sleep(250 * (attempt + 1));
         }
       }
-      setProgress(32, 'Fetching WebAssembly binary (≈6 MB gzip)…', 'WASM');
+      setProgress(32, 'Downloading the anatomy atlas…', 'WASM');
       let inited = false;
       let lastErr = null;
       for (let attempt = 0; attempt < 3 && !inited; attempt++) {
         try {
-          if (attempt === 0) {
-            await mod.default({ module_or_path: './app_bg.wasm' });
+          const resp = await fetch('./app_bg.wasm', attempt ? {cache:'no-store'} : {});
+          if (!resp.ok) throw new Error('wasm HTTP ' + resp.status);
+          if (attempt === 0 && resp.body && typeof TransformStream !== 'undefined') {
+            // Count decoded bytes without buffering a second copy or delaying
+            // streaming compilation. Content-Length may be compressed.
+            const total = resp.headers.has('content-encoding') ? 0 : Number(resp.headers.get('content-length'));
+            let received = 0, last = -Infinity;
+            const stream = resp.body.pipeThrough(new TransformStream({
+              transform(chunk, controller) {
+                received += chunk.byteLength;
+                const now = performance.now();
+                if (now - last >= 100) {
+                  last = now;
+                  const fraction = total > 0 ? Math.min(received / total, 1) : 0;
+                  setProgress(32 + Math.round(24 * fraction),
+                    `Loading atlas · ${(received / 1048576).toFixed(1)} MiB decoded`, 'WASM');
+                }
+                controller.enqueue(chunk);
+              },
+              flush() { setProgress(57, 'Starting WebAssembly…', 'WASM'); }
+            }));
+            await mod.default({ module_or_path: new Response(stream, {headers:{'Content-Type':'application/wasm'}}) });
           } else {
-            // Streaming compilation can be aborted by the browser after a heavy previous page;
-            // fall back to a plain fetch of the bytes and instantiate from the buffer.
-            const resp = await fetch('./app_bg.wasm', { cache: 'no-store' });
-            if (!resp.ok) throw new Error('wasm HTTP ' + resp.status);
-            const bytes = await resp.arrayBuffer();
-            await mod.default({ module_or_path: bytes });
+            await mod.default({ module_or_path: await resp.arrayBuffer() });
           }
           inited = true;
         } catch (e) {
@@ -221,8 +236,7 @@
         }, 10000);
       })();
       setProgress(60, 'Starting Rune UI & field engine…', 'UI');
-      // Single loading screen: keep this shell up until Rune has drawn its first frame AND the
-      // WebGPU eye-shader pipeline has compiled (or failed — the app then shows its own notice).
+      // The Eye workspace has its own non-blocking loading indicator.
       const t0 = performance.now();
       const done = (label) => {
         setProgress(100, label, 'READY');

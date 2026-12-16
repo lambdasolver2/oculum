@@ -61,7 +61,7 @@ pub(super) fn panel(w: f32, h: f32, cx: &mut Cx<AppState>) -> El {
         cx.wake_at_unix(cx.unix_ms() + 200);
     }
     let message=match state {
-        Status::Idle=>"Download the app, imaging studies and all 36 mesh files on the HTTPS site. Allow about 170 MB of browser storage.".to_string(),
+        Status::Idle=>"Save the app, imaging studies, historical plates and all 36 mesh files. Allow about 250 MB of browser storage.".to_string(),
         Status::Saving(i,n)=>format!("Saving atlas files · {i} / {n}"),
         Status::Done=>"All files saved. Reopen this site in the same browser to study offline.".into(),
         Status::Error=>"Download incomplete. Use the HTTPS site, check storage and connection, then retry. Saved files will be reused.".into()

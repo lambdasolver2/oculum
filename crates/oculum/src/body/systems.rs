@@ -57,7 +57,6 @@ const CARDIO: &[Item] = &[
         Scene("Coronary arteries", &[(ARTERY,"coronary|interventricular|circumflex artery of heart|ascending aorta")]),
         Scene("Veins of the heart", &[(VEIN,"coronary sinus|cardiac vein|vein of left ventricle")]),
         Scene("Great vessels", &[(ARTERY,GREAT),(VEIN,RETURN)]),
-        Note("Cardiac conduction tissue is not modelled."),
     ]),
     Group("Arteries", &[
         Scene("Arteries overview", &[(ARTERY,"*")]),
@@ -177,7 +176,6 @@ const CENTRAL: &[Item] = &[
         Scene("VII and VIII", &[(NERVE,VII_VIII),(HEARING,VIII),(HEARING,"cochlear nucleus"),(CNS,"vestibular nuclei|motor nucleus of facial")]),
         Scene("Cochlear innervation", &[(HEARING,VIII),(HEARING,"cochlear nucleus")]),
         Scene("Cochlear nuclei", &[(HEARING,"cochlear nucleus")]),
-        Note("The ossicles and inner-ear labyrinth, including the cochlea, are not modelled."),
     ]),
 ];
 
@@ -291,7 +289,6 @@ const RESPIRATORY: &[Item] = &[
     Group("Lobule and alveolus", &[
         Scene("Air and blood · lung", &[(AIR,BRONCHI),(ARTERY,"lung|pulmonary"),(VEIN,"lung|pulmonary")]),
         Scene("In the lung", &[(AIR,"segmental bronchus"),(LYMPH,"intrapulmonary")]),
-        Note("Lung views stop at segmental anatomy. Lobules and alveoli are not modelled."),
     ]),
 ];
 
@@ -310,7 +307,6 @@ const DIGESTIVE: &[Item] = &[
         Scene("Whole loop · jejunum", &[(GUT,"jejunum")]),
         Scene("Cross-section", &[(GUT,"jejunum")]),
         Scene("Mesentery and vessels", &[(BASE_GUT,"mesentery of small intestine"),(ARTERY,MESENTERIC),(VEIN,"mesenteric")]),
-        Note("Wall layers, folds and enteric plexuses are not segmented."),
     ]),
     Group("Liver and pancreas", &[
         Scene("Liver and pancreas overview", &[(GUT,"=liver|pancreas|pancreatic duct"),(GUT,BILIARY)]),
@@ -322,7 +318,6 @@ const DIGESTIVE: &[Item] = &[
         Scene("Portal tract · vessels and ducts", &[(ARTERY,"hepatic artery"),(VEIN,"portal vein"),(GUT,BILIARY)]),
         Scene("Blood flow · hepatic vessels", &[(ARTERY,"hepatic artery"),(VEIN,"portal vein|hepatic veins")]),
         Scene("In the liver", &[(GUT,"segment of liver"),(VEIN,"portal vein|hepatic veins")]),
-        Note("These views show gross anatomy. Lobules, sinusoids and hepatocytes are absent."),
     ]),
 ];
 
@@ -363,7 +358,6 @@ const UROGENITAL: &[Item] = &[
         Scene("Renal pelvis", &[(RENAL_PELVIS,"renal pelvis")]),
         Scene("Upper urinary tract", &[(URINARY,"kidney|ureter")]),
         Scene("Blood supply", &[(ARTERY,RENAL),(VEIN,"renal vein")]),
-        Note("Cortex, medulla and individual nephrons are not segmented."),
     ]),
 ];
 
@@ -568,6 +562,7 @@ pub(super) fn menu(b: &Body) -> El {
         if let Some(text) = note {
             section = section.child(para(text, 10.2, MUTED));
         }
+        if let Some(links)=micro::links(title){section=section.child(links);}
         list = list.child(section);
         let Some((name, children)) = next else {
             break;
@@ -576,6 +571,49 @@ pub(super) fn menu(b: &Body) -> El {
         items = children;
     }
     list
+}
+
+#[cfg(all(feature = "review", target_arch = "wasm32"))]
+pub(super) fn review(cases: &mut review::Cases) {
+    fn walk(
+        cases: &mut review::Cases,
+        system: usize,
+        items: &[Item],
+        path: &str,
+        section: usize,
+        branch: Option<&'static str>,
+    ) {
+        for (i, item) in items.iter().enumerate() {
+            match *item {
+                Group(name, children) => {
+                    let (section, branch) = if section == 0 {
+                        (i + 1, None)
+                    } else {
+                        (section, Some(name))
+                    };
+                    walk(
+                        cases,
+                        system,
+                        children,
+                        &format!("{path} / {name}"),
+                        section,
+                        branch,
+                    );
+                }
+                Scene(name, rules) => cases.add("systems", format!("{path} / {name}"), move |b| {
+                    b.load_system(system);
+                    b.subsection = section;
+                    b.tree.branch = branch;
+                    choose(b, name, rules);
+                    b.tree.scene == Some(name)
+                }),
+                Eye(..) | Note(_) => {}
+            }
+        }
+    }
+    for (i, items) in SYSTEM_MENUS.iter().enumerate() {
+        walk(cases, i + 2, items, SYSTEMS[i + 2].0, 0, None);
+    }
 }
 
 #[cfg(test)]

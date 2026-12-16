@@ -3,16 +3,18 @@
 //! retinal neurons and glia — plus an oxygen / ROS map and "what can kill these cells".
 
 use rune::{
-    Color, Cx, Drag, El, MagnifyEvent, Phase, ScrollSpec, ShaderSpec, ShaderStatus, Shape, Tx, WheelEvent, canvas, col, el, row,
+    Color, Cx, Drag, El, MagnifyEvent, Phase, ScrollSpec, ShaderStatus, Shape, Tx, WheelEvent, canvas, col, el, memo, row,
 };
 
-use crate::cells::{CELL_STRESSES, CELL_TYPES, CELLS_WGSL, anchor_world, cell_shader, cell_type, project, stress, two_d};
+use crate::cells::{CELL_STRESSES, CELL_TYPES, anchor_world, cell_shader, cell_type, project, stress, two_d};
 use crate::eye::view::{eye_system, flat_bar, stage_btn};
 use crate::state::AppState;
 use crate::theme::*;
 
 pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) {
-    (left(s, m), stage(s, cx, m), right(s, m))
+    let detail = (s.cell_stress, super::stage_index(s), s.cell_selected);
+    let layout = (m.w.to_bits(), m.main_h.to_bits(), m.right_w.to_bits(), m.right_open);
+    (left(s, m), stage(s, cx, m), memo("cells-inspector", (detail, layout), || right(s, m)))
 }
 
 pub(crate) fn list_row(
@@ -61,10 +63,7 @@ pub(crate) fn list_row(
         .on_press(move |s: &mut AppState| on(s))
 }
 
-fn left(s: &AppState, m: &Metrics) -> El {
-    if !m.left_open {
-        return panel_rail(m.left_rail_x(), 8.0, "Open cell browser", true);
-    }
+fn tours(s: &AppState) -> El {
     let mut killers = col().w_full().gap(2.0);
     for (i, k) in CELL_STRESSES.iter().enumerate() {
         let c = if i == 0 { GREEN } else { RED };
@@ -73,6 +72,10 @@ fn left(s: &AppState, m: &Metrics) -> El {
             s.guide_cell_stress(i);
         }));
     }
+    killers
+}
+
+fn cell_list(s: &AppState) -> El {
     let mut cells = col().w_full().gap(2.0);
     for c in CELL_TYPES {
         let kind = c.kind;
@@ -86,6 +89,13 @@ fn left(s: &AppState, m: &Metrics) -> El {
             },
         ));
     }
+    cells
+}
+
+fn left(s: &AppState, m: &Metrics) -> El {
+    if !m.left_open {
+        return panel_rail(m.left_rail_x(), 8.0, "Open cell browser", true);
+    }
     let body = col()
         .w_full()
         .grow(1.0)
@@ -95,14 +105,14 @@ fn left(s: &AppState, m: &Metrics) -> El {
         .gap(8.0)
         .child(eye_system(s, m))
         .child(block_title("GUIDED TOURS · HEALTH & DISEASE").w_full().wrap())
-        .child(killers)
+        .child(memo("cells-tours", s.cell_stress, || tours(s)))
         .child(block_title("RETINAL CELLS"))
         .child(para(
             "Light travels from the vitreous side, through the inner retina to the rods and cones.",
             10.2,
             PANEL_TEXT,
         ))
-        .child(cells);
+        .child(memo("cells-list", s.cell_selected, || cell_list(s)));
     flat_panel(
         m.left_x(),
         8.0,
@@ -545,15 +555,79 @@ fn fit_stage(s: &AppState, m: &Metrics) -> (f32, f32) {
     (aspect, bar_y)
 }
 
+// Measure only active frames. A missed wake or a suspended tab must not
+// permanently lower quality. Discrete budgets keep Rune's cache size stable.
+#[derive(Default)]
+struct Cadence {
+    previous: Option<i64>,
+    pressure: i8,
+    tier: usize,
+}
+
+impl Cadence {
+    fn observe(&mut self, now: i64, active: bool) {
+        if !active {
+            self.previous = None;
+            self.pressure = 0;
+            return;
+        }
+        let Some(last) = self.previous else {
+            self.previous = Some(now);
+            return;
+        };
+        let dt = now - last;
+        if (0..6).contains(&dt) {
+            return; // multiple view builds for one commit
+        }
+        self.previous = Some(now);
+        match dt {
+            6..=43 => self.pressure = self.pressure.max(0) + 1,
+            56..=1500 => self.pressure = self.pressure.min(0) - 1,
+            _ => self.pressure = 0,
+        }
+        if self.pressure <= -3 {
+            self.tier = (self.tier + 1).min(2);
+            self.pressure = 0;
+        } else if self.pressure >= 24 {
+            self.tier = self.tier.saturating_sub(1);
+            self.pressure = 0;
+        }
+    }
+}
+
+fn raster_budget(s: &AppState, cx: &Cx<AppState>, draft: bool, active: bool) -> f32 {
+    thread_local! {
+        static CADENCE: std::cell::RefCell<[Cadence; 2]> = Default::default();
+    }
+    let flat = two_d(s);
+    let tier = CADENCE.with_borrow_mut(|modes| {
+        let cadence = &mut modes[flat as usize];
+        cadence.observe(cx.unix_ms(), active);
+        cadence.tier
+    });
+    // raster_layer sizes are logical; shader invocations are physical pixels.
+    let scale = cx.env().scale.max(1.);
+    let pixels = if draft {
+        let budgets = if flat { [420_000., 240_000., 140_000.] } else { [210_000., 130_000., 80_000.] };
+        budgets[tier]
+    } else {
+        match s.quality {
+            crate::state::Quality::Performance => if flat { 840_000. } else { 500_000. },
+            crate::state::Quality::Balanced => if flat { 1_800_000. } else { 1_200_000. },
+            crate::state::Quality::Cinematic => f32::INFINITY,
+        }
+    };
+    pixels / (scale * scale)
+}
+
 fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let (aspect, bar_y) = fit_stage(s, m);
     let narrow = m.center_w < 640.;
-    let spec = ShaderSpec::new(CELLS_WGSL);
-    let status = cx.shader_status(&spec);
-    let draft = s.cell_playing
-        || s.pointer_drag
-        || s.interact_until > 0.0
+    let status = cx.shader_status(&super::shader_spec());
+    let active = s.cell_playing || s.pointer_drag || s.auto_rotate || s.interact_until > 0.0;
+    let draft = active
         || crate::eye::view::refine_pending(cx, crate::eye::view::scene_sig(s, aspect));
+    let budget = raster_budget(s, cx, draft, active && status.is_ready());
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -605,7 +679,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     cell_shader(s, aspect, draft),
                     m.w,
                     m.main_h,
-                    if draft { 210_000. } else { f32::INFINITY },
+                    budget,
                 ))
                 .on_pointer_move_local(|s: &mut AppState, p, tx| {
                     if !p.pressing && !s.pointer_drag {
@@ -760,7 +834,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         host = host.child(
             col()
                 .absolute(m.center_x + m.center_w - 262., bar_y - 165.)
-                .child(eye_context(s)),
+                .child(memo("cells-eye-context", (), || eye_context(s))),
         );
     }
     if s.cell_o2 {
@@ -811,6 +885,24 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn throttled_playback_backs_off_and_recovers_without_counting_idle_time() {
+        let mut cadence = Cadence::default();
+        for i in 0..=6 {
+            cadence.observe(i * 100, true);
+            cadence.observe(i * 100 + 1, true);
+        }
+        assert_eq!(cadence.tier, 2);
+        cadence.observe(700, false);
+        cadence.observe(10_000, true);
+        for i in 1..=48 {
+            cadence.observe(10_000 + i * 33, true);
+            assert_eq!(cadence.tier, 2 - i as usize / 24);
+        }
+        cadence.observe(60_000, true);
+        assert_eq!(cadence.tier, 0);
+    }
 
     #[test]
     fn rune_mobile_tours_fit_the_stage() {

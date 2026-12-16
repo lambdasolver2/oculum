@@ -18,6 +18,7 @@ struct Studio {
     dev: Device,
     queue: Queue,
     geometry: RenderPipeline,
+    contacts: RenderPipeline,
     lighting: RenderPipeline,
     fibres: Buffer,
     layers: [Option<Layer>; PACK_COUNT],
@@ -166,17 +167,15 @@ impl Studio {
             label: Some("Anatomy studio"),
             source: ShaderSource::Wgsl(include_str!("model.wgsl").into()),
         });
-        let make = |mesh: bool| {
+        let make = |entry: &str, format: TextureFormat| {
+            let mesh = entry == "geometry";
             let attrs = vertex_attr_array![0=>Float32x3,1=>Snorm16x4,2=>Uint32];
             let buffers = [Some(VertexBufferLayout {
                 array_stride: 24,
                 step_mode: VertexStepMode::Vertex,
                 attributes: &attrs,
             })];
-            let targets = [
-                Some(TextureFormat::Rgba8Unorm.into()),
-                Some(TextureFormat::R32Uint.into()),
-            ];
+            let targets = [Some(format.into()), Some(TextureFormat::R32Uint.into())];
             dev.create_render_pipeline(&RenderPipelineDescriptor {
                 label: None,
                 layout: None,
@@ -199,14 +198,15 @@ impl Studio {
                 }),
                 fragment: Some(FragmentState {
                     module: &module,
-                    entry_point: Some(if mesh { "geometry" } else { "studio" }),
+                    entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: if mesh { &targets } else { &targets[..1] },
                 }),
             })
         };
-        let geometry = make(true);
-        let lighting = make(false);
+        let geometry = make("geometry", TextureFormat::Rgba8Unorm);
+        let contacts = make("contacts", TextureFormat::Rg8Unorm);
+        let lighting = make("studio", TextureFormat::Rgba8Unorm);
         let fibres = dev.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("Muscle rest frames"),
             contents: include_bytes!("../../../../apps/web/anatomy/detail/fibres.bin"),
@@ -217,6 +217,7 @@ impl Studio {
             dev,
             queue,
             geometry,
+            contacts,
             lighting,
             layers: std::array::from_fn(|_| None),
         }
@@ -257,6 +258,7 @@ impl Studio {
         let id = ids.create_view(&Default::default());
         let normal = texture(TextureFormat::Rgba8Unorm).create_view(&Default::default());
         let depth = texture(TextureFormat::Depth32Float).create_view(&Default::default());
+        let contacts = texture(TextureFormat::Rg8Unorm).create_view(&Default::default());
         let cam = self.upload(
             &job.view
                 .into_iter()
@@ -293,6 +295,10 @@ impl Studio {
                 binding: 4,
                 resource: BindingResource::TextureView(&depth),
             },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::TextureView(&contacts),
+            },
         ];
         let mut encoder = self.dev.create_command_encoder(&Default::default());
         let mesh_bindings = [
@@ -303,14 +309,22 @@ impl Studio {
                 resource: self.fibres.as_entire_binding(),
             },
         ];
-        for mesh in [true, false] {
-            let pipe = if mesh { &self.geometry } else { &self.lighting };
+        let contact_bindings = [
+            bindings[0].clone(),
+            bindings[2].clone(),
+            bindings[4].clone(),
+        ];
+        for (pipe, entries, target, mesh) in [
+            (&self.geometry, &mesh_bindings[..], &normal, true),
+            (&self.contacts, &contact_bindings[..], &contacts, false),
+            (&self.lighting, &bindings[..], &out, false),
+        ] {
             let group = self.dev.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &pipe.get_bind_group_layout(0),
-                entries: if mesh { &mesh_bindings } else { &bindings },
+                entries,
             });
-            let targets = [if mesh { &normal } else { &out }, &id].map(|view| {
+            let targets = [target, &id].map(|view| {
                 Some(RenderPassColorAttachment {
                     view,
                     depth_slice: None,

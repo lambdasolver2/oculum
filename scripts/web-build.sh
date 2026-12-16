@@ -673,7 +673,7 @@ optimize_wasm_file() {
     local wasm_path=$1 keep_names=$2 strip_for_measure=$3 run_opt=${4:-true}
     local keep=()
     $keep_names && keep=(-g)
-    local wasm_opt_features=(--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types)
+    local wasm_opt_features=(--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-simd --enable-multivalue)
     if [[ $opt_by == brotli ]]; then
         local best_lvl=none best_file="$wasm_path" best_br best_raw
         best_br=$(measure_wasm_brotli "$wasm_path" "$strip_for_measure") || return 1

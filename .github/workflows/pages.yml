@@ -47,14 +47,26 @@ jobs:
       - name: Validate WGSL shaders (naga)
         run: cargo run -q -p oculum-wgslcheck
 
-      - name: Build static bundle (Rust -> wasm32 -> wasm-bindgen)
-        run: scripts/web.sh build
+      - name: Install pinned Binaryen
+        run: |
+          curl --fail --location --retry 3 https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz -o "$RUNNER_TEMP/binaryen.tar.gz"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP" binaryen-version_134.a/bin/wasm-opt
+          echo "$RUNNER_TEMP/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
+
+      - name: Optimize for runtime speed (Rust O3, SIMD, fat LTO, Binaryen O3)
+        run: scripts/web.sh speed
 
       - name: Sanity check bundle
         run: |
           test -s apps/web/dist/index.html
           test -s apps/web/dist/app.js
           test -s apps/web/dist/app_bg.wasm
+          test -s apps/web/dist/render.js
+          test -s apps/web/dist/offline.txt
+          test "$(find apps/web/dist/anatomy/volumes -name '*.ctz' | wc -l)" -eq 12
+          test "$(find apps/web/dist/anatomy/archive -name '*.idx' | wc -l)" -eq 48
+          test "$(find apps/web/dist/anatomy/radiograph -name '*.gray' | wc -l)" -eq 11
           test "$(find apps/web/dist/anatomy -name '*.mesh' | wc -l)" -eq 36
           test -s apps/web/dist/anatomy/ATTRIBUTION.md
           for mesh in apps/web/dist/anatomy/{,detail/,extras/}*.mesh; do gzip -t < "$mesh"; done

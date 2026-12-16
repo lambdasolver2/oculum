@@ -216,9 +216,9 @@ struct GBuffer {
         fibre=strands(p,footprint);
         // The transverse gradients span the projected bundle width. Catch
         // light across the strands, fading the sheen on end-on views.
-        let across=-0.58*dx-0.815*dy;
+        let across=-0.562*dx-0.827*dy;
         let sheen=dot(across,across)/max(dot(footprint,footprint),0.0001);
-        fibre=saturate(fibre+0.16*(sheen-0.5));
+        fibre=saturate(fibre+0.11*(sheen-0.5));
     } else if (camera.options.w==0.0 && camera.motion.x>0.5) {
         fibre=marble(v.world*84.0);
     }
@@ -230,6 +230,8 @@ struct GBuffer {
 @group(0) @binding(2) var normals: texture_2d<f32>;
 @group(0) @binding(3) var ids: texture_2d<u32>;
 @group(0) @binding(4) var depths: texture_depth_2d;
+@group(0) @binding(6) var shadows: texture_2d<f32>;
+const KEY = vec3f(-0.385,0.567,0.728);
 @vertex fn screen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4.0-1.0, f32(i>>1u)*4.0-1.0, 0.0, 1.0);
 }
@@ -247,6 +249,63 @@ fn marble(p: vec3f) -> f32 {
     return mix(mix(mix(grain(b),grain(b+i),f.x),mix(grain(b+j),grain(b+i+j),f.x),f.y),
                mix(mix(grain(b+k),grain(b+i+k),f.x),mix(grain(b+j+k),grain(b+i+j+k),f.x),f.y),f.z);
 }
+fn decode_normal(encoded:vec2f)->vec3f {
+    let enc=encoded*2.0-1.0;
+    return normalize(vec3f(enc,max(0.0,1.0-abs(enc.x)-abs(enc.y))));
+}
+@fragment fn contacts(@builtin(position) pos: vec4f) -> @location(0) vec2f {
+    let px = vec2i(pos.xy);
+    let depth = textureLoad(depths,px,0);
+    if (depth>=0.5) {return vec2f(1.0);}
+    let size = vec2f(textureDimensions(depths));
+    let n=decode_normal(textureLoad(normals,px,0).xy);
+    let scale = 2.0*camera.centre.w/size.y;
+    // Contact shadows: sample the visible hemisphere in an expanding spiral.
+    var occlusion = 0.0;
+    var key_block = 0.0;
+    // Interleaved angles cover the hemisphere across each 3x3 filter footprint.
+    let jitter = fract(52.982*fract(dot(vec2f(px),vec2f(0.06711,0.005838))));
+    let count = select(12, 24, camera.pan.z > 0.5);
+    let radius = min(48.0,0.052/scale);
+    var ray = vec2f(cos(jitter*6.283),sin(jitter*6.283));
+    // Rotate by the golden angle without evaluating trig per depth sample.
+    let spiral = mat2x2f(vec2f(-0.73737,0.67549),vec2f(-0.67549,-0.73737));
+    for (var i = 0; i < count; i++) {
+        let t = (f32(i)+jitter)/f32(count);
+        let delta = vec2i(round(ray*(1.0+t*t*radius)));
+        ray = spiral*ray;
+        let tap = px+delta;
+        if (any(tap<vec2i(0)) || any(tap>=vec2i(size))) {continue;}
+        let sample_depth = textureLoad(depths,tap,0);
+        if (sample_depth >= 0.5) { continue; }
+        let dz = (depth-sample_depth)/DEPTH_SCALE;
+        let dv = vec3f(vec2f(tap-px)*vec2f(scale,-scale),dz);
+        let dist = max(length(dv),0.000001);
+        let dir = dv/dist;
+        let block = max(0.0,dot(n,dir)-0.075)*(1.0-smoothstep(0.004,0.078,dist));
+        occlusion += block;
+        key_block += block*max(0.0,dot(dir,KEY));
+    }
+    return exp(-vec2f(2.6*occlusion,3.8*key_block)/f32(count));
+}
+// Reject taps off the local tangent plane, preserving thin vessels and folds.
+fn filter_contacts(px:vec2i,depth:f32,n:vec3f,scale:f32)->vec2f {
+    var sum=vec2f(0.0);
+    var weights=0.0;
+    let last=vec2i(textureDimensions(depths))-1;
+    for(var y=-1;y<=1;y++){
+        for(var x=-1;x<=1;x++){
+            let tap=clamp(px+vec2i(x,y),vec2i(0),last);
+            let dz=(depth-textureLoad(depths,tap,0))/(DEPTH_SCALE*scale);
+            let offset=vec3f(vec2f(tap-px)*vec2f(1,-1),dz);
+            let h=dot(n,offset);
+            let w=1.0/(1.0+0.32*f32(x*x+y*y)+4.0*h*h+0.06*dz*dz);
+            sum+=textureLoad(shadows,tap,0).rg*w;
+            weights+=w;
+        }
+    }
+    return max(vec2f(0.26,0.18),sum/weights);
+}
 @fragment fn studio(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let px = vec2i(pos.xy);
     let size = vec2f(textureDimensions(ids));
@@ -261,36 +320,12 @@ fn marble(p: vec3f) -> f32 {
         let contact = exp(-dot(shadow_uv, shadow_uv))*max(0.0,cos(camera.angles.y));
         return vec4f(mix(bg*(1.0-0.60*contact),tissue.rgb,tissue.a),1.0);
     }
-    let enc=tissue.xy*2.0-1.0;
-    let n=normalize(vec3f(enc,max(0.0,1.0-abs(enc.x)-abs(enc.y))));
+    let n=decode_normal(tissue.xy);
     let depth = textureLoad(depths,px,0);
     let scale = 2.0*camera.centre.w/size.y;
-    // Contact shadows: sample the visible hemisphere in an expanding spiral.
-    var occlusion = 0.0;
-    var key_block = 0.0;
-    let jitter = grain(vec3f(pos.xy,1.0));
-    let count = select(12, 24, camera.pan.z > 0.5);
-    let radius = min(42.0,0.045/scale);
-    var ray = vec2f(cos(jitter*6.283),sin(jitter*6.283));
-    // Rotate by the golden angle without evaluating trig per depth sample.
-    let spiral = mat2x2f(vec2f(-0.73737,0.67549),vec2f(-0.67549,-0.73737));
-    for (var i = 0; i < count; i++) {
-        let t = (f32(i)+jitter)/f32(count);
-        let delta = vec2i(round(ray*(1.0+t*t*radius)));
-        ray = spiral*ray;
-        let tap = clamp(px+delta,vec2i(0),vec2i(size)-1);
-        let sample_depth = textureLoad(depths,tap,0);
-        if (sample_depth >= 0.5) { continue; }
-        let dz = (depth-sample_depth)/DEPTH_SCALE;
-        let dv = vec3f(vec2f(tap-px)*vec2f(scale,-scale),dz);
-        let dist = max(length(dv),0.000001);
-        let dir = dv/dist;
-        let block = max(0.0,dot(n,dir)-0.085)*(1.0-smoothstep(0.0,0.07,dist));
-        occlusion += block;
-        key_block += block*max(0.0,dot(dir,vec3f(-0.48,0.68,0.56)));
-    }
-    let ao = max(0.29,1.0-occlusion*2.25/f32(count));
-    let visibility = max(0.32,1.0-key_block*3.0/f32(count));
+    let shadow=filter_contacts(px,depth,n,scale);
+    let ao=shadow.x;
+    let visibility=shadow.y;
     let packed = parts[id]&0xffffffu;
     var base = vec3f(f32(packed>>16u),f32((packed>>8u)&255u),f32(packed&255u))/255.0;
     let edge = (1.0-n.z)*(1.0-n.z);
@@ -302,13 +337,16 @@ fn marble(p: vec3f) -> f32 {
         var wrap=0.23;
         if (fibrous(packed)) {
             let fibres=tissue.a-0.48;
-            let insertion=select(smoothstep(0.05,0.94,tissue.b+0.13*fibres),1.0,packed==0xe7d8c5u);
-            let belly=select(vec3f(0.765,0.278,0.217),base,packed==0xf7a337u);
-            base=mix(belly,vec3f(0.935,0.876,0.784),insertion)
-                 +vec3f(0.36,0.34,0.305)*fibres*(1.0-insertion*0.52);
-            gloss=0.115+0.06*insertion+0.14*fibres;
-            exponent=24.0+18.0*insertion;
-            wrap=0.16;
+            // Pale septa continue into the insertion along the same fascicles.
+            let insertion=select(smoothstep(0.09,0.89,tissue.b+0.27*fibres),1.0,packed==0xe7d8c5u);
+            let belly=select(vec3f(0.79,0.296,0.243),base,packed==0xf7a337u);
+            let septa=smoothstep(0.19,0.50,fibres);
+            base=mix(belly+vec3f(0.26,0.20,0.17)*fibres,
+                     vec3f(0.948,0.906,0.836)+0.13*fibres,
+                     mix(0.18*septa,1.0,insertion));
+            gloss=0.092+0.045*insertion+0.12*fibres;
+            exponent=17.0+19.0*insertion;
+            wrap=0.26;
         } else {
             let bone=packed==0xf4deb5u;
             let lung=packed==0xd98b86u;
@@ -327,17 +365,36 @@ fn marble(p: vec3f) -> f32 {
                 }
             }
             if(bone){
-                base=vec3f(0.935,0.86,0.734)+vec3f(0.09,0.128,0.168)*mottling
-                     -vec3f(0.060,0.072,0.084)*pores;
-                gloss=0.064*(1.0-pores);
-                exponent=16.0;
-                wrap=0.08;
+                base=vec3f(0.953,0.887,0.746)+vec3f(0.066,0.104,0.147)*mottling
+                     -vec3f(0.052,0.065,0.078)*pores;
+                gloss=0.047*(1.0-pores);
+                exponent=12.0;
+                wrap=0.14;
+            } else if(packed==0xb9cbd5u){
+                base=vec3f(0.80,0.855,0.873)+0.035*mottling;
+                gloss=0.19;
+                exponent=58.0;
             } else if(packed==0xe54940u || packed==0x659ee0u){
-                base=select(vec3f(0.29,0.49,0.742),vec3f(0.856,0.197,0.173),packed==0xe54940u);
-                base*=1.0+0.07*mottling;
-                gloss=0.215;
-                exponent=62.0;
-                wrap=0.28;
+                base=select(vec3f(0.18,0.337,0.742),vec3f(0.817,0.139,0.138),packed==0xe54940u);
+                base*=1.0+0.046*mottling;
+                gloss=0.235;
+                exponent=54.0;
+                wrap=0.34;
+            } else if(packed==0x983f38u || packed==0x954659u || packed==0xbc6853u){
+                // Smooth, reflective capsules over darker parenchyma.
+                base+=vec3f(0.112,0.051,0.042)*mottling;
+                gloss=0.39+0.065*mottling;
+                exponent=86.0;
+                wrap=0.18;
+            } else if(packed==0xc26559u){
+                base=vec3f(0.665,0.255,0.218)+vec3f(0.18,0.11,0.085)*mottling;
+                gloss=0.245;
+                exponent=56.0;
+            } else if(packed==0xe8996eu || packed==0xc3856au){
+                base=select(vec3f(0.939,0.694,0.59),vec3f(0.865,0.604,0.503),packed==0xc3856au);
+                base+=vec3f(0.048,0.11,0.097)*mottling;
+                gloss=0.182;
+                wrap=0.36;
             } else if(packed==0xf2c85bu || packed==0xf5cd67u){
                 base=vec3f(0.977,0.818,0.457)+0.085*mottling;
                 gloss=0.096;
@@ -353,18 +410,23 @@ fn marble(p: vec3f) -> f32 {
                 if(packed==0xc6a893u || packed==0xe6d6c3u){gloss=0.062;}
             }
         }
-        let key=normalize(vec3f(-0.55,0.78,0.65));
         let fill=normalize(vec3f(0.65,0.12,0.42));
         let rim=normalize(vec3f(0.65,0.55,-0.48));
-        let diffuse=saturate((dot(n,key)+wrap)/(1.0+wrap));
-        let ambient=vec3f(0.308,0.293,0.293)+vec3f(0.055,0.065,0.08)*n.y;
-        let light=ambient+vec3f(0.696,0.66,0.612)*diffuse*visibility
-            +vec3f(0.18,0.218,0.282)*max(0.0,dot(n,fill));
-        let spec=pow(saturate(dot(n,normalize(key+vec3f(0,0,1)))),exponent);
+        let diffuse=saturate((dot(n,KEY)+wrap)/(1.0+wrap));
+        let ambient=vec3f(0.315,0.303,0.299)+vec3f(0.048,0.065,0.089)*n.y;
+        let light=ambient+vec3f(0.208,0.235,0.277)*max(0.0,dot(n,fill));
+        // A broad softbox around a tighter reflection on wet tissue.
+        let halfDot=saturate(dot(n,normalize(KEY+vec3f(0,0,1))));
+        let broad=pow(halfDot,0.25*exponent);
+        let spec=0.29*broad+0.71*broad*broad*broad*broad;
         let back=max(0.0,dot(n,rim))*(0.22+0.78*edge);
-        let scatter=vec3f(0.18,0.074,0.044)*wrap*(1.0-diffuse);
-        color=base*(light+scatter)*ao+gloss*spec*visibility*ao
-            +vec3f(0.30,0.35,0.42)*back*sqrt(ao);
+        let scatter=vec3f(0.26,0.098,0.062)*wrap*(1.0-diffuse);
+        // Ambient and direct visibility are distinct: keep bounce in creases.
+        let direct=base*vec3f(0.689,0.661,0.628)*diffuse+gloss*spec;
+        color=base*(light+scatter)*ao+direct*visibility*sqrt(ao)
+            +vec3f(0.23,0.265,0.32)*back*ao;
+        let excess=max(color-0.88,vec3f(0.0));
+        color=min(color,vec3f(0.88))+excess/(1.0+8.333*excess);
     }
     if (camera.options.w == 2.0) { color = vec3f(0.98,0.94,0.84)*mix(0.16,1.0,smoothstep(0.0,0.72,n.z)*ao); }
     if (id == u32(camera.options.z)) { color = mix(color,vec3f(1.0,0.71,0.21),0.48+0.3*edge); }

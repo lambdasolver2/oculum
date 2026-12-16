@@ -11,6 +11,8 @@
 // ONL ~45 µm, INL ~40 µm, GCL+NFL ~30 µm.
 
 struct CHit { d: f32, id: i32 }
+// Rune STAGE, already display-referred. Never tone-map a miss.
+const CELL_STAGE = vec3f(13., 16., 18.) / 255.;
 
 // ids: 1 choroid stroma, 2 choroidal vessel wall, 3 red blood cell, 4 Bruch's membrane, 5 RPE,
 // 6 rod outer segment, 7 cone outer segment, 8 rod inner segment, 9 cone inner segment,
@@ -66,30 +68,39 @@ fn c_drusen_lift(a: f32) -> f32 {
     return 11.0 * s * (c_gauss((a + 28.0) / 13.0) + 0.8 * c_gauss((a - 22.0) / 11.0));
 }
 
-// Survival of a cell (1 alive .. 0 gone) for the current stressor / severity. `kind`: 0 rod,
-// 1 cone, 2 bipolar, 3 ganglion, 4 RPE, 5 horizontal/amacrine. `h` is a per-cell hash.
-fn c_alive(kind: i32, h: f32, a: f32) -> f32 {
-    let st = c_stress();
+// Evaluate the systemic progression curves once before marching. Only AMD
+// and AZOOR require a spatial modifier at each sample.
+struct Loss { rod:f32, cone:f32, bipolar:f32, ganglion:f32, rpe:f32, interneuron:f32 }
+fn c_loss() -> Loss {
     let s = c_sev();
-    var p = 0.0;
-    if (st == 1 && kind <= 1) { p = smoothstep(0.30, 1.0, s) * 0.95; }
-    if (kind == 4 && (st == 1 || st == 3)) { p = smoothstep(0.58,1.,s)*select(0.65,0.95,st==1); }
-    if (st == 2 && (kind == 2 || kind == 3 || kind == 5)) { p = smoothstep(0.45, 1.0, s) * select(0.7, 0.95, kind == 3); }
-    if (st == 3 && kind <= 1) { p = smoothstep(0.65, 1.0, s) * 0.55; }
-    if (st == 4 && kind == 3) { p = smoothstep(0.20, 1.0, s) * 0.95; }
-    if (st == 5 && kind <= 1) { p = smoothstep(0.55, 1.0, s) * 0.65; }
-    if (st == 6 && kind == 0) { p = smoothstep(0.0, 0.65, s); }
-    if (st == 6 && kind == 1) { p = smoothstep(0.75, 1.0, s) * 0.75; }
-    if (st == 7 && kind <= 1) { p = smoothstep(0.55, 1.0, s) * smoothstep(0.25, 0.55, c_drusen_lift(a) / 11.0) ; }
-    if (st == 7 && kind == 4) { p = smoothstep(0.42, 0.82, s) * smoothstep(0.25, 0.55, c_drusen_lift(a) / 11.0); }
-    if (st == 8 && (kind == 3 || kind == 2)) { p = smoothstep(0.6, 1.0, s) * 0.35; }
-    if (st == 9 && kind == 3) { p = smoothstep(0.15, 1.0, s) * 0.95; }
-    // PAMM: deep capillary plexus ischaemia -> middle retina (bipolar, horizontal) dies.
-    if (st == 10 && (kind == 2 || kind == 5)) { p = smoothstep(0.30, 1.0, s) * 0.9; }
-    // AZOOR / MEWDS-type outer retinitis: photoreceptors in an expanding zone; RPE spared early.
-    if (st == 11 && kind <= 1) { p = smoothstep(0.55, 1.0, s) * smoothstep(-12.0 - 40.0 * s, -4.0 - 40.0 * s, a) * 0.95; }
-    // Cancer-associated retinopathy (anti-recoverin): diffuse photoreceptor apoptosis.
-    if (st == 12 && kind <= 1) { p = smoothstep(0.30, 1.0, s) * 0.8; }
+    var p: Loss;
+    switch c_stress() {
+        case 1: { p.rod = smoothstep(0.30,1.,s)*0.95; p.rpe = smoothstep(0.58,1.,s)*0.95; }
+        case 2: {
+            let f = smoothstep(0.45,1.,s);
+            p.bipolar = f*0.7; p.interneuron = p.bipolar; p.ganglion = f*0.95;
+        }
+        case 3: { p.rod = smoothstep(0.65,1.,s)*0.55; p.rpe = smoothstep(0.58,1.,s)*0.65; }
+        case 4: { p.ganglion = smoothstep(0.20,1.,s)*0.95; }
+        case 5: { p.rod = smoothstep(0.55,1.,s)*0.65; }
+        case 6: {
+            p.rod = smoothstep(0.,0.65,s);
+            p.cone = smoothstep(0.75,1.,s)*0.75;
+            return p;
+        }
+        case 7: { p.rod = smoothstep(0.55,1.,s); p.rpe = smoothstep(0.42,0.82,s); }
+        case 8: { p.bipolar = smoothstep(0.6,1.,s)*0.35; p.ganglion = p.bipolar; }
+        case 9: { p.ganglion = smoothstep(0.15,1.,s)*0.95; }
+        case 10: { p.bipolar = smoothstep(0.30,1.,s)*0.9; p.interneuron = p.bipolar; }
+        case 11: { p.rod = smoothstep(0.55,1.,s)*0.95; }
+        case 12: { p.rod = smoothstep(0.30,1.,s)*0.8; }
+        default: {}
+    }
+    p.cone = p.rod;
+    return p;
+}
+
+fn c_alive(p: f32, h: f32) -> f32 {
     // Dying cells shrink (apoptotic condensation) before they disappear.
     return 1.0 - smoothstep(0., 0.18, p - 0.82*h);
 }
@@ -169,13 +180,14 @@ fn c_vessel_z(q: vec3<f32>, a0: f32, d0: f32, r: f32, wall: f32, travel: f32, re
     return o;
 }
 
-fn c_map(qin: vec3<f32>) -> CHit {
+fn c_map(qin: vec3<f32>, loss: Loss) -> CHit {
     var res = CHit(1.0e5, -1);
     let q = qin;
     let st = c_stress();
     let s = c_sev();
     let gap = c_gap();
     let lift = c_drusen_lift(q.x);
+    let amd = select(1., smoothstep(0.25, 0.55, lift / 11.), st == 7);
     // ---------------- choroid (d < -4) ----------------
     if (q.y < 0.0) {
         // Stroma slab with large vessels (Haller's, Sattler's) cut open at the front face.
@@ -225,7 +237,7 @@ fn c_map(qin: vec3<f32>) -> CHit {
         let ry = q.y - lift;
         let ai = clamp(round(q.x / 13.0), -4.0, 4.0);
         let la = q.x - ai * 13.0;
-        let alive = c_alive(4, c_h21(vec2<f32>(ai, 3.0)), q.x);
+        let alive = c_alive(loss.rpe * amd, c_h21(vec2<f32>(ai, 3.0)));
         let hexr = 6.2 * (0.35 + 0.65 * alive);
         // Slightly rounded cell shoulders at the apical surface.
         let hex = abs(la) + 0.085*max(ry-7.,0.)*max(ry-7.,0.) - hexr;
@@ -241,7 +253,8 @@ fn c_map(qin: vec3<f32>) -> CHit {
         let lq = vec3<f32>(q.x - ai * 5.0, pd, q.z - zi * 9.0);
         let cone = ((i32(ai) % 3) + 3) % 3 == 0;
         let h = c_h21(vec2<f32>(ai, zi + 7.0));
-        let alive = c_alive(select(0, 1, cone), h, q.x);
+        let zone = select(amd, smoothstep(-12. - 40.*s, -4. - 40.*s, q.x), st == 11);
+        let alive = c_alive(select(loss.rod, loss.cone, cone) * zone, h);
         if (alive > 0.04) {
             let k = 0.35 + 0.65 * alive;
             let osl = c_os_len(cone, q.x);
@@ -286,11 +299,13 @@ fn c_map(qin: vec3<f32>) -> CHit {
     // ---------------- inner retina ----------------
     let id_ = q.y - gap;
     if (id_ > 108.0 && id_ < 240.0) {
+        // Pad culled layers by at least the maximum distance to a Müller
+        // column: length(vec3(18, 8, 8.5)) - 0.7 < 21 within the cut block.
         // Horizontal cells (OPL), lateral processes along the strip.
-        {
+        if (id_ < 151.) {
             let ai = clamp(round((q.x - 3.0) / 30.0), -2.0, 2.0);
             let lq = vec3<f32>(q.x - 3.0 - ai * 30.0, id_, q.z + 4.5);
-            let al = c_alive(5, c_h21(vec2<f32>(ai, 11.0)), q.x);
+            let al = c_alive(loss.interneuron, c_h21(vec2<f32>(ai, 11.0)));
             if (al > 0.05) {
                 let k = 0.4 + 0.6 * al;
                 var dh = c_ell(lq - vec3<f32>(0.0, 126.0, 0.0), vec3<f32>(4.3, 2.4, 3.2) * k);
@@ -299,12 +314,12 @@ fn c_map(qin: vec3<f32>) -> CHit {
             }
         }
         // Bipolar cells: dendrites to the photoreceptor terminals, axon to the IPL.
-        {
+        if (id_ < 219.) {
             let ai = clamp(round((q.x - 7.5) / 15.0), -4.0, 3.0);
             let zi = clamp(round(q.z / 9.0), -1.0, 0.0);
             let lq = vec3<f32>(q.x - 7.5 - ai * 15.0, id_, q.z - zi * 9.0);
             let h = c_h21(vec2<f32>(ai, zi + 21.0));
-            let al = c_alive(2, h, q.x);
+            let al = c_alive(loss.bipolar, h);
             if (al > 0.05) {
                 var k = 0.4 + 0.6 * al;
                 if (st == 2 || st == 10) { k *= 1.0 + 0.3 * smoothstep(0.1,0.4,s); }
@@ -318,10 +333,10 @@ fn c_map(qin: vec3<f32>) -> CHit {
             }
         }
         // Amacrine cells at the inner border of the INL.
-        {
+        if (id_ > 136. && id_ < 200.) {
             let ai = clamp(round((q.x - 10.0) / 20.0), -3.0, 2.0);
             let lq = vec3<f32>(q.x - 10.0 - ai * 20.0, id_, q.z + 4.0);
-            let al = c_alive(5, c_h21(vec2<f32>(ai, 31.0)), q.x);
+            let al = c_alive(loss.interneuron, c_h21(vec2<f32>(ai, 31.0)));
             if (al > 0.05) {
                 let k = 0.4 + 0.6 * al;
                 var da = length(lq - vec3<f32>(0.0, 161.0, 0.0)) - 3.1 * k;
@@ -331,12 +346,12 @@ fn c_map(qin: vec3<f32>) -> CHit {
             }
         }
         // Ganglion cells: dendrites in the IPL, axon turning into the nerve fibre layer.
-        {
+        if (id_ > 162.) {
             let ai = clamp(round(q.x / 20.0), -3.0, 3.0);
             let zi = clamp(round(q.z / 9.0), -1.0, 0.0);
             let lq = vec3<f32>(q.x - ai * 20.0, id_, q.z - zi * 9.0);
             let h = c_h21(vec2<f32>(ai, zi + 41.0));
-            let al = c_alive(3, h, q.x);
+            let al = c_alive(loss.ganglion, h);
             if (al > 0.05) {
                 var k = 0.4 + 0.6 * al;
                 if (c_stress() == 2) { k *= 1.0 + 0.3 * c_sev(); }
@@ -349,7 +364,7 @@ fn c_map(qin: vec3<f32>) -> CHit {
             }
         }
         // Nerve fibre layer: bundles of unmyelinated RGC axons running toward the optic disc.
-        {
+        if (id_ > 202.) {
             var nfl_k = 1.0;
             if (st == 9 || st == 4 || st == 2) { nfl_k = 1.0 - 0.75 * smoothstep(0.2, 1.0, s); }
             let zi = clamp(round(q.z / 4.5), -3.0, 0.0);
@@ -367,9 +382,8 @@ fn c_map(qin: vec3<f32>) -> CHit {
             if (dm < res.d) { res = CHit(dm, 18); }
         }
         // Retinal capillary plexuses: deep (OPL/INL), intermediate (INL/IPL), superficial (GCL).
-        {
-            let shifted = vec3<f32>(q.x, id_, q.z);
-            let middle=clamp(round((q.x-15.)/40.),-1.,1.)*40.+15.;
+        let shifted = vec3<f32>(q.x, id_, q.z);
+        if (id_ < 150.) {
             // A longitudinal section through the deep plexus makes independent
             // retinal flow visible even when looking straight down the other lumens.
             let axis = vec2f(id_-118.-0.65*sin((q.x+5.)*0.15707963),q.z+0.65);
@@ -378,15 +392,20 @@ fn c_map(qin: vec3<f32>) -> CHit {
             let along = (fract((q.x+u(21u))/12.8)-0.5)*12.8;
             let rb = c_ell(vec3f(along+0.19*dot(axis,axis),axis),vec3f(3.65,1.92,1.92))*0.75;
             if (rb<res.d) {res=CHit(rb,3);}
-            res = c_vessel_z(shifted,middle,165.,2.6,0.45,u(20u),res,17);
-            var sup_a = select(-35.0, 5.0, q.x > -15.0);
-            sup_a = select(sup_a, 45.0, q.x > 25.0);
-            res = c_vessel_z(shifted,sup_a,213.,2.8,0.45,u(20u),res,17);
             // Diabetic retinopathy: a microaneurysm on the deep plexus.
             if (st == 8 && s > 0.05) {
                 let ma = length(vec3<f32>(q.x - 35.0, id_ - 118.0, q.z + 1.5)) - (2.6 + 5.0 * s);
                 if (ma < res.d) { res = CHit(ma, 17); }
             }
+        }
+        if (abs(id_ - 165.) < 29.) {
+            let middle=clamp(round((q.x-15.)/40.),-1.,1.)*40.+15.;
+            res = c_vessel_z(shifted,middle,165.,2.6,0.45,u(20u),res,17);
+        }
+        if (abs(id_ - 213.) < 29.) {
+            var sup_a = select(-35.0, 5.0, q.x > -15.0);
+            sup_a = select(sup_a, 45.0, q.x > 25.0);
+            res = c_vessel_z(shifted,sup_a,213.,2.8,0.45,u(20u),res,17);
         }
         // Retinitis pigmentosa: RPE melanin migrates into the inner retina around vessels.
         if (st == 6 && s > 0.55) {
@@ -542,33 +561,15 @@ fn c_band(d: f32, gap: f32) -> vec3<f32> {
 // textbook plate — soft volumetric shading inside each outline, ink contours, and organelles
 // (nuclei + nucleoli, outer-segment discs, inner-segment mitochondria with cristae, RPE melanin and
 // microvilli, red cells with pale centres, synaptic ribbons, Nissl substance).
-fn c_illus(qf: vec3<f32>, pxum: f32) -> vec3<f32> {
-    if (abs(qf.x) > 63.0 || qf.y < -62.0 || qf.y > 240.0 + c_gap()) { return vec3<f32>(0.955, 0.96, 0.97); }
-    var h = CHit(1.0e5, -1);
-    var q = qf;
-    var found = false;
-    var front_d = 1.0e5;
-    for (var k = cz(); k < 3; k = k + 1) {
-        let zz = select(select(-6.5, -4.3, k == 1), 0.0, k == 0);
-        let qq = vec3<f32>(qf.x, qf.y, zz);
-        let hh = c_map(qq);
-        if (k == 0) { front_d = hh.d; }
-        if (hh.d < 0.0 && hh.id >= 0) {
-            h = hh;
-            q = qq;
-            found = true;
-            break;
-        }
-        if (k == 0) { h = hh; }
-    }
+fn c_illus(q: vec3f, h: CHit, front_d: f32, pxum: f32) -> vec3<f32> {
     let gap = c_gap();
-    var col = c_band(qf.y, gap);
+    var col = c_band(q.y, gap);
     // Fine fibrous texture in the plexiform layers and the nerve fibre layer.
-    let di = qf.y - gap;
+    let di = q.y - gap;
     if ((di > 108.0 && di < 126.0) || (di > 166.0 && di < 202.0)) {
-        col *= 0.97 + 0.03 * sin(qf.x * 3.1 + sin(qf.y * 0.7) * 2.0);
+        col *= 0.97 + 0.03 * sin(q.x * 3.1 + sin(q.y * 0.7) * 2.0);
     }
-    if (found) {
+    if (h.d < 0.0 && h.id >= 0) {
         let id = h.id % 64;
         tissue = id;
         let base = c_color(id);
@@ -652,7 +653,6 @@ fn c_histo(q: vec3<f32>, h: CHit, pxum: f32) -> vec3<f32> {
     let d = q.y;
     let di = d - gap;
     var col = vec3<f32>(0.97, 0.95, 0.96);
-    if (abs(q.x) > 63.0) { return vec3<f32>(0.955, 0.96, 0.97); }
     let pink = vec3<f32>(0.93, 0.70, 0.80);
     let pale = vec3<f32>(0.96, 0.84, 0.89);
     // Layer neuropil / matrix bands.
@@ -704,6 +704,7 @@ fn c_ros(q:vec3f,id:i32) -> vec3f {
         if (st==1) {rate=0.55*c_sev();}
         if (st==6) {rate=0.7*smoothstep(0.4,1.,c_sev());}
     }
+    if (rate == 0.) { return vec3f(0.); }
     let site=c_h21(floor(q.xy*0.86));
     let pulse=0.65+0.35*sin(4.*u(1u)+site*90.);
     return vec3f(0.23,1.,0.12)*pulse*step(1.-0.2*rate,site);
@@ -716,74 +717,78 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
     let mode = i32(u(9u) + 0.5);
     let draft = u(13u) < -0.5;
     let o2 = u(12u) > 0.5;
-    if (mode == 1) {
-        // 2D: plane z = 0 through the front row of cells, vitreous on the left.
-        let half = max(u(4u), 10.0);
-        let wx = (q2.x - u(16u)) * half;
-        let p = vec3<f32>(wx, (q2.y - u(17u)) * half, 0.0);
-        let q = c_local(p);
-        var col = vec3<f32>(0.0);
-        if (u(18u) > 0.5) {
-            var h = c_map(q);
-            // Finite section thickness: include the offset interneuron somata.
-            if (h.d>=0. && q.y>110. && q.y<240.+c_gap()) {
-                h = c_map(vec3f(q.xy,-4.3));
-                if (h.d>=0.) {h=c_map(vec3f(q.xy,-6.5));}
-            }
-            col = c_histo(q, h, pxs * half);
-            if (h.d < 0.0 && h.id >= 0) {
-                tissue = h.id % 64;
-                if (tissue == i32(u(15u))) { col = mix(col, vec3<f32>(1.0, 0.77, 0.32), 0.45); }
-                if (tissue == i32(u(14u))) { col = mix(col, vec3<f32>(0.18, 0.72, 0.68), 0.4); }
-            }
-        } else {
-            col = c_illus(q, pxs * half);
-        }
-        if (o2 && abs(q.x) <= 63.0 && q.y > -62.0 && q.y < 236.0 + c_gap()) { col = mix(col, c_po2_color(c_po2(q)), 0.45); }
-        return col+c_ros(q,tissue);
+    let flat = mode == 1;
+    let histo = u(18u) > 0.5;
+    let half = max(u(4u), 10.0);
+    var ro: vec3f;
+    var rd: vec3f;
+    var t = 0.;
+    var tmax = 0.;
+    var max_steps = select(150, 70, draft);
+    if (flat) {
+        ro = vec3f((q2 - vec2f(u(16u), u(17u))) * half, 0.);
+        let q = c_local(ro);
+        if (abs(q.x) > 63. || q.y < -62. || q.y > 240. + c_gap()) { return CELL_STAGE; }
+        // The extra planes catch offset interneurons, glia and blood. Neither
+        // plane reaches the back photoreceptor row (z=-9, radius <=2.3).
+        let deeper = select(q.y < 0. || q.y > 108. + c_gap(), q.y > 110. && q.y < 240. + c_gap(), histo);
+        max_steps = select(1, 3, deeper);
+    } else {
+        let yaw = u(2u);
+        let pitch = u(3u);
+        let tgt = vec3f(u(5u), u(6u), u(7u));
+        let dist = u(4u);
+        let fovs = max(u(8u), 0.2);
+        ro = tgt + dist * vec3f(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch));
+        let fwd = normalize(tgt - ro);
+        let right = normalize(cross(fwd, vec3f(0.0, 1.0, 0.0)));
+        let up = cross(right, fwd);
+        rd = normalize(fwd * fovs + right * q2.x + up * q2.y);
+        // Keep the padded ray start: changing the first step shifts thin
+        // fibre silhouettes. Detachment lifts the retina toward world -X.
+        let bmin = vec3f(-158.0 - c_gap(), -64.0, -16.0);
+        let bmax = vec3f(162.0, 64.0, 1.5);
+        // Guard against division by zero for axis-aligned rays.
+        let inv = select(vec3f(1.), vec3f(-1.), rd < vec3f(0.)) / max(abs(rd), vec3f(1e-6));
+        let t0 = (bmin - ro) * inv;
+        let t1 = (bmax - ro) * inv;
+        let tmin = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
+        tmax = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
+        t = max(tmin, 0.0);
+        if (tmax < t) { return CELL_STAGE; }
     }
-    let yaw = u(2u);
-    let pitch = u(3u);
-    let tgt = vec3<f32>(u(5u), u(6u), u(7u));
-    let dist = u(4u);
-    let fovs = max(u(8u), 0.2);
-    let ro = tgt + dist * vec3<f32>(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch));
-    let fwd = normalize(tgt - ro);
-    let right = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
-    let up = cross(right, fwd);
-    let rd = normalize(fwd * fovs + right * q2.x + up * q2.y);
-    // Background: dark stage with a light beam arriving from the vitreous side (left).
-    var bg = mix(vec3<f32>(0.05, 0.07, 0.10), vec3<f32>(0.10, 0.13, 0.18), q2.y * 0.5 + 0.5);
-    // Bounding box of the tissue block (world): x in [-155, 160], y in [-64, 64], z in [-16, 1].
-    // Detachment lifts the neural retina by c_gap() µm toward the vitreous (world -X).
-    let bmin = vec3<f32>(-158.0 - c_gap(), -64.0, -16.0);
-    let bmax = vec3<f32>(162.0, 64.0, 1.5);
-    // Guard against division by zero for axis-aligned rays (WGSL does not guarantee inf).
-    let rds = select(rd, sign(rd) * 1e-6 + select(vec3<f32>(0.0), vec3<f32>(1e-6), rd == vec3<f32>(0.0)), abs(rd) < vec3<f32>(1e-6));
-    let inv = 1.0 / rds;
-    let t0 = (bmin - ro) * inv;
-    let t1 = (bmax - ro) * inv;
-    let tmin = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
-    let tmax = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
-    if (tmax < max(tmin, 0.0)) { return pow(c_aces(bg), vec3<f32>(1.0 / 2.2)); }
-    var t = max(tmin, 0.0);
+    // Keep exactly one tissue lookup site. GPU compilers commonly inline the
+    // entire map per call, even for mutually exclusive uniform branches.
+    var front_d = 1.0e5;
     var hit = CHit(1.0e5, -1);
-    var p = ro;
-    let max_steps = select(150, 70, draft);
     var nacc = vec3<f32>(0.0);
     var phase = 0;
     var k = 0;
     var hp = vec3<f32>(0.0);
-    var n = vec3<f32>(0.0, 0.0, 1.0);
+    let loss = c_loss();
     for (var i = cz(); i < 200; i = i + 1) {
         if (phase == 0 && i >= max_steps) { break; }
         var pos = ro + rd * t;
+        if (flat) { pos.z = select(select(-6.5, -4.3, i == 1), 0., i == 0); }
         if (phase == 1) { pos = hp + 0.5773 * (2.0 * vec3<f32>(f32(((k + 3) >> 1u) & 1), f32((k >> 1u) & 1), f32(k & 1)) - 1.0) * 0.03; }
-        let h = c_map(c_local(pos));
+        let h = c_map(c_local(pos), loss);
+        if (flat) {
+            if (i == 0) { front_d = h.d; }
+            if (i == 0 || histo || h.d < 0.) { hit = h; hp = pos; }
+            if (h.d < 0.) { break; }
+            continue;
+        }
         if (phase == 0) {
             if (h.d < 0.004 * t * 0.01 + 0.006) {
                 hit = h;
                 hp = pos;
+                // The cut planes have exact normals. No four extra map
+                // evaluations (or finite-difference noise) on their faces.
+                if (h.id >= 64) {
+                    nacc = select(vec3f(0., sign(pos.y), 0.), vec3f(0., 0., sign(pos.z)),
+                        max(pos.z - 0.6, -pos.z - 15.) >= abs(pos.y) - 63.);
+                    break;
+                }
                 phase = 1;
                 k = 0;
                 continue;
@@ -797,10 +802,25 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
             if (k == 4) { break; }
         }
     }
-    if (hit.id < 0) { return pow(c_aces(bg), vec3<f32>(1.0 / 2.2)); }
+    if (flat) {
+        let q = c_local(hp);
+        var col: vec3f;
+        if (histo) {
+            col = c_histo(q, hit, pxs * half);
+            if (hit.d < 0. && hit.id >= 0) {
+                tissue = hit.id % 64;
+                if (tissue == i32(u(15u))) { col = mix(col, vec3<f32>(1.0, 0.77, 0.32), 0.45); }
+                if (tissue == i32(u(14u))) { col = mix(col, vec3<f32>(0.18, 0.72, 0.68), 0.4); }
+            }
+        } else {
+            col = c_illus(q, hit, front_d, pxs * half);
+        }
+        if (o2 && q.y > -62. && q.y < 236. + c_gap()) { col = mix(col, c_po2_color(c_po2(q)), 0.45); }
+        return col+c_ros(q,tissue);
+    }
+    if (hit.id < 0) { return CELL_STAGE; }
     // Normal in world space (the local frame is a rotation of world space).
-    let nl = normalize(nacc);
-    n = nl;
+    let n = normalize(nacc);
     let cap = hit.id >= 64;
     let id = hit.id % 64;
     tissue = id;
@@ -844,9 +864,9 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let px = fwidth(in.uv);
     var acc = vec3<f32>(0.0);
-    // 2D (cheap) is always 4x supersampled for smooth, non-pixelated edges.
+    // One sample in motion / Performance, two in Balanced, four for Cinematic sections.
     var ns = select(2, 1, u(13u) < 0.5);
-    if (u(9u) > 0.5 && u(13u) >= 0.0) { ns = 4; }
+    if (u(9u) > 0.5 && u(13u) >= 1.5) { ns = 4; }
     for (var i = cz(); i < ns; i = i + 1) {
         var off = select(vec2<f32>(0.0), select(vec2<f32>(-0.25, 0.25), vec2<f32>(0.25, -0.25), i == 0), ns > 1);
         if (ns == 4) {

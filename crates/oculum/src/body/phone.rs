@@ -136,6 +136,7 @@ fn target(label: &'static str, action: impl Fn(&mut AppState) + 'static) -> El {
 
 fn nav(mode: Sheet, w: f32, y: f32) -> El {
     let mut bar = row()
+        .key("phone-nav")
         .absolute(0., y)
         .w_full()
         .h(56.)
@@ -195,16 +196,21 @@ fn tab(
 fn segment(
     name: &'static str,
     active: bool,
-    tint: Color,
+    plane: bool,
     action: impl Fn(&mut AppState) + 'static,
 ) -> El {
+    let (tint, padding, size) = if plane {
+        (GOLD, 13., 10.8)
+    } else {
+        (TEXT, 8., 9.8)
+    };
     target(name, action).child(
         el().h(36.)
-            .px(10.)
+            .px(padding)
             .center()
             .radius(18.)
             .fill(if active { tint } else { Color::TRANSPARENT })
-            .child(txt(name, 9.8, 600., if active { BG } else { MUTED })),
+            .child(txt(name, size, 600., if active { BG } else { MUTED })),
     )
 }
 
@@ -214,7 +220,7 @@ fn header(s: &AppState) -> El {
         .absolute(0., 5.)
         .w_full()
         .center_y()
-        .pr(4.)
+        .pr(7.)
         .child(
             target("Home", |s| {
                 show_body(s);
@@ -231,8 +237,8 @@ fn header(s: &AppState) -> El {
                 .radius(23.)
                 .fill(PANEL_HEAD)
                 .border(1., BORDER)
-                .child(segment("3D view", !slice, TEXT, |s| s.body.plane = 0))
-                .child(segment("Slice view", slice, TEXT, |s| {
+                .child(segment("3D view", !slice, false, |s| s.body.plane = 0))
+                .child(segment("Slice view", slice, false, |s| {
                     if s.body.plane == 0 {
                         slice::set(&mut s.body, 2);
                     }
@@ -277,16 +283,27 @@ fn scene_controls(b: &Body, w: f32) -> El {
     } else {
         GOLD
     };
+    let compact = w < 360. && title.len() > 12;
     let mut list = target("Structures", |s| open(s, Sheet::List))
         .px(9.)
         .min_w(44.)
         .gap(4.)
         .fill(CARD)
         .child(icon(&LIST, 16.).color(TEXT));
-    if w >= 360. || title.len() <= 12 {
+    if !compact {
         list = list.child(txt(b.visible().len().to_string(), 9.5, 600., TEXT));
     }
+    let mut layers = target(title, |s| open(s, Sheet::Layers))
+        .grow(1.)
+        .min_w(0.)
+        .gap(5.)
+        .fill(tint.alpha(0.16))
+        .border(1., tint.alpha(0.55));
+    if !compact {
+        layers = layers.child(el().size(9., 9.).radius(5.).fill(tint));
+    }
     row()
+        .key("phone-scene")
         .absolute(12., 59.)
         .w(w - 24.)
         .h(54.)
@@ -297,14 +314,8 @@ fn scene_controls(b: &Body, w: f32) -> El {
         .fill(PANEL_HEAD.alpha(0.94))
         .border(1., BORDER)
         .child(
-            target(title, |s| open(s, Sheet::Layers))
-                .grow(1.)
-                .min_w(0.)
-                .gap(5.)
-                .fill(tint.alpha(0.16))
-                .border(1., tint.alpha(0.55))
-                .child(el().size(9., 9.).radius(5.).fill(tint))
-                .child(txt(title, 10.8, 600., TEXT))
+            layers
+                .child(txt(title, if compact { 10.8 } else { 12.5 }, 550., TEXT))
                 .child(icon(&DOWN, 14.).color(MUTED)),
         )
         .child(
@@ -330,12 +341,13 @@ fn add_to_scene(s: &mut AppState) {
 fn slice_controls(root: El, b: &Body, w: f32, bottom: f32) -> El {
     let mut planes = row().px(5.).radius(23.).fill(PANEL_HEAD).border(1., BORDER);
     for (i, name) in [(2, "Axial"), (3, "Coronal"), (1, "Sagittal")] {
-        planes = planes.child(segment(name, b.plane.abs() == i, GOLD, move |s| {
+        planes = planes.child(segment(name, b.plane.abs() == i, true, move |s| {
             slice::set(&mut s.body, i);
         }));
     }
     let root = root.child(
         row()
+            .key("phone-planes")
             .absolute(0., 58.)
             .w_full()
             .justify_center()
@@ -360,7 +372,7 @@ fn slice_controls(root: El, b: &Body, w: f32, bottom: f32) -> El {
     let travel = len - 132.;
     let y = travel * ((hi - cut) / (hi - lo));
     let mut slider = el()
-        .absolute(2., 46.)
+        .absolute(4., 46.)
         .size(48., travel + 40.)
         .role("slider")
         .focusable(true)
@@ -408,9 +420,10 @@ fn slice_controls(root: El, b: &Body, w: f32, bottom: f32) -> El {
                 .border(3., BG),
         );
     let mut rail = el()
-        .absolute(w - 60., 108.)
-        .size(52., len)
-        .radius(26.)
+        .key("phone-rail")
+        .absolute(w - 62., 108.)
+        .size(56., len)
+        .radius(28.)
         .fill(PANEL.alpha(0.94))
         .border(1., BORDER)
         .child(slider);
@@ -420,7 +433,7 @@ fn slice_controls(root: El, b: &Body, w: f32, bottom: f32) -> El {
     ] {
         rail = rail.child(
             target(label, move |s| slice::step(&mut s.body, step))
-                .absolute(4., top)
+                .absolute(6., top)
                 .w(44.)
                 .fill(CARD)
                 .child(icon(glyph, 18.).color(TEXT)),
@@ -433,6 +446,7 @@ fn slice_controls(root: El, b: &Body, w: f32, bottom: f32) -> El {
     };
     root.child(rail).child(
         row()
+            .key("phone-readout")
             .absolute(w - 232., 158. + y)
             .w(170.)
             .justify_end()
@@ -460,12 +474,13 @@ fn shortcuts(s: &AppState, w: f32, y: f32, tools: bool) -> El {
         None
     };
     let mut bar = row()
+        .key("phone-shortcuts")
         .absolute(10., y)
         .w(w - 20.)
         .center_y()
         .child(
             target("Systems", |s| open(s, Sheet::Systems))
-                .px(12.)
+                .px(10.)
                 .gap(6.)
                 .fill(INSET)
                 .border(1., BORDER)
@@ -542,7 +557,10 @@ fn tools(s: &AppState) -> El {
             s.body.angles = [0.; 2];
             dismiss(s);
         }))
-        .child(item("Structures", &LIST, |s| open(s, Sheet::List)));
+        .child(item("Structures", &LIST, |s| open(s, Sheet::List)))
+        .child(item("Compare structures", &PAIR, |s| {
+            open(s, Sheet::Compare)
+        }));
     if s.body.plane != 0 {
         menu = menu.child(item("Flip slice", &SCAN, |s| {
             s.body.plane *= -1;
@@ -600,17 +618,31 @@ fn more() -> El {
 
 fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
     let popup = mode == Sheet::Tools;
-    let width = if popup { (w - 20.).min(280.) } else { w - 16. };
+    // Keep room for the longest attribution link and the scroll thumb.
+    let width = match mode {
+        Sheet::Tools => (w - 20.).min(280.),
+        Sheet::Library => (w - 16.).max(320.).min(w),
+        _ => w - 16.,
+    };
     let height = match mode {
         Sheet::Tools => {
-            192. + 44. * (usize::from(b.plane != 0) + usize::from(!b.hidden.is_empty())) as f32
+            236. + 44. * (usize::from(b.plane != 0) + usize::from(!b.hidden.is_empty())) as f32
         }
         Sheet::Detail | Sheet::Movement => bottom * 0.56,
-        _ => bottom * 0.73,
+        Sheet::More => bottom - 58.,
+        _ => bottom * 0.74 + 1.,
     }
     .min(bottom - 8.);
     let mut panel = col()
-        .absolute(if popup { w - width - 10. } else { 8. }, bottom - height)
+        .key(format!("phone-panel-{mode:?}"))
+        .absolute(
+            if popup {
+                w - width - 10.
+            } else {
+                (w - width) / 2.
+            },
+            bottom - height,
+        )
         .size(width, height)
         .radius(19.)
         .clip_rounded(19.)
@@ -652,12 +684,21 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
     let mode = current(b);
     let bottom = h - 56.;
     let shortcuts_y = bottom - 54.;
-    root = root.child(header(s));
+    let mut controls = el()
+        .key("phone-controls")
+        .absolute(0., 0.)
+        .size(w, h)
+        .child(header(s));
     if b.plane != 0 {
-        root = slice_controls(root, b, w, shortcuts_y - 8.);
+        controls = slice_controls(controls, b, w, shortcuts_y - 8.);
     } else if b.system != 0 || b.only.is_some() || b.orbit {
-        root = root.child(scene_controls(b, w));
+        controls = controls.child(scene_controls(b, w));
     }
+    root = root.child(if mode == Sheet::None {
+        controls
+    } else {
+        controls.inert()
+    });
     let content = match mode {
         Sheet::None => None,
         Sheet::Systems => Some(explore(s)),
@@ -676,6 +717,7 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
         root = root
             .child(
                 el().absolute(0., 0.)
+                    .key("phone-scrim")
                     .size(w, bottom)
                     .fill(BG.alpha(0.12))
                     .on_press(dismiss),
@@ -692,4 +734,137 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
         root = root.child(shortcuts(s, w, shortcuts_y, mode == Sheet::Tools));
     }
     root.child(nav(mode, w, bottom))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Runtime, TouchPhase};
+
+    fn phone<const W: usize, const H: usize>() -> Runtime<AppState> {
+        let mut s = AppState::new();
+        show_body(&mut s);
+        let mut rt = Runtime::new(
+            s,
+            |s, _| view(el().size(W as f32, H as f32), s, W as f32, H as f32),
+            (W as f32, H as f32),
+            rune::Env::new(true, 2.),
+        );
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    #[test]
+    fn mobile_touch_navigation() {
+        for mut rt in [phone::<320, 568>(), phone::<375, 667>()] {
+            let mut time = 0.;
+            let mut tap = |rt: &mut Runtime<AppState>, label: &str| {
+                let e = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| !e.inert && e.label.as_deref() == Some(label))
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                let [x, y, w, h] = e.visible;
+                assert!(w >= 44. && h >= 32., "{label}: {:?}", e.visible);
+                for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                    time += 0.06;
+                    rt.touch(1, phase, x + w / 2., y + h / 2., time);
+                    rt.frame(1. / 60.);
+                }
+                rt.settle_all();
+                rt.frame(1. / 60.);
+                let warnings = rt.overflow_warnings();
+                assert!(warnings.is_empty(), "after {label}: {warnings:?}");
+            };
+            tap(&mut rt, "Systems");
+            tap(&mut rt, "Muscles");
+            assert_eq!(rt.state.body.system, 1);
+            tap(&mut rt, "Structures");
+            tap(&mut rt, "Close drawer");
+            tap(&mut rt, "Slice view");
+            assert_eq!(rt.state.body.plane, 2);
+            tap(&mut rt, "Sagittal");
+            assert_eq!(rt.state.body.plane, 1);
+            let cut = rt.state.body.cut;
+            tap(&mut rt, "Raise slice");
+            assert!(rt.state.body.cut > cut);
+            tap(&mut rt, "Scene tools");
+            tap(&mut rt, "Flip slice");
+            assert_eq!(rt.state.body.plane, -1);
+            tap(&mut rt, "3D view");
+            tap(&mut rt, "Compare");
+            assert_eq!(current(&rt.state.body), Sheet::Compare);
+            tap(&mut rt, "Other");
+            let (w, h) = rt.viewport();
+            rt.touch(1, TouchPhase::Started, w / 2., h - 90., time + 0.2);
+            rt.touch(1, TouchPhase::Moved, w / 2., h - 130., time + 0.25);
+            rt.touch(1, TouchPhase::Moved, w / 2., 200., time + 0.35);
+            rt.touch(1, TouchPhase::Ended, w / 2., 200., time + 0.4);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.label.as_deref() == Some("Zoom in") && e.visible[3] >= 44.)
+            );
+        }
+    }
+
+    #[test]
+    fn mobile_drawers_fit() {
+        for mut rt in [phone::<320, 568>(), phone::<375, 667>()] {
+            let (w, _) = rt.viewport();
+            for mode in [
+                Sheet::None,
+                Sheet::Systems,
+                Sheet::Layers,
+                Sheet::List,
+                Sheet::Detail,
+                Sheet::Tools,
+                Sheet::More,
+                Sheet::Movement,
+                Sheet::Library,
+                Sheet::Imaging,
+                Sheet::Compare,
+                Sheet::Quiz,
+            ] {
+                rt.update(|s, tx| {
+                    if mode == Sheet::None {
+                        s.body.load_system(2);
+                    }
+                    if mode == Sheet::Detail {
+                        s.body.selected = Some(0);
+                    }
+                    if mode == Sheet::Movement {
+                        s.body.muscle.motion = Some(0);
+                    }
+                    open(s, mode);
+                    tx.instant();
+                });
+                rt.frame(1. / 60.);
+                let warnings = rt.overflow_warnings();
+                assert!(warnings.is_empty(), "{mode:?} at {w}: {warnings:?}");
+                let elements = rt.elements();
+                for e in &elements {
+                    let [x, _, width, _] = e.rect;
+                    assert!(
+                        x >= 0. && x + width <= w + 0.1 && !e.text_cut,
+                        "{mode:?} {:?} {:?} {:?}",
+                        e.label,
+                        e.text,
+                        e.rect
+                    );
+                    if e.text.is_some() && e.visible[3] > 0. {
+                        assert!(
+                            width <= e.visible[2] + 0.1,
+                            "{mode:?} {:?} {:?} {:?}",
+                            e.text,
+                            e.rect,
+                            e.visible
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

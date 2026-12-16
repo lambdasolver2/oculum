@@ -202,7 +202,7 @@ mod web {
         if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
             return;
         }
-        if !s.micro && s.camera != crate::state::CameraPreset::Section {
+        if !s.micro {
             invalidate();
             let Some(id) = crate::eye::tiles::pick(x / w, y / h) else {
                 return;

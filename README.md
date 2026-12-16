@@ -34,12 +34,13 @@ nine labelled tissues from [MR-Eye](https://doi.org/10.5281/zenodo.13325371).
 |---|---|
 | Skeleton → Bones by region → Spine | Explore 26 bones against translucent context. Change Layers scope, inspect L3, reveal landmarks or isolate a bone. |
 | Compare | Select two structures in the scene or search by name. Distances are between the centres of model bounds. |
-| Imaging | [Abdominal and pelvic CT](apps/web/anatomy/volumes/README.md), [chest radiograph](apps/web/anatomy/radiograph/README.md), multiplanar orbital MRI and recognition practice. These studies come from independent sources. |
+| Imaging | [13 CT crops](apps/web/anatomy/volumes/README.md), [11 radiographs](apps/web/anatomy/radiograph/README.md), [brain, abdominal and hip MRI](apps/web/anatomy/scans/README.md), two orbital templates and MRI recognition practice. The studies are independent, not a registered patient series. |
 | Library | Search meshes and FMA concepts, follow their relationships and open the model. |
 | Other → Quiz / Plates | Follow anatomy lessons, practise identification and review errors, or explore 17 numbered plates. |
 | Other → Voxel anatomy | Explore, slice and excavate six [labelled voxel models](apps/web/anatomy/voxels/README.md) generated from atlas geometry. |
-| Other → Dissection | Study seven [historical illustrations](apps/web/anatomy/archive/README.md) from Gray’s Anatomy. |
-| Offline | On the HTTPS deployment, save the current bundle and all 36 mesh files in the browser. The service worker must control the page. External collections require a connection. |
+| Other → Dissection | Search 48 [historical illustrations](apps/web/anatomy/archive/README.md) from Gray’s Anatomy. |
+| Other → Illustrated sections | Explore 40 original animated diagrams with selectable labels. These explanatory illustrations are separate from the 3D meshes. |
+| Offline | On the HTTPS deployment, save the current bundle, imaging collections and all 36 mesh files in the browser. The service worker must control the page. External collections require a connection. |
 
 The default detail atlas uses [Z-Anatomy via Easy Anat](apps/web/anatomy/detail/DETAIL.md)
 under CC BY-SA 4.0: 2,828 meshes and 841 attachment patches plus
@@ -121,7 +122,7 @@ vendor/                  Rune's vendored patched wgpu, wgpu-hal, naga, parley_en
 
 - **Rune revision** is pinned to `ebb7f1ed090048f6df9c74b5cbfdab7a657c76b1` in `Cargo.toml`; the web
   pipeline is Rune's own `scripts/web-build.sh` (`cargo build --target wasm32-unknown-unknown`,
-  `wasm-bindgen`, optional `wasm-opt -Oz`), matching `anomalyco/opencode-rune`.
+  `wasm-bindgen`, `wasm-opt -O3` for Pages), based on `anomalyco/opencode-rune`.
 - **Domain crates are pure safe Rust** (`#![forbid(unsafe_code)]`) with no Rune/DOM/GPU dependency,
   so they compile and are tested natively and to wasm unchanged.
 - **State** is a single `AppState` in `crates/oculum/src/state.rs`; views are pure functions of it;
@@ -155,6 +156,7 @@ cargo run --release -p oculum-ajika -- --memory suite
 # Browser app (Rust -> wasm -> static folder)
 scripts/web.sh dev              # fast wasm build into apps/web/dist
 scripts/web.sh build            # size-optimized release build (opt-level z, fat LTO, wasm-opt -Oz if installed)
+scripts/web.sh speed            # Pages profile: Rust O3, SIMD, fat LTO, Binaryen -O3
 scripts/web.sh serve 5199       # Rust static server (correct application/wasm MIME)
 # open http://localhost:5199/ in a WebGPU-capable browser (Chrome/Edge; localhost is a secure context)
 ```
@@ -169,7 +171,7 @@ default page is replaced by `apps/web/index.html`, the custom boot shell.
 1. setup Rust stable + `wasm32-unknown-unknown`
 2. install `wasm-bindgen-cli` 0.2.130
 3. run the native domain tests
-4. `scripts/web.sh build` (release size bundle into `apps/web/dist`)
+4. install checksum-pinned Binaryen and run `scripts/web.sh speed` into `apps/web/dist`
 5. upload the static folder with `actions/upload-pages-artifact@v3` and deploy with
    `actions/deploy-pages@v4`
 
@@ -187,7 +189,8 @@ cargo run -p oculum-ajika -- bench                    # clock-edit burst + cache
 ```
 
 Persistent cache lives in `.ajika-cache/oculum-ajika/` (redb-backed, gitignored). Repeat runs execute
-0 queries (cached query wall ≈0.2 ms); pass `--memory` for an in-memory database.
+0 queries for unchanged inputs (cached query wall ≈0.2 ms, excluding process startup); pass `--memory`
+for an in-memory database. Ajika does not cache Cargo builds, browser frames or GPU shader compilation.
 
 ## Verification
 
@@ -206,8 +209,7 @@ Persistent cache lives in `.ajika-cache/oculum-ajika/` (redb-backed, gitignored)
   (All / Inside / Blood supply / Nerves), zoom buttons + wheel + Fit, picking with zoom, Compare the
   new Differential tree branches, Flashes simulation animation and mechanism switching, Vision Lab
   (baseline 2026 metrics), Case dossier, Optics (emmetrope → myope) and help modal.
-- **Release bundle** (latest): `app_bg.wasm` **16,367,923 bytes raw / 5,948,791 bytes gzip**;
-  `app.js` 162,073 bytes; dist ≈17 MiB. Exact measurements and caveats are in
+- **Release bundle**: `scripts/web.sh` reports raw and gzip sizes for the current build. Historical measurements are in
   [docs/05-benchmarks/00-benchmarks.md](docs/05-benchmarks/00-benchmarks.md); the browser harness
   throttles `requestAnimationFrame`, so no hardware FPS claim is made.
 

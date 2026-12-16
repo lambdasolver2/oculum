@@ -1,6 +1,6 @@
-# Abdomen and pelvis CT
+# Multiplanar CT collection
 
-`abdomen.bin` and the landmark coordinates in `crates/oculum/src/body/volumes/points.rs`
+The 13 CT crops and the landmark coordinates in `crates/oculum/src/body/volumes/points.rs`
 are adaptations of **Jakob Wasserthal, University Hospital Basel (2023),
 [Small subset of TotalSegmentator Dataset, v2.0.1](https://doi.org/10.5281/zenodo.10047263)**.
 Source and derivatives: [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/),
@@ -10,19 +10,40 @@ credit, a license link and indication of changes. [Zenodo license record](https:
 Methods: Wasserthal et al., [TotalSegmentator](https://doi.org/10.1148/ryai.230024).
 
 Source: `Totalsegmentator_dataset_small_v201.zip` (Zenodo MD5
-`6b5524af4b15e6ba06ef2d700c0c73e0`), `s1366/ct.nii.gz` (SHA-256
-`4632d9141096aeabeff324f75802adf4b7c7a53330b5f00bd17beb2fedb5551c`)
-and corresponding `segmentations/*.nii.gz`. The directory key is a public
-archive locator. No demographics, acquisition identifiers, NIfTI headers,
-source coordinates, facial data or dataset metadata tables are embedded.
+`6b5524af4b15e6ba06ef2d700c0c73e0`). [SHA256SUMS](SHA256SUMS) pairs each
+original `ct.nii.gz` with its derivative. Keys below are public archive
+locators. No demographics, acquisition identifiers, NIfTI headers, source
+coordinates, facial surfaces or dataset metadata tables are embedded.
 
-Run `python3 scripts/volumes.py` with NumPy, SciPy and nibabel. The script
-verifies the study bytes, crops RAS indices `[53:277,104:268,58:328]`, reverses
-all three axes, and stores 224 × 164 × 270 unsigned bytes, x fastest, right to
-left, anterior to posterior, superior to inferior. Spacing is 1.5 mm isotropic.
+| Study | Archive key | Asset |
+|---|---|---|
+| Abdomen & pelvis | s1366 | abdomen.bin |
+| Thorax | s0310 | thorax.ctz |
+| Heart & great vessels | s1164 | heart.ctz |
+| Rib cage | s0407 | ribs.ctz |
+| Cervical spine | s1388 | neck.ctz |
+| Thoracolumbar spine | s0011 | spine.ctz |
+| Left shoulder | s1206 | shoulder.ctz |
+| Right upper arm and elbow | s0903 | arm.ctz |
+| Kidneys & upper abdomen | s1127 | renal.ctz |
+| Bony pelvis | s1358 | pelvis.ctz |
+| Hip replacement | s0573 | implant.ctz |
+| Left hip | s1399 | hip.ctz |
+| Thighs & fixation | s0358 | thighs.ctz |
+
+Run `python3 scripts/volumes.py` with NumPy, SciPy and nibabel, optionally
+passing the ZIP path. The script pins SHA-256 for the central directory and
+the ZIP ranges containing the scans and corresponding `segmentations/*.nii.gz`.
+It verifies 1.5 mm isotropic RAS orientation, crops the specified index ranges,
+then reverses all axes. The output is unsigned bytes, x fastest, right to left,
+anterior to posterior, superior to inferior. Dimensions are in `points.rs`.
+`abdomen.bin` is raw and built in. Each `.ctz` is one zlib stream fetched on
+selection. To check the distributed assets from here, run
+`sha256sum --ignore-missing -c SHA256SUMS` with GNU coreutils.
+
 Intensity codes 0, 32, 192, 255 correspond to −1024, −160, 320, 1832 HU
 with linear interpolation between knots, rounding and clipping. Each landmark
-is a voxel farthest from the outside of its cropped source mask. These are
-approximate educational references, not diagnostic measurements.
-
-Output SHA-256: `daa3037e2c821f0ada57fae2fff92efd03c5a32e68c07561d12b7d35860aed7d`.
+is a voxel farthest from the outside of its cropped source mask (restricted
+to the distal portion for the elbow reference). Some scans include implants,
+contrast or artifacts. These are approximate educational references, not
+diagnostic measurements.

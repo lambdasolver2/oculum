@@ -17,6 +17,7 @@ mod landmarks;
 mod learning;
 mod library;
 mod menu;
+mod micro;
 mod muscles;
 mod notes;
 mod offline;
@@ -24,6 +25,9 @@ mod phone;
 mod plates;
 mod practice;
 mod radiograph;
+#[cfg(all(feature = "review", target_arch = "wasm32"))]
+mod review;
+mod scans;
 mod slice;
 mod systems;
 mod tree;
@@ -237,12 +241,14 @@ const REGIONS: [(&str, f32, f32); 8] = [
     ("Lower limbs", 0.452, 0.60),
 ];
 pub struct Body {
+    micro: micro::Study,
     offline: bool,
     previous: Option<Box<Scene>>,
     learning: learning::Learning,
     library: library::Library,
     plates: plates::Plates,
     volumes: volumes::Volumes,
+    scans: scans::Scans,
     voxels: voxels::Voxels,
     practice: practice::Practice,
     archive: archive::Archive,
@@ -309,6 +315,8 @@ impl Body {
             library: Default::default(),
             plates: Default::default(),
             volumes: Default::default(),
+            scans: Default::default(),
+            micro: Default::default(),
             voxels: Default::default(),
             practice: Default::default(),
             archive: Default::default(),
@@ -624,15 +632,19 @@ struct Scene {
 
 pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
     match k {
+        Key::Escape if b.micro.active => b.micro.active = false,
+        _ if b.micro.active => return false,
         Key::Escape if b.offline => b.offline = false,
         _ if b.offline => return false,
         Key::Escape if b.volumes.active => b.volumes.active = false,
+        Key::Escape if b.scans.active => b.scans.active = false,
         Key::Escape if b.voxels.active => b.voxels.active = false,
         Key::Escape if b.practice.active => b.practice.active = false,
         Key::Escape if b.radiograph.active => b.radiograph.active = false,
         Key::Escape if b.archive.active => b.archive.active = false,
         _ if b.archive.active
             || b.volumes.active
+            || b.scans.active
             || b.voxels.active
             || b.practice.active
             || b.radiograph.active =>
@@ -772,6 +784,8 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         .hash(&mut hash);
     let key = hash.finish();
     if b.key == key {
+        #[cfg(feature = "review")]
+        review::ready(b);
         return;
     }
     // Two parallel tables share a storage buffer. The first is also read by
@@ -885,7 +899,14 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     cx.wake_at_unix(cx.unix_ms() + 16);
 }
 pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
+    if b.micro.active {
+        return micro::advance(b, t, tx);
+    }
     let mut changed = b.muscle.advance(t, tx);
+    #[cfg(all(feature = "review", target_arch = "wasm32"))]
+    {
+        changed |= review::poll(b, tx);
+    }
     if let Some(f) = &mut b.flight {
         // The first poll can follow a long idle interval. Subsequent
         // frames use real elapsed time, including on throttled browsers.
@@ -906,6 +927,9 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     if let Some(result) = gpu::take() {
         match result {
             Ok(frame) => {
+                if b.ids.is_empty() {
+                    crate::eye::tiles::prepare();
+                }
                 b.key = frame.key;
                 b.ids = frame.ids;
                 b.size = [frame.width, frame.height];
@@ -2166,8 +2190,9 @@ fn resources(imaging: bool) -> El {
         let mut panel=col().w_full().gap(13.0).child(heading("IMAGING",|s|s.body.resources=false))
             .child(section_title("Anatomical sections"))
         .child(chip("Slice this model",false,|s|{slice::set(&mut s.body,2);s.body.resources=false;}))
-        .child(chip("CT · abdomen and pelvis",false,volumes::open))
-        .child(chip("Chest X-ray · PA",false,radiograph::open))
+        .child(chip("CT · regional studies",false,volumes::open))
+        .child(chip("MRI · brain, abdomen and hip",false,scans::open))
+        .child(chip("X-ray · regional studies",false,radiograph::open))
         .child(chip("MR-Eye · T1 and 3D surfaces",false,crate::eye::mri::open))
         .child(chip("Imaging quiz · orbital MRI",false,practice::open))
         .child(chip("Voxel anatomy",false,voxels::open))
@@ -2201,15 +2226,24 @@ fn resources(imaging: bool) -> El {
         .child(para("2,828 anatomical meshes and 841 attachment patches plus 2,234 BodyParts3D reference meshes and 3,432 FMA concepts. Different reference models are not precisely registered. Surface clipping is distinct from the MR-Eye templates.",10.4,MUTED))
         .child(para("BodyParts3D © The Database Center for Life Science, CC BY 4.0. Geometry simplified by human-atlas and repacked for OCULUM.",10.4,MUTED))
         .child(para("MR-Eye v1.0 · Barranco et al., CHUV / UNIL and CIBM. CC BY 4.0. Population averages and consensus labels rendered as 2D slices and 3D surfaces.",10.4,MUTED))
-        .child(para("Abdominal and pelvic CT · TotalSegmentator v2.0.1, Jakob Wasserthal, University Hospital Basel (2023), CC BY 4.0. Cropped, reoriented and quantized for the viewer.",10.4,MUTED));
+        .child(para("CT · TotalSegmentator v2.0.1, Jakob Wasserthal, University Hospital Basel (2023), CC BY 4.0. Cropped, reoriented and quantized for the viewer.",10.4,MUTED))
+        .child(para("MRI · OASIS30 ANTs by B. B. Avants and N. J. Tustison via TemplateFlow; TotalSegmentator MRI by J. Wasserthal and T. Akinci D’Antonoli. CC BY 4.0. Cropped, scaled and annotated for study.",10.4,MUTED));
     for (name, url) in [
         (
             "CT source and changes",
             "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/volumes/README.md",
         ),
         (
-            "Chest radiograph · CC0",
+            "Radiographs · individual credits and licences",
             "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/radiograph/README.md",
+        ),
+        (
+            "MRI credits and changes",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/scans/README.md",
+        ),
+        (
+            "Historical drawings · public domain",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/archive/README.md",
         ),
         (
             "Voxel models · CC BY-SA 4.0",
@@ -2267,6 +2301,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             .fill(BG)
             .child(content)
     };
+    if b.micro.active {
+        return workspace(micro::view(b, w, h));
+    }
     if b.offline {
         return workspace(offline::panel(w, h, cx));
     }
@@ -2275,6 +2312,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     }
     if b.volumes.active {
         return workspace(volumes::view(s, cx, w, h));
+    }
+    if b.scans.active {
+        return workspace(scans::view(s, w, h));
     }
     if b.voxels.active {
         return workspace(voxels::view(s, cx, w, h));

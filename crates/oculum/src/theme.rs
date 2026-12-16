@@ -7,7 +7,7 @@ mod scroll;
 /* ------------------------------- palette --------------------------------- */
 
 const fn rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
-pub const BG: Color = rgb(0.004, 0.005, 0.006);
+pub const BG: Color = rgb(0.004025, 0.005182, 0.006049); // #0d1012
 pub const PANEL: Color = rgb(0.011, 0.013, 0.016);
 pub const PANEL_HEAD: Color = rgb(0.016, 0.019, 0.023);
 pub const CARD: Color = rgb(0.022, 0.026, 0.032);
@@ -32,7 +32,7 @@ pub const AMBER: Color = GOLD;
 pub const GREEN: Color = rgb(0.20, 0.78, 0.52);
 
 // Technical viewport colours (the 3D and raster surfaces stay dark for contrast).
-pub const STAGE: Color = Color { r: 0.004391, g: 0.006049, b: 0.010960, a: 1.0 }; // #0d1119
+pub const STAGE: Color = BG;
 pub const STAGE_PANEL: Color = Color { r: 0.014443, g: 0.017641, b: 0.027320, a: 0.92 }; // dark overlay base
 pub const ON_DARK: Color = Color { r: 0.80, g: 0.86, b: 0.91, a: 1.0 };
 pub const ON_DARK_MUTED: Color = Color { r: 0.44, g: 0.52, b: 0.60, a: 1.0 };

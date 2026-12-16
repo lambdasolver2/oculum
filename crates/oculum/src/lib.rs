@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_arch="wasm32")]
+pub fn is_window()->bool { web_sys::window().is_some() }
+
 /// Lightweight wasm-only frame/perf telemetry for verification and benchmark docs.
 /// It simply increments `window.__oculum.frames` per drawn Rune frame and records rolling FPS;
 /// nothing is sent anywhere.
@@ -50,6 +53,7 @@ export function ocShaderState(ready, failed) {
     st.shaderFailed = !!failed;
 }
 export function ocMark(name, ms) {
+    if (typeof window === 'undefined') return;
     const st = window.__oculum || (window.__oculum = { frames: 0, fps: 0, firstFrameMs: 0, marks: [] });
     st.marks.push({ name, ms: Math.round(ms * 100) / 100 });
     if (st.marks.length > 64) st.marks.shift();

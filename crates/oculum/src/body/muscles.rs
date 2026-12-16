@@ -116,6 +116,62 @@ fn destination(
         ))
         .on_press(action)
 }
+#[cfg(all(feature = "review", target_arch = "wasm32"))]
+pub(super) fn review(cases: &mut review::Cases) {
+    cases.add("muscles", "Attachments", |b| {
+        b.load_system(1);
+        reset(b);
+        b.subsection = 2;
+        b.muscle.scene = Some("Attachments");
+        b.region(7);
+        b.pivot[1] = 0.5;
+        b.half = 0.65;
+        b.only = Some(
+            catalog()
+                .parts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| (p.detailed() && matches!(p.layer, 0 | 14)).then_some(i))
+                .collect(),
+        );
+        true
+    });
+    for (g, &(region, entries)) in REGIONAL.iter().enumerate() {
+        for (i, &(name, _)) in entries.iter().enumerate() {
+            let options = views(name);
+            for v in 0..options.len().max(1) {
+                let mut title = format!("{region} / {name}");
+                if let Some(view) = options.get(v) {
+                    title.push_str(&format!(" / {view}"));
+                }
+                cases.add("muscles", title, move |b| {
+                    b.load_system(1);
+                    b.subsection = g + 3;
+                    b.muscle.branch = disclosure(g, i).map(|(first, _)| (g, first));
+                    regional(b, g, i, v);
+                    b.muscle.preset == Some((g, i)) && b.muscle.view == v
+                });
+            }
+        }
+    }
+    for (i, &(group, name, _, _)) in MOTIONS.iter().enumerate() {
+        for (label, progress) in [("start", 0.), ("mid", 0.5), ("end", 1.)] {
+            cases.add(
+                "movements",
+                format!("{} / {name} / {label}", GROUPS[group]),
+                move |b| {
+                    b.load_system(1);
+                    b.subsection = 1;
+                    movement(b, i);
+                    b.muscle.playing = false;
+                    b.muscle.progress = progress;
+                    b.muscle.motion == Some(i)
+                },
+            );
+        }
+    }
+}
+
 pub(super) fn tree(b: &Body) -> El {
     let mut choices = row()
         .w_full()

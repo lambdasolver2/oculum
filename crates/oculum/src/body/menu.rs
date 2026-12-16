@@ -29,6 +29,7 @@ pub(super) fn more() -> El {
         .child(item("Quiz", learning::open))
         .child(item("Imaging quiz", practice::open))
         .child(item("Plates", plates::open))
+        .child(item("Illustrated sections", |s| micro::open(s, 0, 0)))
         .child(item("Dissection · historical atlas", archive::open))
         .child(item("Imaging / 3D", crate::eye::mri::open))
         .child(item("Voxel anatomy", voxels::open))

@@ -2,6 +2,8 @@
 const prefix = 'oculum-static-' + self.registration.scope + '-';
 const cacheName = prefix + '__BUILD_ID__';
 const root = new URL(self.registration.scope);
+const anatomy = /^anatomy\/(?:(?:(?:detail|extras)\/)?[\w-]+\.mesh|archive\/[\w-]+\.idx|radiograph\/[\w-]+\.gray|volumes\/[\w-]+\.ctz)$/;
+const shell = /^(?:\.\/|index\.html|(?:app|render)\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js)$/;
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting());
 });
@@ -23,7 +25,7 @@ self.addEventListener('fetch', event => {
       url.pathname === root.pathname + 'offline-step') {
     event.respondWith((async () => {
       const path = url.searchParams.get('asset') || '';
-      if (!/^(?:\.\/|index\.html|app\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js|anatomy\/(?:(?:detail|extras)\/)?[\w-]+\.mesh)$/.test(path))
+      if (!shell.test(path) && !anatomy.test(path))
         return new Response(null, {status:400});
       const key = new URL(path,root).href;
       const cache = await caches.open(cacheName);
@@ -35,23 +37,34 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== root.origin ||
       !url.pathname.startsWith(root.pathname) || request.headers.has('Range')) return;
   const path = url.pathname.slice(root.pathname.length);
-  const mesh = /^anatomy\/(?:(?:detail|extras)\/)?[\w-]+\.mesh$/.test(path);
-  if (!mesh && !/^(?:index\.html|app\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/.*\.js)?$/.test(path)) return;
+  const asset = anatomy.test(path);
+  if (!asset && path && !shell.test(path)) return;
   event.respondWith((async () => {
     const store = await caches.open(cacheName).catch(() => null);
     if (!store) return fetch(request);
     const key = new URL(path, root).href;
     const saved = await store.match(key);
-    if (mesh && saved && url.searchParams.get('attempt') === '0') return saved;
-    try {
-      const response = await fetch(request);
-      if (response.status === 200) {
-        event.waitUntil(store.put(key, response.clone()).catch(() => {}));
+    if (asset && saved && !Number(url.searchParams.get('attempt'))) return saved;
+    // Workers import the same glue as the page. Reuse this build's cached
+    // modules and verify small responses before passing them to Chrome:
+    // a forwarded preview can close a stream after returning 200 headers.
+    const module = path.endsWith('.js') || path.endsWith('.ttf');
+    // Looking up the client during a module worker's bootstrap can wait for
+    // that same worker to finish loading. Use the import's referrer instead.
+    if (module && saved && !url.search &&
+        (path.startsWith('snippets/') || request.referrer.endsWith('/render.js'))) return saved;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetch(request, attempt ? {cache: 'reload'} : {});
+        if (response.status === 200) {
+          if (module) await response.clone().arrayBuffer();
+          event.waitUntil(store.put(key, response.clone()).catch(() => {}));
+        }
+        return response;
+      } catch (error) {
+        if (saved) return saved;
+        if (!module || attempt >= 2) throw error;
       }
-      return response;
-    } catch (error) {
-      if (saved) return saved;
-      throw error;
     }
   })());
 });

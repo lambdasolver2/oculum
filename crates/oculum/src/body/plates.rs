@@ -274,6 +274,17 @@ fn load(b: &mut Body, index: usize, w: f32, h: f32) {
     fit(b, w, h);
 }
 
+#[cfg(all(feature = "review", target_arch = "wasm32"))]
+pub(super) fn review(cases: &mut review::Cases) {
+    for (i, p) in PLATES.iter().enumerate() {
+        cases.add("plates", format!("{} / {}", p.region, p.title), move |b| {
+            let [w, h] = b.size;
+            load(b, i, w as f32 / 1.25, h as f32 / 1.25);
+            b.tree.original.len() == p.names.len()
+        });
+    }
+}
+
 fn panel_size(w: f32, h: f32) -> (f32, f32) {
     if w < 850. {
         ((w - 20.).max(1.), (h * 0.25).clamp(112., 180.))

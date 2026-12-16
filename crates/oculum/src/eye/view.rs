@@ -1532,11 +1532,8 @@ fn shader_failed_overlay(m: &Metrics) -> El {
         )
 }
 
+#[cfg(not(target_arch="wasm32"))]
 fn surface_for(s:&AppState,cx:&mut Cx<AppState>,w:f32,h:f32,aspect:f32)->(El,ShaderStatus){
-    #[cfg(target_arch="wasm32")]
-    if s.camera!=CameraPreset::Section {
-        return crate::eye::tiles::surface(s,cx,w,h,aspect);
-    }
     let spec = ShaderSpec::new(crate::eye::EYE_WGSL);
     let shader_state = cx.shader_status(&spec);
     // Adaptive quality: draft while the camera moves, refined full-quality frame once still.
@@ -1550,8 +1547,7 @@ fn surface_for(s:&AppState,cx:&mut Cx<AppState>,w:f32,h:f32,aspect:f32)->(El,Sha
     (crate::eye::raster_layer(shader,w,h,budget),shader_state)
 }
 
-fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
-    let section = s.camera == CameraPreset::Section;
+fn geometry(s:&AppState,m:&Metrics,section:bool)->[f32;6]{
     let slicing = section || s.slicer_3d;
     let view_y = if section { 6.0 } else {
         6.0 + CAMERA_ROW * (CameraPreset::ALL.len() / camera_columns(m.center_w)) as f32
@@ -1575,8 +1571,21 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let h = available_h.min(w / 0.35);
     let x = m.center_x + (available_w - w) * 0.5;
     let y = top + (available_h - h) * 0.5;
+    [x,y,w,h,view_y,bar_y]
+}
+
+fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
+    let section = s.camera == CameraPreset::Section;
+    let slicing = section || s.slicer_3d;
+    let [x,y,w,h,view_y,bar_y]=geometry(s,m,section);
     let aspect = w / h;
     crate::eye::set_section_fit(aspect, 0.5, 1.0);
+    #[cfg(target_arch="wasm32")]
+    let (surface,shader_state)={
+        let [_,_,ow,oh,_,_]=geometry(s,m,!section);
+        crate::eye::tiles::surface(s,cx,w,h,aspect,[ow,oh])
+    };
+    #[cfg(not(target_arch="wasm32"))]
     let (surface,shader_state)=surface_for(s,cx,w,h,aspect);
     crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
     let viewport = el()
@@ -1684,7 +1693,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     }
                 })
         )
-        .child(labels_overlay(s, w, h, aspect));
+        .child(if shader_state==ShaderStatus::Ready {labels_overlay(s, w, h, aspect)}else{el()});
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -1712,6 +1721,11 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     } else {
         "Drag to look around · Scroll to zoom · Click to inspect".to_string()
     };
+    #[cfg(target_arch="wasm32")]
+    let status=if let Some(message)=crate::eye::tiles::loading().filter(|_|!s.pointer_drag){
+        let dots=["·  ","·· ","···"," ··","  ·"][(cx.unix_ms()/155) as usize%5];
+        format!("{message}  {dots}")
+    }else{status};
     let instruments = col()
         .absolute(m.center_x, bar_y)
         .w(m.center_w)
@@ -1736,8 +1750,21 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     if slicing && h >= 60.0 {
         host = host.child(slice_scrollbar(s, m.center_x + m.center_w - 30.0, y, h));
     }
-    // The boot shell is the single loading screen (it waits for the pipeline); only a hard
-    // failure is surfaced in-app.
+    // Keep controls usable while the first frame is prepared. This is GPU
+    // setup, not a byte counter: the shaders are already in the wasm module.
+    if shader_state==ShaderStatus::Pending && h>72. {
+        let tick=(cx.unix_ms()/80) as usize;
+        let mut ring=Shape::new();
+        for i in 0..12 {
+            let a=(i as f32)*std::f32::consts::TAU/12.;
+            let fade=((i+12-tick%12)%12) as f32/12.;
+            ring=ring.rounded_rect([14.+12.*a.cos(),14.+12.*a.sin(),4.,4.],2.,GOLD.alpha(1.-0.85*fade));
+        }
+        host=host.child(col().absolute(x,y+(h-62.)*0.5).w(w).gap(8.).center()
+            .child(canvas(ring).size(32.,32.))
+            .child(txt(if section{"Loading 2D section"}else{"Loading 3D eye"},12.,600.,PANEL_TEXT)));
+        cx.wake_at_unix(cx.unix_ms()+80);
+    }
     if shader_state == ShaderStatus::Failed {
         host = host.child(shader_failed_overlay(m));
     }

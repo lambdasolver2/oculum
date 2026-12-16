@@ -3,12 +3,20 @@
 
 pub(crate) mod view;
 
-use rune::{ElementShader, ShaderUniforms};
+use rune::{ElementShader, ShaderSpec, ShaderUniforms};
 
 use crate::eye::CamCfg;
 use crate::state::AppState;
 
 pub const CELLS_WGSL: &str = include_str!("cells/model.wgsl");
+
+/// Shared by the status query, drawing and optional Rune prewarming.
+pub(crate) fn shader_spec() -> ShaderSpec {
+    thread_local! {
+        static SPEC: ShaderSpec = ShaderSpec::new(CELLS_WGSL);
+    }
+    SPEC.with(Clone::clone)
+}
 
 /// Continuous travel in micrometres. Integrating speed prevents red cells
 /// from reversing or teleporting when perfusion or severity changes.
@@ -696,7 +704,7 @@ pub fn cell_shader(state: &AppState, aspect: f32, draft: bool) -> ElementShader 
     for v in params(state, aspect, draft) {
         u = u.f32(v);
     }
-    ElementShader::new(CELLS_WGSL).uniforms(u)
+    ElementShader::new(shader_spec()).uniforms(u)
 }
 
 pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 22] {
