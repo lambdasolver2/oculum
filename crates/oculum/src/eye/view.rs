@@ -391,11 +391,10 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(txt(sc.title, 10.0, 650.0, TEXT))
+                .child(txt(sc.title, 10.0, 650.0, TEXT).grow(1.).min_w(0.).wrap())
                 .child(txt(sc.tier.label(), 8.6, 600.0, evidence_color(sc.tier)))
-                .child(el().grow(1.0))
-                .child(txt(s.time_label(), 8.8, 600.0, MUTED))
-                .child(play)
+                .child(if center_w >= 480. { txt(s.time_label(), 8.8, 600.0, MUTED) } else { el() })
+                .child(if playable { play } else { el() })
                 .child(adjust),
         )
         .child(txt(if caption.is_empty() { sc.summary.to_string() } else { caption }, 10.0, 600.0, ACCENT_INK).w_full().wrap());
@@ -1634,6 +1633,8 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         if m.center_w<520.{138.}else{112.}
     } else if s.show_adjust {
         if bar_rows == 1.0 { 96.0 } else { 134.0 }
+    } else if m.center_w < 480. {
+        if playable { 144.0 } else { 92.0 }
     } else if playable {
         96.0
     } else {
