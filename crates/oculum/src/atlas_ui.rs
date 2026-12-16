@@ -1496,7 +1496,33 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     if draft_kind == 0 && refine_pending(cx, scene_sig(s, aspect)) {
         draft_kind = 1;
     }
-    let shader = eye_shader(s, aspect, draft_kind);
+    let loading=shader_state==ShaderStatus::Pending;
+    let preview=loading && matches!(s.camera,CameraPreset::Home|CameraPreset::Anterior|CameraPreset::Lateral)
+        && !s.slicer_3d && s.cutaway==0. && s.explode==0. && !s.isolate_active();
+    let moving=draft_kind>0 || s.scenario_playing;
+    let budget = if preview || draft_kind==2 {
+        850_000.
+    }else if moving {
+        match s.camera {
+            CameraPreset::Fundus=>550_000.,
+            CameraPreset::Section=>480_000.,
+            CameraPreset::Pathway=>245_000.,
+            _=>135_000.,
+        }
+    }else if s.quality==crate::state::Quality::Performance {
+        480_000.
+    }else{
+        f32::INFINITY
+    };
+    let shader = eye_shader(s, aspect, draft_kind,preview);
+    let mut surface=crate::eye_shader::raster_layer(shader,m.w,m.main_h,budget);
+    if preview && cx.is_shader_ready(&ShaderSpec::new(crate::eye_shader::PREVIEW_WGSL)) {
+        // Trigger compilation only after the first interactive preview. Rune
+        // ignores prewarm_shader on wasm; a one-pixel draw schedules the job.
+        surface=el().absolute(0.,0.).size(m.w,m.main_h)
+            .child(el().absolute(0.,0.).size(1.,1.).shader(eye_shader(s,aspect,0,false)))
+            .child(surface);
+    }
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -1542,7 +1568,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .w_full()
                 .h_full()
                 .fill(STAGE)
-                .shader(shader)
+                .child(surface)
                 .on_pointer_move_local(|s: &mut AppState, p, tx| {
                     if !p.pressing && !s.pointer_drag {
                         crate::picking::request(s, tx, p.w, p.h, p.x, p.y, false);

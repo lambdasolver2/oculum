@@ -473,7 +473,9 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
         .fill(STAGE)
         .radius(15.)
         .clip_rounded(15.)
-        .child(el().key("case-shot").size(w, h).shader(scene.shader));
+        .child(eye::raster_layer(scene.shader,w,h,
+            if !p.playing || scene.source==DETAIL {f32::INFINITY}
+            else if scene.source==cells::CELLS_WGSL {200_000.}else{360_000.}).key("case-shot"));
     if !p.ready.get() {
         image = image.child(
             row()

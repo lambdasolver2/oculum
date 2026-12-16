@@ -786,7 +786,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     var acc = vec3<f32>(0.0);
     // 2D (cheap) is always 4x supersampled for smooth, non-pixelated edges.
     var ns = select(2, 1, u(13u) < 0.5);
-    if (u(9u) > 0.5) { ns = 4; }
+    if (u(9u) > 0.5 && u(13u) >= 0.0) { ns = 4; }
     for (var i = cz(); i < ns; i = i + 1) {
         var off = select(vec2<f32>(0.0), select(vec2<f32>(-0.25, 0.25), vec2<f32>(0.25, -0.25), i == 0), ns > 1);
         if (ns == 4) {

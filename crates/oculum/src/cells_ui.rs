@@ -345,7 +345,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
     let spec = ShaderSpec::new(CELLS_WGSL);
     let status = cx.shader_status(&spec);
-    let draft = s.pointer_drag || s.interact_until > 0.0 || crate::atlas_ui::refine_pending(cx, crate::atlas_ui::scene_sig(s, aspect));
+    let draft = s.cell_playing || s.pointer_drag || s.interact_until > 0.0 || crate::atlas_ui::refine_pending(cx, crate::atlas_ui::scene_sig(s, aspect));
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -388,7 +388,8 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .w_full()
                 .h_full()
                 .fill(STAGE)
-                .shader(cell_shader(s, aspect, draft))
+                .child(crate::eye_shader::raster_layer(cell_shader(s,aspect,draft),m.w,m.main_h,
+                    if draft {210_000.}else{f32::INFINITY}))
                 .on_pointer_move_local(|s: &mut AppState, p, tx| {
                     if !p.pressing && !s.pointer_drag {
                         crate::picking::request(s, tx, p.w, p.h, p.x, p.y, false);

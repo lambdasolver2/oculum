@@ -569,7 +569,11 @@ fn oc_map(p_w: vec3<f32>) -> OcHit {
         if (d < res.d) { res = OcHit(d, 22); }
     }
     // Muscles hug the outside of the globe: inside r < 10.8 they are at least (10.8 - r) away.
-    let muscles_on = oc_vis(25) && view_mode != 2;
+    // Nothing in the muscle cone extends past the anterior insertion at z≈6.6.
+    // Keep a conservative step to its bounding plane instead of testing all
+    // four straps and the obliques during every corneal and iris ray step.
+    let muscles_on = oc_vis(25) && view_mode != 2 && p.z < 7.6;
+    if (p.z >= 7.6 && view_mode != 2 && oc_vis(25)) { res.d = min(res.d,p.z-7.15); }
     if (r < 10.8 && muscles_on) { res.d = min(res.d, 11.6 - r); }
     if (r >= 10.8 && muscles_on) {
         // Right eye: +X temporal (lateral rectus), -X nasal (medial rectus), +Y superior, -Y inferior.
@@ -1419,16 +1423,18 @@ fn oc_shade(id: i32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ro: vec3<f32>, rd
         let cs = cos(ang);
         let sn = sin(ang);
         // Fibres run along the strap: high frequency across it (azimuth), very low along it (z).
-        let fib = oc_noise3(vec3<f32>(cs * 70.0, sn * 70.0, p.z * 0.30));
-        let fib2 = oc_noise3(vec3<f32>(cs * 150.0, sn * 150.0, p.z * 0.50) + vec3<f32>(2.0, 7.0, 1.0));
-        let fasc = oc_noise3(vec3<f32>(cs * 16.0, sn * 16.0, p.z * 0.12) + vec3<f32>(3.0, 0.0, 1.0));
-        var alb = vec3<f32>(0.38, 0.058, 0.050) * (0.78 + 0.30 * fib + 0.14 * fib2 + 0.18 * fasc);
-        let peri = 1.0 - smoothstep(0.015, 0.04, abs(fasc));
+        let radial = normalize(p.xy-oc_muscle_axis(p.z)+vec2<f32>(1e-6));
+        let along = p.z*0.095;
+        let fib = oc_noise3(vec3<f32>(radial * 53.0, along));
+        let fib2 = oc_noise3(vec3<f32>(radial * 106.0, along*1.35) + vec3<f32>(2.0, 7.0, 1.0));
+        let fasc = oc_noise3(vec3<f32>(radial * 18.0, along*0.46) + vec3<f32>(3.0, 0.0, 1.0));
+        var alb = vec3<f32>(0.38, 0.058, 0.050) * (0.79 + 0.28 * fib + 0.12 * fib2 + 0.21 * fasc);
+        let peri = smoothstep(0.15,0.46,fib);
         alb = mix(alb, vec3<f32>(0.62, 0.40, 0.36), peri * 0.18);
         let pol = atan2(length(p.xy), p.z);
         let ti = select(select(1.18, 1.08, p.y < 0.0), select(0.99, 1.11, p.x > 0.0), abs(cs) > abs(sn));
         // Musculotendinous junction interdigitates rather than ending in a straight line.
-        let junc = pol + 0.05 * sin(ang * 70.0) + 0.04 * fib;
+        let junc = pol + 0.016 * fasc + 0.012 * fib;
         let tendon = (1.0 - smoothstep(ti + 0.16, ti + 0.34, junc)) * (1.0 - smoothstep(12.3, 12.8, rr));
         let tend_alb = vec3<f32>(0.84, 0.80, 0.74) * (0.92 + 0.10 * fib);
         alb = mix(alb, tend_alb, tendon);
@@ -2100,6 +2106,29 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
     let sel = i32(u(15u));
     let hov = i32(u(16u));
 
+    // Reject empty rays and skip empty space before the first possible hit.
+    // The globe, posterior cone, optic canal and exploded cornea fit inside
+    // these bounds even when the camera rotates, zooms or pans.
+    var entry = 0.02;
+    var exit_t = dist+160.0;
+    if (view_mode == 0) {
+        let orbit = u(35u)>0.5;
+        let lo=select(vec3f(-20.5,-16.2,-41.),vec3f(-24.,-21.,-41.),orbit);
+        let hi=vec3f(select(16.2,24.,orbit),select(16.2,21.,orbit),13.1+15.*ex);
+        let safe=select(rd,vec3f(1e-7),abs(rd)<vec3f(1e-7));
+        let a=(lo-ro)/safe;
+        let b=(hi-ro)/safe;
+        let near=min(a,b);
+        let far=max(a,b);
+        entry=max(entry,max(near.x,max(near.y,near.z))-0.12);
+        exit_t=min(exit_t,min(far.x,min(far.y,far.z))+0.12);
+        if (entry>exit_t) {
+            if (oc_style()==2) {return vec3f(0.955,0.962,0.972);}
+            if (oc_style()==1) {return vec3f(0.965,0.950,0.905)*(0.985+0.015*oc_noise2(uv*vec2f(aspect*260.,260.)));}
+            return vec3f(0.047,0.054,0.063)+vec3f(0.105,0.116,0.122)*exp(-1.6*dot(q,q));
+        }
+    }
+
     // Analytic wet cornea: refract the scene ray and record the glossy reflection layer.
     var ro_m = ro;
     var rd_m = rd;
@@ -2161,7 +2190,7 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
     var max_steps: i32 = 46;
     if (draft) { max_steps = 30; } else if (quality > 1.5) { max_steps = 80; } else if (quality > 0.5) { max_steps = 62; }
     if (ray_mode) { max_steps += 24; }
-    let far_t = dist + 160.0;
+    let far_t = select(exit_t,dist+160.,cornea_on);
     let do_ao = (quality > 1.5 || ray_mode) && !slice;
     if (view_mode == 1) { max_steps = 0; }
     // Single oc_map call site: march -> tetrahedral normal -> AO -> soft shadow run as phases of
@@ -2169,7 +2198,7 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
     // roughly halves pipeline compile time on D3D/FXC-class compilers.
     var phase = 0;
     var k = 0;
-    var t = 0.02;
+    var t = select(entry,0.02,cornea_on);
     var hit_id = -1;
     var hit_p = vec3<f32>(0.0);
     var nacc = vec3<f32>(0.0);

@@ -8,12 +8,15 @@ struct View {
 }
 @group(0) @binding(0) var<uniform> camera: View;
 @group(0) @binding(1) var<storage, read> parts: array<u32>;
+struct FascicleFrame { origin: vec4f, axis: vec4f }
+@group(0) @binding(5) var<storage, read> frames: array<FascicleFrame>;
 struct Vertex {
     @builtin(position) pos: vec4f,
     @location(0) normal: vec3f,
     @location(1) world: vec3f,
     @location(2) @interpolate(flat) id: u32,
     @location(3) tendon: f32,
+    @location(4) fibre: vec3f,
 }
 fn rotate(v: vec3f) -> vec3f {
     let c = cos(camera.angles.x);
@@ -123,13 +126,42 @@ fn pose(src:vec3f,segment:u32)->vec3f{
     if(camera.motion.x>0.5){n=normalize(pose(point+0.00015*n,segment)-posed);}
     var xy = v.xy / (camera.centre.w * vec2f(camera.angles.z, 1.0)) + camera.pan.xy;
     if (parts[id] == 0u) { xy = vec2f(3.0); }
-    return Vertex(vec4f(xy,0.5-v.z*0.22,1.0),rotate(n),point,id,normal.w);
+    // Interpolate rest coordinates, not the posed world position: the texture
+    // stretches with the muscle and doesn't slide across the surface in motion.
+    var fibre=vec3f(0.0);
+    let paint=parts[id]&0xffffffu;
+    if (paint==0xd56855u || paint==0xe7d8c5u || paint==0xf7a337u) {
+        let frame=frames[id];
+        let axis=select(vec3f(0,1,0),frame.axis.xyz,frame.axis.w>0.0);
+        let across=normalize(cross(axis,select(vec3f(0,0,1),vec3f(0,1,0),abs(axis.z)>0.88)));
+        let local=point-frame.origin.xyz;
+        let along=dot(local,axis);
+        let span=select(1.0,0.118/max(length(local),0.042),frame.origin.w>0.5);
+        fibre=vec3f(span*vec2f(dot(local,across),dot(local,cross(axis,across))),along)
+             * (1000.0/max(frame.axis.w,0.4));
+    }
+    return Vertex(vec4f(xy,0.5-v.z*0.22,1.0),rotate(n),point,id,normal.w,fibre);
+}
+// Bundles, finer strands and sparse pale connective septa; suppress detail
+// progressively as it falls below two pixels, including on grazing surfaces.
+fn strands(p:vec3f,footprint:f32)->f32{
+    let bend=0.58*sin(p.z*0.032+p.x*0.045)+0.23*sin(p.z*0.082+p.y*0.12);
+    let a=p.x+0.29*p.y+bend;
+    let b=p.y-0.18*p.x+0.35*bend;
+    let coarse=sin(a*0.78+0.6*sin(b*0.5))+0.60*sin(b*1.16+0.5*sin(a*0.65));
+    let medium=sin(a*2.83+0.78*coarse)+0.63*sin(b*3.6+coarse);
+    let thin=sin(a*8.14+medium)+0.68*sin(b*9.54+0.5*medium);
+    let fascia=pow(0.5+0.5*cos(1.52*a+1.3*sin(0.42*b)+0.34*coarse),7.0);
+    return clamp(0.48+0.095*coarse*(1.0-smoothstep(1.8,4.0,footprint))
+        +(0.115*medium+0.19*fascia)*(1.0-smoothstep(0.42,1.3,footprint))
+        +0.105*thin*(1.0-smoothstep(0.16,0.44,footprint)),0.0,1.0);
 }
 struct GBuffer {
     @location(0) normal: vec4f,
     @location(1) id: u32,
 }
 @fragment fn geometry(v: Vertex) -> GBuffer {
+    let footprint=length(fwidth(v.fibre.xy))*0.6;
     let plane = i32(camera.options.x);
     if (plane != 0 && v.world[abs(plane)-1] * sign(camera.options.x) > camera.angles.w * sign(camera.options.x)) { discard; }
     var n = normalize(v.normal);
@@ -138,7 +170,15 @@ struct GBuffer {
         let screen = fract(52.982 * fract(dot(floor(v.pos.xy), vec2f(0.06711,0.005838))));
         if (screen >= camera.pan.w) {discard;}
     }
-    return GBuffer(vec4f(n*0.5+0.5, v.tendon),v.id);
+    let paint=parts[v.id]&0xffffffu;
+    var fibre=0.5;
+    if (paint==0xd56855u || paint==0xe7d8c5u || paint==0xf7a337u) {
+        fibre=strands(v.fibre,footprint);
+    }
+    // Signed octahedral encoding of front-facing normals leaves two channels
+    // for the original tendon mask and the filtered fascicle signal.
+    let enc=n.xy/max(0.00001,dot(abs(n),vec3f(1.0)));
+    return GBuffer(vec4f(enc*0.5+0.5, v.tendon,fibre),v.id);
 }
 @group(0) @binding(2) var normals: texture_2d<f32>;
 @group(0) @binding(3) var ids: texture_2d<u32>;
@@ -174,7 +214,8 @@ fn marble(p: vec3f) -> f32 {
         return vec4f(bg*(1.0-0.60*contact),1.0);
     }
     let tissue = textureLoad(normals,px,0);
-    let n = normalize(tissue.xyz*2.0-1.0);
+    let enc=tissue.xy*2.0-1.0;
+    let n=normalize(vec3f(enc,max(0.0,1.0-abs(enc.x)-abs(enc.y))));
     let depth = textureLoad(depths,px,0);
     let scale = 2.0*camera.centre.w/size.y;
     // Contact shadows: sample the visible hemisphere in an expanding spiral.
@@ -205,15 +246,12 @@ fn marble(p: vec3f) -> f32 {
             let mineral = marble(world*75.0)-0.5;
             base *= 0.98+0.12*mineral-0.18*pores;
             base.b -= 0.043*marble(world*180.0);
-        } else if (packed == 0xd56855u || packed == 0xe7d8c5u) {
-            let warp = marble(world*18.0);
-            let fibres = marble(world*vec3f(530,36,530)+2.4*warp);
-            let fascicles = marble(world*vec3f(145,16,145)+warp);
-            let insertion=select(smoothstep(0.06,0.92,tissue.a),1.0,packed==0xe7d8c5u);
-            let belly=mix(vec3f(0.63,0.18,0.145),vec3f(0.91,0.405,0.33),0.34+0.42*fascicles);
-            base=mix(belly,vec3f(0.96,0.89,0.77),insertion);
-            base*=0.9+0.19*fibres;
-            base+=vec3f(0.19,0.14,0.13)*smoothstep(0.52,0.92,fibres)*detail;
+        } else if (packed == 0xd56855u || packed == 0xe7d8c5u || packed==0xf7a337u) {
+            let insertion=select(smoothstep(0.04,0.96,tissue.b),1.0,packed==0xe7d8c5u);
+            let belly=select(vec3f(0.77,0.30,0.235),base,packed==0xf7a337u);
+            let fibres=(tissue.a-0.48)*(1.0-insertion*0.62);
+            base=mix(belly,vec3f(0.96,0.89,0.77),insertion)
+                 +vec3f(0.30,0.31,0.26)*fibres;
         } else {
             base *= 0.965 + 0.07*marble(world*126.0);
         }

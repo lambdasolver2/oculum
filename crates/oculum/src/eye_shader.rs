@@ -7,6 +7,22 @@ use rune::{ElementShader, ShaderUniforms};
 use crate::state::{AppState, CameraPreset, SlicePlane, pupil_radius_for_light};
 
 pub const EYE_WGSL: &str = include_str!("eye.wgsl");
+pub const PREVIEW_WGSL: &str = include_str!("eye_preview.wgsl");
+const RESAMPLE_WGSL: &str = include_str!("resample.wgsl");
+
+/// Bound the number of rays independently of layout size. The enclosing
+/// element keeps its native hit coordinates; only the image gets resampled.
+pub fn raster_layer(shader: ElementShader, w: f32, h: f32, budget: f32) -> rune::El {
+    let scale = (budget / (w*h).max(1.0)).sqrt().min(1.0);
+    if scale >= 0.99 {
+        return rune::el().absolute(0.,0.).size(w,h).shader(shader).cache();
+    }
+    let sw=(w*scale).ceil().max(1.);
+    let sh=(h*scale).ceil().max(1.);
+    rune::el().absolute(0.,0.).size(w,h).cache()
+        .child(rune::el().absolute(0.,0.).size(sw,sh).shader(shader))
+        .shader(ElementShader::new(RESAMPLE_WGSL).uniform_vec2([sw/w,sh/h]))
+}
 
 /// Half-height (mm) of the 2D section view at zoom 1 (before fitting to the centre column).
 pub const SECTION_HALF_MM: f32 = 17.0;
@@ -219,12 +235,12 @@ fn struct_index(id: &str) -> i32 {
         .map_or(-1, |i| i as i32)
 }
 
-pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8) -> ElementShader {
+pub fn eye_shader(state: &AppState, aspect: f32, draft_kind: u8, preview:bool) -> ElementShader {
     let mut u = ShaderUniforms::new();
     for v in params(state, aspect, draft_kind) {
         u = u.f32(v);
     }
-    ElementShader::new(EYE_WGSL).uniforms(u)
+    ElementShader::new(if preview {PREVIEW_WGSL}else{EYE_WGSL}).uniforms(u)
 }
 
 pub fn params(state: &AppState, aspect: f32, draft_kind: u8) -> [f32; 36] {
@@ -266,13 +282,13 @@ pub fn params(state: &AppState, aspect: f32, draft_kind: u8) -> [f32; 36] {
     // (and, at Balanced/Cinematic, supersampled) image is rendered again.
     let section = state.camera == CameraPreset::Section;
     // quality: -1 hull draft (analytic outline), -2 lite draft (all geometry, fewer steps).
-    let quality_eff = if draft && !section { if draft_kind == 2 { -1.0 } else { -2.0 } } else { state.quality.value() };
+    let quality_eff = if draft { if draft_kind == 2 { -1.0 } else { -2.0 } } else { state.quality.value() };
     let ray_eff = state.ray_tracing && !draft;
     let slicer_on = state.slicer_3d && !section;
     SECTION_PAN_Y.with(|v| v.set(if section { state.pan[1] } else { 0.0 }));
     let floats: [f32; 36] = [
         aspect.max(0.2),
-        state.shader_time,
+        if state.scenario_playing || state.auto_rotate {state.shader_time} else {0.0},
         cfg.yaw,
         cfg.pitch,
         cfg.dist,

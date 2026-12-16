@@ -19,3 +19,6 @@ interpretation are OCULUM's. No endorsement by the source institutions is implie
 The source atlas includes other components with separate licences. The kidney,
 inner ear and cerebral white matter models are not part of this import.
 To reproduce: `python3 scripts/pack-detail.py /path/to/cache` with numpy and DracoPy.
+Then run `python3 scripts/muscle-frames.py` to derive `fibres.bin` from the packed
+muscle positions. Longitudinal and fan-shaped fibre directions are illustrative
+material coordinates, not measured fascicle orientations.

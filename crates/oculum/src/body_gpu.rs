@@ -19,6 +19,7 @@ struct Studio {
     queue: Queue,
     geometry: RenderPipeline,
     lighting: RenderPipeline,
+    fibres: Buffer,
     layers: [Option<Layer>; 32],
 }
 pub struct Frame {
@@ -191,7 +192,13 @@ impl Studio {
         };
         let geometry = make(true);
         let lighting = make(false);
+        let fibres = dev.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Muscle rest frames"),
+            contents: include_bytes!("../../../apps/web/anatomy/detail/fibres.bin"),
+            usage: BufferUsages::STORAGE,
+        });
         Self {
+            fibres,
             dev,
             queue,
             geometry,
@@ -273,12 +280,16 @@ impl Studio {
             },
         ];
         let mut encoder = self.dev.create_command_encoder(&Default::default());
+        let mesh_bindings = [
+            bindings[0].clone(), bindings[1].clone(),
+            BindGroupEntry { binding: 5, resource: self.fibres.as_entire_binding() },
+        ];
         for mesh in [true, false] {
             let pipe = if mesh { &self.geometry } else { &self.lighting };
             let group = self.dev.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &pipe.get_bind_group_layout(0),
-                entries: if mesh { &bindings[..2] } else { &bindings },
+                entries: if mesh { &mesh_bindings } else { &bindings },
             });
             let targets = [if mesh { &normal } else { &out }, &id].map(|view| {
                 Some(RenderPassColorAttachment {

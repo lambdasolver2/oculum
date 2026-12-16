@@ -506,7 +506,7 @@ pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 19] {
     let (half, qoff) = histo_fit(state);
     let floats: [f32; 19] = [
         aspect.max(0.2),
-        state.shader_time,
+        if state.cell_playing {state.shader_time}else{0.},
         cfg.yaw,
         cfg.pitch,
         if two_d(state) { half } else { cfg.dist },
@@ -518,7 +518,7 @@ pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 19] {
         state.cell_stress as f32,
         state.cell_sev,
         if state.cell_o2 { 1.0 } else { 0.0 },
-        if draft && !two_d(state) { -1.0 } else { state.quality.value() },
+        if draft { -1.0 } else { state.quality.value() },
         state.cell_selected.map_or(-1.0, |k| k as f32),
         state.cell_hovered.map_or(-1.0, |k| k as f32),
         qoff,
