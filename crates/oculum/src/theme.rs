@@ -487,6 +487,13 @@ pub fn metric_row(label: &str, value: String, color: Color) -> El {
 /* ------------------------------ responsive shell --------------------------- */
 
 pub const TOPBAR_H: f32 = 52.0;
+pub const CONTROL_GAP:f32=6.;
+pub fn segmented()->El {
+    row().gap(CONTROL_GAP).center_y().padding(4.).radius(22.).fill(glass()).border(1.,BORDER)
+}
+pub fn system_width(w:f32)->f32{
+    if w<860. {w-16.}else if w<980. {231.}else{268.}
+}
 pub const FOOTER_H: f32 = 46.0;
 pub const RAIL_W: f32 = 28.0;
 
@@ -507,6 +514,16 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    pub fn atlas(w:f32,h:f32,left:bool,right:bool)->Self{
+        let mut m=Self::compute(w,h,left,right);
+        m.left_w=system_width(m.w);
+        if m.w>=860. && left {
+            let start=20.+m.left_w+10.;
+            m.center_w-=start-m.center_x;
+            m.center_x=start;
+        }
+        m
+    }
     pub fn compute(w: f32, h: f32, left_open: bool, right_open: bool) -> Self {
         let w = w.max(320.0);
         let h = h.max(360.0);

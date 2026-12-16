@@ -242,13 +242,14 @@ fn field(b: &Body, slot: usize) -> El {
             .on_press(move |s: &mut AppState, tx: &mut Tx| clear(&mut s.body, slot, tx));
     }
     line = line.child(
-        text_input(edit, style(13., 550.))
+        text_input(edit, style(13., 550.).lh(18.))
             .key(KEYS[slot])
             .label(LABELS[slot])
             .placeholder(LABELS[slot], MUTED)
             .grow(1.)
             .min_w(0.)
             .h(42.)
+            .py(12.)
             .color(TEXT)
             .single_line()
             .on_focus_change(move |s: &mut AppState, focused, _| {

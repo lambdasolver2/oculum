@@ -60,13 +60,17 @@ pub(super) fn prepare() {
         }
     });
 }
-fn compatible(a: Scene, b: Scene) -> bool {
+// Illustration and H&E share a camera and geometry. Keep the existing
+// image and its picking plane mounted until the new palette arrives.
+fn same_view(a: Scene, b: Scene) -> bool {
     a.camera == b.camera
         && a.w == b.w
         && a.h == b.h
         && a.params[10] == b.params[10]
-        && a.params[18] == b.params[18]
         && a.params[12] == b.params[12]
+}
+fn compatible(a: Scene, b: Scene) -> bool {
+    same_view(a, b) && (a.camera != CameraPreset::Section || a.params[18] == b.params[18])
 }
 pub(crate) fn pick(x: f32, y: f32) -> Option<i32> {
     STATE.with_borrow(|r| {
@@ -129,7 +133,7 @@ pub(crate) fn surface(
     );
     STATE.with_borrow_mut(|r| {
         let now = crate::perf::now();
-        if r.view.requested.is_none_or(|old| !compatible(old, scene)) {
+        if r.view.requested.is_none_or(|old| !same_view(old, scene)) {
             // Present the selected tab and the loading ring first.
             r.start_at = now + 40.;
         }
@@ -143,7 +147,7 @@ pub(crate) fn surface(
             .view
             .frame
             .as_ref()
-            .is_none_or(|f| !compatible(f.scene, scene));
+            .is_none_or(|f| !same_view(f.scene, scene));
         if !current && !r.busy && !r.failed && now >= r.start_at {
             r.busy = true;
             r.primed = true;

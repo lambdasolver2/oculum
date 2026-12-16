@@ -2,6 +2,7 @@ use super::*;
 
 fn group() -> El {
     row()
+        .gap(CONTROL_GAP)
         .h(38.)
         .padding(3.)
         .radius(19.)
@@ -41,7 +42,7 @@ impl Volumes {
             ] {
                 let active = self.study.file == STUDIES[i].file;
                 other &= !active;
-                bar = bar.child(segment(name, w, active, move |v| v.select(&STUDIES[i])));
+                bar = bar.child(segment(name, w-CONTROL_GAP, active, move |v| v.select(&STUDIES[i])));
             }
         }
         bar.child(
@@ -60,7 +61,7 @@ impl Volumes {
         for (i, name) in PLANES.into_iter().enumerate() {
             bar = bar.child(segment(
                 name,
-                if small { 62. } else { [58., 74., 74.][i] },
+                if small { 58. } else { [54., 70., 70.][i] },
                 self.plane == i,
                 move |v| v.plane = i,
             ));
@@ -80,7 +81,7 @@ impl Volumes {
             }
             bar = bar.child(segment(
                 name,
-                if small { 49. } else { [108., 62., 56.][i] },
+                if small { 45. } else { [104., 58., 52.][i] },
                 (width, level) == (self.width, self.level),
                 move |v| {
                     v.width = width;

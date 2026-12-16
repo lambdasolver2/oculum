@@ -124,7 +124,8 @@ fn label(b: &Body) -> String {
 fn selector(b: &Body) -> El {
     let mut bar = row()
         .label("Slice plane")
-        .size(212., 43.)
+        .gap(CONTROL_GAP)
+        .size(212.+2.*CONTROL_GAP, 43.)
         .center()
         .radius(22.)
         .fill(PANEL_HEAD)

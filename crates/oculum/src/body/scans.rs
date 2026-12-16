@@ -581,6 +581,7 @@ impl Scans {
         }
         let group = || {
             row()
+                .gap(CONTROL_GAP)
                 .padding(3.)
                 .radius(20.)
                 .fill(PANEL)
@@ -593,7 +594,7 @@ impl Scans {
             chip(label, active, action)
                 .h(31.)
                 .px(0.)
-                .w(if stacked { (w - 8.) / 3. } else { 74. })
+                .w(if stacked { (w - 8. - 2.*CONTROL_GAP) / 3. } else { 70. })
                 .fill(if active { TEXT } else { PANEL })
                 .border(0., PANEL)
         };

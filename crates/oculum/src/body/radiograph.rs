@@ -580,6 +580,7 @@ fn marker_color(name: &str) -> rune::Color {
 
 fn tabs() -> El {
     row()
+        .gap(4.)
         .padding(3.)
         .radius(20.)
         .fill(PANEL)

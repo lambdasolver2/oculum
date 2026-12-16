@@ -7,14 +7,14 @@ use rune::{
 };
 
 use crate::cells::{CELL_STRESSES, CELL_TYPES, anchor_world, cell_shader, cell_type, project, stress, two_d};
-use crate::eye::view::{eye_system, flat_bar, stage_btn};
+use crate::eye::view::{atlas_left, flat_bar, stage_btn};
 use crate::state::AppState;
 use crate::theme::*;
 
 pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) {
     let detail = (s.cell_stress, super::stage_index(s), s.cell_selected);
     let layout = (m.w.to_bits(), m.main_h.to_bits(), m.right_w.to_bits(), m.right_open);
-    (left(s, m), stage(s, cx, m), memo("cells-inspector", (detail, layout), || right(s, m)))
+    (atlas_left(s, m), stage(s, cx, m), memo("cells-inspector", (detail, layout), || right(s, m)))
 }
 
 pub(crate) fn list_row(
@@ -77,7 +77,11 @@ fn tours(s: &AppState) -> El {
 
 fn cell_list(s: &AppState) -> El {
     let mut cells = col().w_full().gap(2.0);
+    let query=s.search.text.trim().to_lowercase();
+    let mut found=false;
     for c in CELL_TYPES {
+        if !query.is_empty() && !c.name.to_lowercase().contains(&query) && !c.layer.to_lowercase().contains(&query){continue;}
+        found=true;
         let kind = c.kind;
         cells = cells.child(list_row(
             c.name,
@@ -89,21 +93,16 @@ fn cell_list(s: &AppState) -> El {
             },
         ));
     }
-    cells
+    if found {cells}else{cells.child(lead("No matching retinal cells or layers."))}
 }
 
-fn left(s: &AppState, m: &Metrics) -> El {
-    if !m.left_open {
-        return panel_rail(m.left_rail_x(), 8.0, "Open cell browser", true);
+pub(crate) fn cell_controls(s: &AppState) -> El {
+    if !s.search.text.trim().is_empty(){
+        return cell_list(s);
     }
-    let body = col()
+    col()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .padding(8.0)
         .gap(8.0)
-        .child(eye_system(s, m))
         .child(block_title("GUIDED TOURS · HEALTH & DISEASE").w_full().wrap())
         .child(memo("cells-tours", s.cell_stress, || tours(s)))
         .child(block_title("RETINAL CELLS"))
@@ -112,17 +111,7 @@ fn left(s: &AppState, m: &Metrics) -> El {
             10.2,
             PANEL_TEXT,
         ))
-        .child(memo("cells-list", s.cell_selected, || cell_list(s)));
-    flat_panel(
-        m.left_x(),
-        8.0,
-        m.left_w,
-        m.panel_h(),
-        "CELLULAR RETINA",
-        Some(badge("µm", ACCENT)),
-        Some(true),
-        body,
-    )
+        .child(memo("cells-list", s.cell_selected, || cell_list(s)))
 }
 
 fn right(s: &AppState, m: &Metrics) -> El {

@@ -227,7 +227,7 @@ pub(crate) fn warm(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             return;
         }
         v.warmed = true;
-        let m = crate::theme::Metrics::compute(w, h, true, false);
+        let m = crate::theme::Metrics::atlas(w, h, true, false);
         let [_, _, width, height, _, _] = eye::view::geometry(s, &m, false);
         let [_, _, sw, sh, _, _] = eye::view::geometry(s, &m, true);
         let aspect = width / height;

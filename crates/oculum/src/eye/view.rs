@@ -5,7 +5,7 @@ use oculum_core::{STRUCTURES, SYSTEMS, SystemId, structure};
 use oculum_vision::SCENARIOS;
 use rune::{
     Color, Cx, Drag, El, LineCap, MagnifyEvent, Phase, ScrollSpec, ShaderSpec, ShaderStatus, Shape,
-    Tx, WheelEvent, canvas, col, el, row, text_input,
+    Tx, WheelEvent, canvas, col, el, row,
 };
 
 use crate::eye::{camera_cfg_for, eye_shader, project_point, section_anchor, section_color, view_anchor};
@@ -59,7 +59,10 @@ fn control(
         .hover_fill(if active { ACCENT_INK } else { CARD_HI })
         .press_fill(if active { ACCENT } else { ACCENT_DIM })
         .child(txt(label, size, 650.0, if active { BG } else { TEXT }).single_line())
-        .on_press(move |s: &mut AppState| on_press(s))
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            on_press(s);
+            tx.instant();
+        })
 }
 
 fn instrument(group: El) -> El {
@@ -123,22 +126,6 @@ pub fn scenario_list(s: &AppState, _for_atlas: bool) -> El {
         );
     }
     list
-}
-
-fn search_box(s: &AppState) -> El {
-    text_input(&s.search, crate::theme::style(10.6, 450.0))
-        .key("anatomy-search")
-        .label("Search structures")
-        .placeholder("Search anatomy…", DIM)
-        .single_line()
-        .w_full()
-        .h(28.0)
-        .padding(7.0)
-        .radius(14.0)
-        .fill(CARD)
-        .border(1.0, BORDER)
-        .color(TEXT)
-        .on_edit(|s: &mut AppState| &mut s.search)
 }
 
 fn systems_list(s: &AppState) -> El {
@@ -298,7 +285,7 @@ fn focus_modes(s: &AppState) -> El {
                 .min_w(0.0)
                 .auto_fit_columns(92.0)
                 .gap(4.0)
-                .child(mk("Whole eye", overview, |s| {
+                .child(mk("Overview", overview, |s| {
                     s.system_visible = [true; 6];
                     s.hidden.clear();
                     s.isolate = false;
@@ -440,6 +427,9 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
 
 pub(crate) fn eye_system(s: &AppState, m: &Metrics) -> El {
     let branch = col().w_full().gap(8.0)
+        .child(row().w_full().gap(5.)
+            .child(crate::body::tree::node("Whole eye", !s.micro, true, |s| s.set_micro(false)).h(32.).grow(1.).center())
+            .child(crate::body::tree::node("Cells", s.micro, true, |s| s.set_micro(true)).h(32.).grow(1.).center()))
         .child(row().gap(5.).flex_wrap()
             .child(crate::body::tree::node("Connections",false,false,|s|crate::body::connections(s,0)))
             .child(crate::body::tree::node("Orbital MRI",false,false,crate::eye::mri::open))
@@ -454,7 +444,7 @@ pub(crate) fn eye_system(s: &AppState, m: &Metrics) -> El {
         .child(branch).child(rule_line())
 }
 
-fn atlas_left(s: &AppState, m: &Metrics) -> El {
+pub(crate) fn atlas_left(s: &AppState, m: &Metrics) -> El {
     if !m.left_open {
         return panel_rail(m.left_rail_x(), 8.0, "Open anatomy browser", true);
     }
@@ -482,16 +472,12 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
         return flat_panel(m.left_x(), 8.0, m.left_w, m.panel_h(), "IDENTIFY", None, None,
             col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(content));
     }
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .padding(12.0)
-        .gap(10.0)
-        .child(search_box(s))
-        .child(eye_system(s,m))
-        .child(row().gap(5.0).flex_wrap()
+    let browser=crate::body::system_browser(s).child(eye_system(s,m).key("eye-system"));
+    let panel=|body|crate::body::systems_panel(s,m.w,m.h,body);
+    if s.micro {
+        return panel(browser.child(crate::cells::view::cell_controls(s).key("cell-controls")));
+    }
+    let mut body = browser.child(row().gap(5.0).flex_wrap()
             .child(button("Dissect", s.dissect, |s| {
                 s.dissect = !s.dissect;
                 s.isolate = false;
@@ -564,20 +550,7 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
             "Right eye · 1 unit = 1 mm · procedural SDF anatomy. Click a structure or its 3D label to inspect it; ◉ toggles visibility.",
             MUTED,
         ));
-    let right = row()
-        .gap(4.0)
-        .center_y()
-        .child(badge(format!("{}", STRUCTURES.len()), ACCENT));
-    flat_panel(
-        m.left_x(),
-        8.0,
-        m.left_w,
-        m.panel_h(),
-        "EXPLORE",
-        Some(right),
-        Some(true),
-        body,
-    )
+    panel(body)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -847,7 +820,7 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
 
 /// Style: Realistic (default) · Textbook · Engraving — applies to 2D and 3D.
 pub(crate) fn style_switch(s: &AppState) -> El {
-    let mut r = row().w_full().gap(3.0).flex_wrap();
+    let mut r = row().w_full().gap(CONTROL_GAP).flex_wrap();
     for st in crate::state::RenderStyle::ALL {
         r = r.child(
             control(st.label(), s.style == st, 9.5, move |s| s.style = st)
@@ -871,9 +844,7 @@ pub(crate) fn dim_switch(s: &AppState) -> El {
         .label(if to_2d { "2D section view" } else { "3D view" })
         .size(43.0, 32.0)
     };
-    row()
-        .padding(4.0).radius(22.0).fill(glass())
-        .border(1.0, BORDER)
+    segmented()
         .child(seg("3D", !two_d, false))
         .child(seg("2D", two_d, true))
 }
@@ -887,10 +858,10 @@ fn camera_columns(width: f32) -> usize {
 fn camera_bar(s: &AppState, width: f32) -> El {
     let cols = camera_columns(width);
     let width = width.min(740.0);
-    let cell = (width - 8.0 + 3.0) / cols as f32 - 3.0;
+    let cell = (width - 8.0 + CONTROL_GAP) / cols as f32 - CONTROL_GAP;
     let mut grid = instrument(col()).key("eye-cameras").w(width).padding(3.0).gap(3.0);
     for presets in CameraPreset::ALL.chunks(cols) {
-        let mut line = row().gap(3.0);
+        let mut line = row().gap(CONTROL_GAP);
         for &preset in presets {
             line = line.child(control(preset.label(), s.camera == preset, 10.1, move |s| {
                 s.set_slicer_3d(false);
@@ -909,7 +880,7 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
     let size = if compact { 9.8 } else { 10.6 };
     let pad = if compact { 4.0 } else { 8.0 };
     let mut r = instrument(row()).key("eye-tools").padding(3.0)
-        .gap(if compact { 2.0 } else { 4.0 }).center_y()
+        .gap(if compact { 4.0 } else { CONTROL_GAP }).center_y()
         .child(control("Labels", s.labels, size, AppState::toggle_labels).px(pad));
     if !fundus && s.camera != CameraPreset::Section {
         r = r.child(control("Rotate", s.auto_rotate, size, |s| s.auto_rotate = !s.auto_rotate).px(pad))
@@ -1816,18 +1787,6 @@ pub(crate) fn refine_pending(cx: &mut Cx<AppState>, sig: u64) -> bool {
     false
 }
 
-/// Eye / Cells scale switch (next to the 2D / 3D switch).
-pub(crate) fn scale_switch(s: &AppState) -> El {
-    let seg = |label: &'static str, active: bool, micro: bool| -> El {
-        control(label, active, 10.8, move |s| s.set_micro(micro))
-            .label(if micro { "Cellular scale: rods, cones, mitochondria, capillaries" } else { "Whole-eye scale" })
-            .h(32.0)
-            .px(7.0)
-    };
-    row().padding(4.0).radius(22.0).fill(glass()).border(1.0, BORDER)
-        .child(seg("Whole eye", !s.micro, false)).child(seg("Cells", s.micro, true))
-}
-
 #[cfg(test)]
 #[test]
 fn rune_eye_stage_layout() {
@@ -1836,10 +1795,10 @@ fn rune_eye_stage_layout() {
         s.left_open = left;
         s.right_open = right;
         s.selected = Some("iris");
-        let m = Metrics::compute(W as f32, H as f32, left, right);
+        let m = Metrics::atlas(W as f32, H as f32, left, right);
         let mut rt = rune::Runtime::new(
             s,
-            |s, cx| atlas_stage(s, cx, &Metrics::compute(W as f32, H as f32, s.left_open, s.right_open)),
+            |s, cx| atlas_stage(s, cx, &Metrics::atlas(W as f32, H as f32, s.left_open, s.right_open)),
             (m.w, m.main_h),
             rune::Env::new(true, 2.0),
         );

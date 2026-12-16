@@ -227,6 +227,7 @@ fn render_controls(s: &AppState, w: f32) -> El {
     };
     let quality_btn = row()
         .key("quality-seg")
+        .gap(CONTROL_GAP)
         .h(36.0)
         .px(3.)
         .center_y()
@@ -242,7 +243,7 @@ fn render_controls(s: &AppState, w: f32) -> El {
 fn topbar(s: &AppState, w: f32) -> El {
     if w<860. {
         let controls=if s.mode==Mode::Atlas && s.mri.is_none(){
-            row().center_y().gap(4.).child(eye::view::dim_switch(s)).child(eye::view::scale_switch(s))
+            eye::view::dim_switch(s)
         }else{
             row().center_y().gap(7.).child(button("Eye",false,body::open_eye))
                 .child(section_title(if s.mri.is_some(){"Orbital MRI"}else{s.mode.label()}))
@@ -252,14 +253,14 @@ fn topbar(s: &AppState, w: f32) -> El {
             .child(controls)
             .child(button("⋯",false,|s|s.phone_sheet=3).label("More").w(32.).h(33.));
     }
-    let mut tabs = row().gap(1.0).center_y().padding(4.0).radius(22.0).fill(glass()).border(1.0,BORDER);
+    let mut tabs = segmented();
     for mode in Mode::ALL {
         tabs = tabs.child(mode_tab(mode, s.mode == mode, w < 1240.0));
     }
     let views = if s.mode == Mode::Atlas && s.mri.is_some() {
         button("Eye anatomy",false,body::open_eye)
     } else if s.mode == Mode::Atlas {
-        row().gap(6.0).center_y().child(eye::view::dim_switch(s)).child(eye::view::scale_switch(s))
+        eye::view::dim_switch(s)
     } else {
         button("Eye anatomy", false, |s| s.set_mode(Mode::Atlas))
     };
@@ -677,7 +678,9 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.body.active {
         return body::view(s,cx,w,h);
     }
-    let m = Metrics::compute(w, h, s.left_open, s.right_open);
+    let m = if s.mode==Mode::Atlas && s.mri.is_none(){
+        Metrics::atlas(w,h,s.left_open,s.right_open)
+    }else{Metrics::compute(w, h, s.left_open, s.right_open)};
     if s.mode != Mode::Atlas && !shader_settled() {
         // No 3D viewport on this tab: let the boot shell hide, but do not latch the eye shader as
         // settled — its real status is still published when the Atlas is shown.

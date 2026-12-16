@@ -19,6 +19,25 @@ fn rect(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
         .rect
 }
 #[test]
+fn system_panel_stays_anchored_across_eye_scales(){
+    for (width,height) in [(860.,640.),(1440.,900.)]{
+        let mut rt=Runtime::new(AppState::new(),crate::view,(width,height),rune::Env::new(true,1.));
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let bounds=rect(&rt,"systems-panel");
+        let search=rect(&rt,"system-search");
+        for name in ["Eye","Cells","Whole eye","Skeleton"] {
+            rt.click_by_role_in("systems-panel","button",name);
+            rt.settle_all();
+            rt.frame(0.);
+            assert_eq!(rect(&rt,"systems-panel"),bounds,"{name} panel at {width}");
+            assert_eq!(rect(&rt,"system-search"),search,"{name} search at {width}");
+        }
+    }
+}
+
+#[test]
 fn closing_credits_does_not_move_hint() {
     let mut rt = desktop::<1440>();
     let hint = rect(&rt, "scene-gesture-text");

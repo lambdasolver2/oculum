@@ -1431,15 +1431,33 @@ fn system_tree(b: &Body) -> El {
     )
 }
 
-fn explore(s: &AppState) -> El {
-    let b = &s.body;
-    let mut list = col().w_full().gap(12.0).child(
-        row()
+pub(crate) fn systems_panel(s:&AppState,w:f32,h:f32,contents:El)->El {
+    let b=&s.body;
+    let offset=if b.active {0.}else{TOPBAR_H};
+    if w<860. {
+        return phone::systems_drawer(b,w,h,contents);
+    }
+    let small=w<980.;
+    let default_h=if small{525.}else{445.};
+    let cap=if !b.active {
+        default_h
+    }else if b.layers || b.orbit || !b.hidden.is_empty() || !b.search.text.is_empty() || s.dissect {
+        800.
+    }else if b.system==0 && b.subsection>0 {
+        if b.tree.branch.is_some(){735.}else if b.tree.scene.is_some(){632.}else{577.}
+    }else if b.system!=0 {800.}else{default_h};
+    let available=(h-if small {182.}else{102.}).max(140.);
+    sheet(20.,76.-offset,system_width(w),available.min(cap),contents).key("systems-panel")
+}
+pub(crate) fn system_browser(s:&AppState)->El {
+    let search=if s.body.active {&s.body.search}else{&s.search};
+    col().key("system-browser").w_full().gap(12.).child(
+        row().key("system-search")
             .w_full()
             .center_y()
             .gap(6.0)
             .child(
-                text_input(&b.search, style(11.5, 450.0))
+                text_input(search, style(11.5, 450.0))
                     .key("body-search")
                     .label("Search anatomy")
                     .placeholder("Search for a scene", MUTED)
@@ -1452,10 +1470,16 @@ fn explore(s: &AppState) -> El {
                     .fill(INSET)
                     .border(1.0, BORDER)
                     .color(TEXT)
-                    .on_edit(|s: &mut AppState| &mut s.body.search),
+                    .on_edit(|s: &mut AppState| if s.body.active {&mut s.body.search}else{&mut s.search}),
             )
-            .child(chip("«", false, |s| s.body.left = false).radius(9.0)),
-    );
+            .child(chip("«", false, |s| {
+                if s.body.active {s.body.left=false;}else{s.toggle_left_panel();}
+            }).label("Close left panel").radius(9.0)),
+    )
+}
+fn explore(s: &AppState) -> El {
+    let b = &s.body;
+    let mut list = system_browser(s);
     let q = b.search.text.trim().to_lowercase();
     if !q.is_empty() {
         if ["eye", "eyes", "ocular", "ophthalmology"]
@@ -2581,27 +2605,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     if w < 860. {
         return phone::view(root, s, w, h);
     }
-    let bar = row()
+    let bar = segmented()
         .key("view-switch")
-        .gap(2.0)
-        .center_y()
-        .padding(4.0)
-        .radius(22.0)
-        .fill(glass())
-        .border(1.0, BORDER)
         .child(chip("3D view", b.plane == 0 && b.question.is_none(), |s| {
             slice::set(&mut s.body, 0);
         }))
         .child(chip("Slice view", b.plane != 0, |s| {
             slice::set(&mut s.body, 2);
         }));
-    let nav = row()
-        .gap(1.0)
-        .center_y()
-        .padding(4.0)
-        .radius(22.0)
-        .fill(glass())
-        .border(1.0, BORDER)
+    let nav = segmented()
         .child(
             chip("Explore", false, |s| {
                 s.body.left = true;
@@ -2642,7 +2654,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             .label("Toggle sound"),
         );
     root = root.child(header);
-    let side: f32 = if small { 231.0 } else { 268.0 };
+    let side=system_width(w);
     let panel_h = (h - if small { 182.0 } else { 102.0 }).max(140.0);
     if b.question.is_some() {
         root = root.child(sheet(
@@ -2653,43 +2665,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             learning::view(b),
         ));
     } else if b.left && (!small || b.selected.is_none()) {
-        let open = b.layers
-            || b.orbit
-            || b.subsection != 0
-            || !b.hidden.is_empty()
-            || !b.search.text.is_empty()
-            || b.system != 0
-            || s.dissect;
-        root = root.child(sheet(
-            20.0,
-            76.0,
-            side,
-            panel_h.min(
-                if b.system == 0
-                    && b.subsection > 0
-                    && !b.orbit
-                    && !b.layers
-                    && b.search.text.is_empty()
-                    && b.hidden.is_empty()
-                    && !s.dissect
-                {
-                    if b.tree.branch.is_some() {
-                        735.
-                    } else if b.tree.scene.is_some() {
-                        632.
-                    } else {
-                        577.
-                    }
-                } else if open {
-                    800.0
-                } else if small {
-                    525.0
-                } else {
-                    445.0
-                },
-            ),
-            explore(s),
-        ));
+        root=root.child(systems_panel(s,w,h,explore(s)));
     } else {
         root = root.child(
             row()

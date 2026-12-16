@@ -199,7 +199,7 @@ pub(super) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         header = header.child(atlas_brand()).child(el().grow(1.));
     }
     let mut nav = row()
-        .gap(2.)
+        .gap(if phone{4.}else{CONTROL_GAP})
         .padding(4.)
         .radius(24.)
         .center_y()
@@ -223,7 +223,7 @@ pub(super) fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     header = header.child(nav);
     let mut tabs = row()
         .center_y()
-        .gap(2.)
+        .gap(if phone{4.}else{CONTROL_GAP})
         .padding(4.)
         .radius(24.)
         .fill(PANEL)

@@ -962,8 +962,10 @@ pub fn layers(b: &Body) -> El {
                     .radius(8.)
                     .fill(Color::WHITE),
             );
-        layers = layers.child(
+        let editing = active && b.opacity_editor == Some(layer);
+        let mut entry = col().key(format!("layer-{layer}")).w_full().child(
             row()
+                .key("layer-header")
                 .w_full()
                 .gap(5.)
                 .center_y()
@@ -1018,9 +1020,9 @@ pub fn layers(b: &Body) -> El {
                                 PANEL_TEXT
                             },
                         ))
-                        .on_press(move |s: &mut AppState| {
-                            s.body.opacity_editor =
-                                (s.body.opacity_editor != Some(layer)).then_some(layer)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            s.body.opacity_editor = (!editing).then_some(layer);
+                            tx.motion_curve(rune::Curve::ease_in_out(0.16));
                         })
                 } else {
                     el().w(28.)
@@ -1037,7 +1039,7 @@ pub fn layers(b: &Body) -> El {
                         .on_press(move |s: &mut AppState| disclose(&mut s.body, layer))
                 }),
         );
-        if active && b.opacity_editor == Some(layer) {
+        if active {
             let value = if layer == 0 {
                 b.bone_opacity
             } else {
@@ -1051,37 +1053,52 @@ pub fn layers(b: &Body) -> El {
                     b.opacity[layer] = value;
                 }
             };
-            layers = layers.child(
-                row()
-                    .w_full()
-                    .h(32.)
-                    .gap(6.)
-                    .center_y()
-                    .child(txt("Opacity", 10., 550., TEXT))
-                    .child(
-                        el().grow(1.)
-                            .h(30.)
-                            .center_y()
-                            .role("slider")
-                            .focusable(true)
-                            .label(format!("{title} transparency control"))
-                            .range_value(value as f64, 0., 1.)
-                            .range_step(0.01)
-                            .on_step(move |s: &mut AppState, n, _| {
-                                set(&mut s.body, value + n as f32 * 0.01)
-                            })
-                            .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
-                                set(&mut s.body, (d.x - 7.) / (d.w - 14.).max(1.));
-                                s.body.dragging = !matches!(d.phase, Phase::Up);
-                                tx.instant();
-                            })
-                            .child(el().grow(value).h(4.).radius(2.).fill(GOLD))
-                            .child(el().size(14., 14.).radius(7.).fill(GOLD))
-                            .child(el().grow(1. - value).h(4.).radius(2.).fill(BORDER_HI)),
-                    )
-                    .child(txt(format!("{:.0}%", value * 100.), 10., 600., TEXT).w(34.)),
+            // Animate the clip height, not the slider or its siblings' identities.
+            let reveal = el()
+                .key("opacity-reveal")
+                .w_full()
+                .h(if editing { 35. } else { 0. })
+                .clip_rounded(0.);
+            let reveal = if editing {
+                reveal
+            } else {
+                reveal.inert().a11y_hidden()
+            };
+            entry = entry.child(
+                reveal.child(
+                    row()
+                        .absolute(0., 0.)
+                        .w_full()
+                        .h(32.)
+                        .gap(6.)
+                        .center_y()
+                        .child(txt("Opacity", 10., 550., TEXT))
+                        .child(
+                            el().grow(1.)
+                                .h(30.)
+                                .center_y()
+                                .role("slider")
+                                .focusable(true)
+                                .label(format!("{title} transparency control"))
+                                .range_value(value as f64, 0., 1.)
+                                .range_step(0.01)
+                                .on_step(move |s: &mut AppState, n, _| {
+                                    set(&mut s.body, value + n as f32 * 0.01)
+                                })
+                                .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                                    set(&mut s.body, (d.x - 7.) / (d.w - 14.).max(1.));
+                                    s.body.dragging = !matches!(d.phase, Phase::Up);
+                                    tx.instant();
+                                })
+                                .child(el().grow(value).h(4.).radius(2.).fill(GOLD))
+                                .child(el().size(14., 14.).radius(7.).fill(GOLD))
+                                .child(el().grow(1. - value).h(4.).radius(2.).fill(BORDER_HI)),
+                        )
+                        .child(txt(format!("{:.0}%", value * 100.), 10., 600., TEXT).w(34.)),
+                ),
             );
         }
+        layers = layers.child(entry);
         if active
             && !open
             && !b.tree.original.is_empty()
@@ -1109,7 +1126,7 @@ pub fn layers(b: &Body) -> El {
                         .on_press(move |s: &mut AppState| replace(&mut s.body, layer, i)),
                 );
             }
-            layers = layers.child(scopes);
+            layers = layers.child(scopes.key(format!("layer-scopes-{layer}")));
         }
         if open {
             let mut sub = col()
@@ -1172,7 +1189,7 @@ pub fn layers(b: &Body) -> El {
                         ),
                 );
             }
-            layers = layers.child(sub);
+            layers = layers.child(sub.key(format!("layer-regions-{layer}")));
         }
     }
     layers

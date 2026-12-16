@@ -124,6 +124,7 @@ fn open(s: &mut AppState, mode: Sheet) {
 }
 
 fn dismiss(s: &mut AppState) {
+    s.phone_sheet=0;
     open(s, Sheet::None);
 }
 
@@ -235,6 +236,7 @@ fn header(s: &AppState) -> El {
         .child(el().grow(1.))
         .child(
             row()
+                .gap(CONTROL_GAP)
                 .px(4.)
                 .radius(23.)
                 .fill(PANEL_HEAD)
@@ -529,7 +531,7 @@ fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
             } else {
                 (w - width) / 2.
             },
-            bottom - height,
+            bottom - height - if b.active {0.}else{TOPBAR_H},
         )
         .size(width, height)
         .radius(19.)
@@ -566,6 +568,10 @@ fn drawer(mode: Sheet, content: El, w: f32, bottom: f32, b: &Body) -> El {
             .pb(if popup { 8. } else { 12. })
             .child(content),
     ))
+}
+
+pub(super) fn systems_drawer(b:&Body,w:f32,h:f32,contents:El)->El{
+    drawer(Sheet::Systems,contents,w,h-64.,b)
 }
 
 pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32) -> El {
