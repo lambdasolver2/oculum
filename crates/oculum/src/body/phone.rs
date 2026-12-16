@@ -507,6 +507,7 @@ fn more() -> El {
 fn drawer_height(mode: Sheet, bottom: f32, b: &Body) -> f32 {
     match mode {
         Sheet::Systems if !b.active => bottom - TOPBAR_H - 8.,
+        Sheet::Systems if b.plane != 0 => bottom - 58.,
         Sheet::Tools => {
             236. + 44. * (usize::from(b.plane != 0) + usize::from(!b.hidden.is_empty())) as f32
         }

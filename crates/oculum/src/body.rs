@@ -1440,6 +1440,11 @@ pub(crate) fn systems_panel(s:&AppState,w:f32,h:f32,contents:El)->El {
         let height=(h-76.-FOOTER_H-8.).max(0.);
         return sheet(20.,76.-TOPBAR_H,system_width(w),height,contents).key("systems-panel");
     }
+    // Slice tools sit beside the tree, so the full left edge is available.
+    if b.plane != 0 {
+        return sheet(20., 76., system_width(w), (h - 76. - 20.).max(0.), contents)
+            .key("systems-panel");
+    }
     let small=w<980.;
     let default_h=if small{525.}else{445.};
     let cap=if b.layers || b.orbit || !b.hidden.is_empty() || !b.search.text.is_empty() || s.dissect {
@@ -2848,7 +2853,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 .child(txt(name, 10.8, 600.0, TEXT).max_w(230.0).wrap()),
         );
     }
-    let caption = if b.plane != 0 {
+    let compact_slice = b.plane != 0 && b.left && w < 1100.;
+    let caption = if compact_slice {
+        "↑ ↓ Slice  ·  Shift-drag for precision  ·  Click to identify".into()
+    } else if b.plane != 0 {
         "↑ ↓  Next slice    ·    Shift-drag for precision    ·    Click to identify".into()
     } else if b.compare_mode {
         "Compare · pick two structures or search in either slot".into()
@@ -2936,6 +2944,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 .key("scene-gesture-hint")
                 .absolute(0.0, h - 62.0)
                 .w_full()
+                .pl(if compact_slice { side + 30. } else { 0. })
+                .pr(if compact_slice { 80. } else { 0. })
                 .justify_center()
                 .child(
                     row()

@@ -44,6 +44,26 @@ fn system_panel_stays_anchored_across_eye_scales(){
 }
 
 #[test]
+fn slice_panel_uses_available_height_with_arteries() {
+    for (width, height) in [(860., 640.), (980., 768.), (1440., 1080.)] {
+        let mut rt = Runtime::new(AppState::new(), crate::view, (width, height), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let initial = rect(&rt, "systems-panel");
+        rt.click_by_role("button", "Slice view");
+        rt.frame(0.);
+        rt.click_by_role_in("scene-toolbar", "button", "Arteries");
+        rt.settle_all();
+        rt.frame(0.);
+        let panel = rect(&rt, "systems-panel");
+        assert_eq!(panel[..3], initial[..3]);
+        assert_eq!(panel[1] + panel[3], height - 20.);
+        assert!(panel[0] + panel[2] <= rect(&rt, "scene-gesture-pill")[0], "hint overlaps at {width}");
+    }
+}
+
+#[test]
 fn closing_credits_does_not_move_hint() {
     let mut rt = desktop::<1440>();
     let hint = rect(&rt, "scene-gesture-text");
