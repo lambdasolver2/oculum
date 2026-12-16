@@ -108,8 +108,21 @@
       window.addEventListener('pointermove', (e) => {
         if (!e.isTrusted || !remap) return;
         e.stopImmediatePropagation();
+        // Button released outside the window: finish the gesture instead of panning on hover.
+        if ((e.buttons & 6) === 0) {
+          const t = remap; remap = null;
+          t.dispatchEvent(clone(e, 'pointerup', 0));
+          return;
+        }
         remap.dispatchEvent(clone(e, 'pointermove', 1));
       }, true);
+      // Middle click on the canvas must not start the browser's autoscroll.
+      window.addEventListener('mousedown', (e) => {
+        if (e.button === 1 && e.target && e.target.tagName === 'CANVAS') e.preventDefault();
+      }, true);
+      window.addEventListener('blur', () => {
+        if (remap) { const t = remap; remap = null; t.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, buttons: 0, shiftKey: true })); }
+      });
       const end = (e) => {
         if (!e.isTrusted || !remap || (e.button !== 2 && e.button !== 1 && e.type === 'pointerup')) return;
         e.preventDefault(); e.stopImmediatePropagation();
@@ -159,8 +172,9 @@
         }
       }
       if (!inited) throw lastErr || new Error('wasm init failed');
-      // Auto-reload: poll the build id; when a new build is deployed (or rebuilt locally) the
-      // page reloads itself — but never while a pointer button is held (mid-drag).
+      // Updates: poll the content-hash build id. A new build shows a small banner; the page
+      // reloads itself only after 30 s without any input (never mid-task), or immediately when the
+      // user presses "Reload now".
       (async () => {
         const read = async () => {
           try {
@@ -171,14 +185,36 @@
         };
         const first = await read();
         if (!first) return;
+        let lastInput = performance.now();
         let pressed = false;
-        window.addEventListener('pointerdown', () => { pressed = true; }, true);
-        window.addEventListener('pointerup', () => { pressed = false; }, true);
+        const touch = () => { lastInput = performance.now(); };
+        for (const ev of ['pointermove', 'wheel', 'keydown']) window.addEventListener(ev, touch, true);
+        window.addEventListener('pointerdown', () => { pressed = true; touch(); }, true);
+        for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => { pressed = false; }, true);
+        let banner = null;
+        const showBanner = () => {
+          if (banner) return;
+          banner = document.createElement('div');
+          banner.setAttribute('role', 'status');
+          banner.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:30;background:#0e6fa8;color:#fff;font:600 12px Inter,system-ui,sans-serif;padding:6px 10px;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.25);display:flex;gap:10px;align-items:center';
+          banner.innerHTML = '<span>New version available</span>';
+          const btn = document.createElement('button');
+          btn.textContent = 'Reload now';
+          btn.style.cssText = 'font:600 12px Inter,system-ui,sans-serif;border:0;border-radius:3px;padding:3px 8px;background:#fff;color:#0e6fa8;cursor:pointer';
+          btn.onclick = () => location.reload();
+          banner.appendChild(btn);
+          document.body.appendChild(banner);
+        };
+        let pending = false;
         setInterval(async () => {
-          if (document.hidden || pressed) return;
-          const now = await read();
-          if (now && now !== first) location.reload();
-        }, 20000);
+          if (!pending) {
+            if (document.hidden) return;
+            const now = await read();
+            if (now && now !== first) { pending = true; showBanner(); }
+            return;
+          }
+          if (!pressed && performance.now() - lastInput > 30000) location.reload();
+        }, 10000);
       })();
       setProgress(60, 'Starting Rune UI & field engine…', 'UI');
       // Single loading screen: keep this shell up until Rune has drawn its first frame AND the

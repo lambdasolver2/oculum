@@ -12,38 +12,47 @@ OCULUM is a **fully Rust** browser app built with **[Rune](https://github.com/an
 GPU-rendered Rust UI framework used by
 [anomalyco/opencode-rune](https://github.com/anomalyco/opencode-rune/tree/dev) — compiled to
 **WebAssembly + WebGPU** and served as a static bundle. There is **no TypeScript source**, no React,
-no JavaScript UI, no Blender and no external 3D assets or network requests at runtime. Anatomy,
-optics, visual fields, differential decision-tree content, flash pathophysiology, pathology
-scenarios and the case dossier are pure Rust; the UI is Rune views plus custom WGSL shaders and CPU
+no JavaScript UI, no Blender and no external 3D assets. Apart from loading its own static files, the
+page makes one kind of runtime request: it polls the same-origin `version.json` so it can offer an
+update banner (no personal data is sent). Anatomy, optics, visual fields, the clinical reasoning
+library, differential decision-tree content, flash pathophysiology, pathology scenarios and the case
+dossier are pure Rust; the UI is Rune views plus custom WGSL shaders and CPU
 rasterizers; a native **Ajika** query cache accelerates scenario/optics iteration on the host.
 
 ## What it does
 
 | Mode | What you get |
 |---|---|
-| **Atlas** | Procedural 24 mm right eye drawn by one WGSL signed-distance-field ray marcher through Rune's `ElementShader` (WebGPU). 29 structures across 6 systems: sclera, cornea, tear film, limbus, anterior chamber, aqueous, iris, pupil, lens, ciliary body, zonules, vitreous, retina, macula, fovea, RPE, choroid, optic disc, optic nerve, short ciliary nerves, retinal arteries/veins, central retinal vessels, posterior ciliary arteries, vortex veins, episcleral/conjunctival vessels, extraocular muscles, visual pathway and V1. **Focus presets** open the inside of the eye (cutaway), the blood supply and the nerves/pathway in one click. Orbit drag, **scroll / pinch / +− zoom**, click-to-inspect, 8 camera presets (incl. Fundus and Pathway), world-space cutaway, exploded anterior segment, light/pupil, accommodation and flow sliders, optional heavier ray-traced SDF mode. |
+| **Atlas — Eye scale** | Procedural 24 mm right eye drawn by one WGSL signed-distance-field ray marcher through Rune's `ElementShader` (WebGPU), in **Realistic**, **Textbook** or **Engraving** render styles, as a **3D** model (with an optional **Slicer**) or a **2D MRI-style section** with a viewer-style slice scroll bar. A guided **"What goes wrong?"** list plays each pathophysiology scenario as a progression with narration, play/replay, an episode timeline and "Adjust for anatomy" sliders. 29 structures across 6 systems: sclera, cornea, tear film, limbus, anterior chamber, aqueous, iris, pupil, lens, ciliary body, zonules, vitreous, retina, macula, fovea, RPE, choroid, optic disc, optic nerve, short ciliary nerves, retinal arteries/veins, central retinal vessels, posterior ciliary arteries, vortex veins, episcleral/conjunctival vessels, extraocular muscles, visual pathway and V1. **Focus presets** open the inside of the eye (cutaway), the blood supply and the nerves/pathway in one click. Orbit drag, **scroll / pinch / +− zoom**, click-to-inspect, 8 camera presets (incl. Fundus and Pathway), world-space cutaway, exploded anterior segment, light/pupil, accommodation and flow sliders, optional heavier ray-traced SDF mode. |
+| **Atlas — Cells scale** | The retina at cellular scale: rods and cones with their inner-segment mitochondria, RPE, Bruch's membrane, choriocapillaris and the three retinal capillary plexuses, bipolar/amacrine/ganglion cells and glia, in 2D and 3D, with an illustration or H&E-style histology look. An **O₂ / ROS map** shows the oxygen gradient and superoxide leak; a guided **"what kills these cells"** progression steps through each stress with narration. A "where you are" eye inset shows the light path, magnified retina and layer strip. |
 | **Vision Lab** | Per-eye perimetry-style maps (OD + OS) and a first-person scene compositor (Amsler grid, reading card, night street, Snellen chart) sharing one deterministic Rust field engine. Eye OD/OS/OU, field of view 15/30/60/90°, 9 scenarios, episode playback, aura vs TIA/stroke comparator, **aura hemifield side selector**, vasospasm affected-eye switch, central-30°/full-field metrics and positive-glow metrics. |
-| **Differential** | Interactive **visual decision tree**: three simple questions (one eye vs both eyes on the same side, timing, positive shimmer vs negative dark/grey) highlight one of three pattern lanes, then link to seven mechanistic areas — **autoimmune, blood & vascular, virus, cancer-associated antibody, bacteria, genetics, cortical & mechanical**. Each area has a visual card, mechanism explainer, examples, simple questions to ask, discriminating tests, fit with this patient's three threads and caveats. |
-| **Flashes** | Animated **flash-pathophysiology simulation**: retinal vasospasm (the patient's shimmer episodes), cortical spreading depression (aura comparator), vitreoretinal traction and occipital TIA/stroke. A live circuit diagram traces the eye → optic nerve → chiasm → LGN → optic radiation → V1 pathway with phase-dependent changes; a second panel shows the OD/OS visual-field perception; five step cards explain trigger → retina → pathway → cortex → perception. |
-| **Case** | Structured dossier: snapshot chips, timeline, symptom clusters, investigations with evidence status, 12 evidence-tiered hypotheses with fit/gaps/discriminating tests (filterable), exposure analysis, VZV analysis, the Oct 2026 half-vision event, red flags and open questions. H7 (TIA/stroke) opens the persistent TIA comparator. |
+| **Differential** | Interactive **visual decision tree**: three simple questions (one eye vs both eyes on the same side, timing, positive shimmer vs negative dark/grey) highlight one of three pattern lanes, then link to seven mechanistic areas — **autoimmune, blood & vascular, virus, cancer-associated antibody, bacteria, genetics, cortical & mechanical**. Each area has a visual card, mechanism explainer, examples, simple questions to ask, discriminating tests, fit with this patient's three threads and caveats. Behind it sits a clinical reasoning library of 60 conditions (incl. VZV vasculopathy, antiphospholipid syndrome, MELAS/m.3243A>G, carotid dissection/low flow, PIC/MFC and secondary MEWDS, big blind spot syndrome, syphilitic placoid chorioretinitis), 17 safe home self-checks with their pitfalls, 29 weighted history questions and a first-principles analysis of the case. |
+| **Flashes** | Animated **flash-pathophysiology simulation**: retinal vasospasm (a candidate mechanism for the patient's shimmer episodes), cortical spreading depression (aura comparator), vitreoretinal traction and occipital TIA/stroke. A live circuit diagram traces each **hemiretina** through the optic nerve, the **chiasm crossing** (nasal fibres decussate), optic tract, LGN and optic radiation to V1 with phase-dependent changes; a second panel shows the OD/OS visual-field perception; five step cards explain trigger → retina → pathway → cortex → perception. |
+| **Case** | Structured dossier: snapshot chips, timeline, symptom clusters, investigations with evidence status, 12 evidence-tiered hypotheses with fit/gaps/discriminating tests (filterable), exposure analysis, VZV analysis, the half-field event, red flags and open questions. H7 (TIA/stroke) opens the TIA/stroke comparator. |
 | **Optics** | Exact 2D meridional ray trace through four spherical refracting surfaces (vector Snell's law) with axial-length, accommodation and pupil-light controls; reduced-eye refraction, blur circle, acuity and the 9.5 D accommodation mapping; rendered ray diagram, live readouts and blur preview. |
 
 The patient's narrative has three distinct threads that no single simple diagnosis explains:
 
-1. Daily 5–10 minute **monocular shimmering / bright spots** (OD worse) — episodic, one eye, positive.
-2. Ten years of **fixed monocular "dead pixels"** accumulating stepwise — persistent, one eye, negative.
-3. **10 Oct 2026**: sudden persistent **homonymous hemianopia** — both eyes, same side, negative, no shimmer.
+1. Several-times-daily 5–10 minute **shimmering / bright spots described as monocular** (OD worse,
+   monocularity not yet verified by a cover test) — episodic, positive.
+2. Ten years of **fixed monocular "dead pixels"** accumulating stepwise — persistent, one eye, negative,
+   plus an enlarged right-eye blind spot after the 2025 VZV meningitis.
+3. **A homonymous half-field event**: the patient woke with a homonymous half-field loss; duration and
+   degree of recovery are unknown; hospital records are unavailable.
 
-The Differential and Flashes tabs make the reasoning visible: stroke/TIA and retinal vasospasm are
-red-flag mechanisms, migraine aura (cortical spreading depression) is an important comparator and
-potential red herring, and autoimmune, viral, cancer-associated antibody, bacterial and genetic
-branches each explain only parts of the story. Every branch is labelled as educational reasoning,
-not a diagnosis.
+The Differential and Flashes tabs make the reasoning visible. Recurrent transient monocular vision
+loss and a homonymous event are stroke-equivalents until proven otherwise, so the urgent vascular
+work-up comes first regardless of ranking. For the monocular episodes, vasospasm, embolic/thrombophilic
+transient monocular vision loss and outer retinopathy are presented as co-equal candidates until
+tested; for the half-field event, TIA/stroke, VZV vasculopathy and antiphospholipid syndrome are
+must-not-miss causes, and migraine aura (cortical spreading depression) is a comparator to accept only
+after they are excluded. Autoimmune, viral, cancer-associated antibody, bacterial and genetic
+(including MELAS) branches each explain only parts of the story. Every branch is labelled as
+educational reasoning, not a diagnosis.
 
 ## Design language
 
-The UI follows the professional flat CAD/simulation workspace of the SpaceX reference project in
-this workspace (`/workspaces/typescript-node/spacex`): white flat panels with docked header strips
+The UI follows a professional flat CAD/simulation workspace style: white flat panels with docked header strips
 and a thin 1 px frame, cool-grey rules, square 2–3 px corners, compact Inter typography, a single
 engineering blue accent (`#0696d7`), dense tabular readouts, and floating left/right panels over a
 dark technical viewport with collapsible headers. The responsive layout is computed from the real
@@ -52,27 +61,27 @@ rails, and the Atlas toolbar, sliders, scene cards, snapshot grids and hypothesi
 instead of clipping. See [docs/01-research/refs](docs/01-research/refs) for the public anatomy
 reference images (16 photos/diagrams/histology images including eye, iris macro, fundus, orbit/muscles, optic pathway, stomach wall, intestinal villi, GI layout and nerve structure) and the [material recipe notes](docs/01-research/refs/MATERIALS.md) that map them to procedural albedo/roughness/specular choices (documentation only, not shipped at runtime).
 
-### Loading experience
+### Loading and updates
 
-There are two loading stages, both visible and animated:
-
-1. `apps/web/index.html` boots a flat CAD-style startup card with a real progress bar and step labels
-   (module → wasm → WebGPU), with retries for both module import and wasm instantiation.
-2. Inside the app, while the WebGPU eye shader pipeline compiles, the Atlas stage shows an animated
-   **"Compiling 3D eye"** overlay with a moving progress bar. It uses Rune's `cx.shader_status`
-   read so the view wakes and clears automatically when the pipeline becomes ready (or reports a
-   failure message if WebGPU compilation fails).
+`apps/web/index.html` shows a single boot screen with a real progress bar and step labels
+(module → wasm → WebGPU), with retries for both module import and wasm instantiation; it stays up
+until the app is ready. After boot the page polls the same-origin `version.json` (written by
+`scripts/web.sh` with a content-hash build id); when a new build is deployed it shows a small
+"New version available" banner and reloads only on request or after a period without input.
 
 ## Architecture (all Rust)
 
 ```
 apps/web                 thin wasm32 cdylib entry + custom light-CAD boot shell with progress bar
 crates/oculum-core       anatomy catalog (6 systems, 29 structures), dimensions, case dossier,
-                         differential decision tree + flash-mechanism teaching data, tests
+                         clinical reasoning library (conditions, home tests, questions, case
+                         analysis), differential decision tree + flash-mechanism data, tests
 crates/oculum-optics     reduced-eye model + exact 2D Snell ray tracer
-crates/oculum-vision     deterministic field engine, baseline lesions, 9 scenarios, metrics, overlays
-crates/oculum            Rune app: state/actions, six views, flat theme, WGSL eye shader, compositor,
-                         CPU rasterizers (perimetry, scenes, optics, flash simulation)
+crates/oculum-vision     deterministic field engine (incl. cortical-magnification aura model), baseline
+                         lesions, 9 scenarios, metrics, overlays
+crates/oculum            Rune app: state/actions, six views (Atlas incl. Cells scale), flat theme, WGSL
+                         eye + cell shaders, compositor, CPU rasterizers (perimetry, scenes, optics,
+                         flash circuit)
 crates/oculum-ajika      native Ajika incremental query cache for fast scenario/optics iteration
 crates/oculum-serve      zero-dependency Rust static server (correct application/wasm MIME)
 scripts/web-build.sh     Rune's upstream web pipeline (pinned Rune rev)
@@ -108,7 +117,7 @@ Python 3.11+, and optionally `wasm-opt` (Binaryen) on `PATH` for the smallest re
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 
-# Native tests (26 tests: core 6, optics 7, vision 6 unit + 7 integration)
+# Native tests (37 tests: core 16, optics 7, vision 6 unit + 8 integration)
 cargo test -p oculum-core -p oculum-optics -p oculum-vision
 cargo run --release -p oculum-vision --example bench
 cargo run --release -p oculum-ajika -- --memory suite
@@ -134,7 +143,7 @@ default page is replaced by `apps/web/index.html`, the custom boot shell.
 5. upload the static folder with `actions/upload-pages-artifact@v3` and deploy with
    `actions/deploy-pages@v4`
 
-All URLs in the built bundle are relative, so it works under `https://<user>.github.io/oculum/`.
+All URLs in the built bundle are relative, so it works under <https://lambdasolver2.github.io/oculum/>.
 
 ### Ajika incremental cache (fast iteration)
 
@@ -152,11 +161,14 @@ Persistent cache lives in `.ajika-cache/oculum-ajika/` (redb-backed, gitignored)
 
 ## Verification
 
-- **26 native Rust tests** pass (`oculum-core` 6 incl. anatomy catalog + differential/flash data,
-  `oculum-optics` 7, `oculum-vision` 6 unit + 7 integration). They cover dimensions, 29-structure
-  catalog/search, dossier invariants, reduced-eye optics, Snell tracing, field geometry, blind spot,
-  baseline 2014→2026 monotonic accumulation and calibration (OD **7.66%**, OS **2.61%** central 30°
-  in 2026), binocular fusion, vasospasm/aura/TIA dynamics, all 9 scenarios and overlay invariants.
+- **37 native Rust tests** pass (`oculum-core` 16 incl. anatomy catalog, clinical library integrity,
+  expert-review regression checks and differential/flash data, `oculum-optics` 7, `oculum-vision`
+  6 unit + 8 integration). They cover dimensions, 29-structure catalog/search, dossier invariants,
+  library cross-references, reduced-eye optics, Snell tracing, field geometry, blind spot and its
+  2025 enlargement, baseline 2014→2026 monotonic accumulation and calibration (OD **7.70%**, OS
+  **2.61%** central 30° in 2026), binocular fusion, vasospasm/aura/TIA dynamics (including the
+  accelerating cortical-magnification aura border), field-side/vessel consistency of the vasospasm,
+  Susac and baseline lesions, all 9 scenarios and overlay invariants.
 - **Independent review** found no P0 blockers; P1/P2 fixes and remaining open items are recorded in
   [docs/04-review/00-reviewer-report.md](docs/04-review/00-reviewer-report.md).
 - **Browser checks** (Chromium/WebGPU, 1018×875, 940×640 and 1280×860): flat CAD layout, collapsible

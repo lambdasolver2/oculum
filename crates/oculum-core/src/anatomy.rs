@@ -282,7 +282,7 @@ pub const STRUCTURES: &[AnatomyStructure] = &[
     s!(
         "lens", "Crystalline lens", Optical, "#f3ead8",
         "⌀ 9.5 mm · ~3.8 mm thick · R 10 / −6 mm · n ~1.42",
-        "Biconvex, transparent, avascular crystalline lens suspended behind the iris. It adds ~17 D at rest and changes shape (accommodation) to focus near objects.",
+        "Biconvex, transparent, avascular crystalline lens suspended behind the iris. It contributes ~19–21 D in situ (unaccommodated) and changes shape (accommodation) to focus near objects.",
         "Cataract scatters light; presbyopia results from stiffening with age; subluxation occurs in connective-tissue disorders (Marfan).",
         &["accommodation", "refraction", "lens fibres"], &["refractive"], 3, [0.0, 0.0, 8.1]
     ),
@@ -317,7 +317,7 @@ pub const STRUCTURES: &[AnatomyStructure] = &[
     s!(
         "retina", "Retina", Neural, "#f2b89b",
         "~0.25–0.4 mm thick · inner radius ≈ 11.05 mm",
-        "Light-sensitive neural sheet: ~120 million rods and ~6 million cones synapse through bipolar cells onto retinal ganglion cells whose axons form the optic nerve. Its inner layers are supplied by the central retinal artery; outer layers by the choroid.",
+        "Light-sensitive neural sheet: ~92 million rods and ~4.6 million cones (Curcio) synapse through bipolar cells onto retinal ganglion cells whose axons form the optic nerve. Its inner layers are supplied by the central retinal artery; outer layers by the choroid.",
         "The retina has among the highest oxygen/ATP demand per gram in the body. Focal ischaemia, inflammation or photoreceptor/RPE loss produces corresponding visual-field scotomas — the 'dead pixels' in this case.",
         &["photoreceptors", "rods", "cones", "ganglion cells", "scotoma"],
         &["baseline", "vasospasm", "vzv", "susac", "immune", "mitochondrial", "infectious"],
@@ -360,7 +360,7 @@ pub const STRUCTURES: &[AnatomyStructure] = &[
     ),
     s!(
         "optic-nerve", "Optic nerve (CN II)", Neural, "#e8c4a4",
-        "⌀ ≈ 3.2 mm sheath · ~11 mm orbital segment",
+        "⌀ ~3 mm (4–5 mm with sheaths) · ~45–50 mm total: intraocular ~1, orbital ~25, canalicular ~9, intracranial ~10–16 mm",
         "Myelinated ganglion-cell axons plus the central retinal artery/vein, wrapped in meningeal sheaths continuous with the brain. It carries the entire visual signal to the chiasm.",
         "Optic neuritis (demyelinating, VZV, MOG/NMO, sarcoid) causes painful monocular loss, dyschromatopsia and an afferent pupillary defect; glioma/meningioma compress it.",
         &["cranial nerve II", "demyelination", "axons"], &["vzv", "susac", "tia", "migraine-aura"], 2, [-3.1, 0.6, -16.0]

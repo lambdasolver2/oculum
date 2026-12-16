@@ -64,7 +64,7 @@ the **retinal pigment epithelium** absorbs stray light and recycles visual pigme
 | Macula | ~5.5 mm diameter, centred at fovea (posterior pole) | high cone density |
 | Fovea / foveola | ~1.5 mm / ~0.35 mm | central ~1°; avascular zone radius ≈0.45 mm |
 | Optic disc | radius ≈0.85 mm (1.7 mm diameter) | 15° nasal to fovea, slightly superior (~0.35 mm); blind spot source |
-| Optic nerve | radius ≈1.6 mm, ~11 mm intraorbital + intracranial | ~1.2 million retinal ganglion cell axons; central retinal artery/vein run inside |
+| Optic nerve | ~3 mm diameter (4–5 mm with sheaths); total ~45–50 mm: intraocular ~1, orbital ~25, canalicular ~9, intracranial ~10–16 mm | ~1.2 million retinal ganglion cell axons; central retinal artery/vein run inside the anterior orbital segment |
 | Choroid | thin vascular layer ~0.25 mm | high-flow supply to RPE/outer retina (choriocapillaris) |
 
 **Choroidal blood flow** is among the highest per gram in the body; the outer retina (rods,
@@ -98,15 +98,19 @@ pole, calcarine sulcus). Lesion localization:
 - Optic tract / LGN / optic radiation / cortex: **contralateral homonymous** hemianopia/quadrantanopia,
   respects the **vertical meridian**; macular sparing possible in occipital lesions.
 - Migraine aura (cortical spreading depression): positive scintillating zigzag border that
-  marches at ~2–3 mm/min (~2–3°/min in field), homonymous, 20–40 min, followed by negative
-  scotoma; may cross or respect meridians depending on cortical spread.
+  crosses V1 at ~2–6 mm/min (typically ~3), homonymous; because cortical magnification is high
+  at the fovea (M ≈ 17.3/(E + 0.75) mm/deg) the field border starts slowly near fixation and
+  accelerates and widens outward, typically over ~20–30 min (ICHD-3: 5–60 min), followed by a
+  negative scotoma that recovers.
+- Chiasm lesions are heteronymous (bitemporal), not homonymous.
 
 ## 7. Optics (reduced eye + exact ray trace)
 
 Reduced eye (Emsley/Gullstrand-style clinical model):
 
 - principal plane 1.6 mm behind corneal apex; vitreous index n = 1.336; axial length 24.0 mm
-- corneal power 43.0 D + lens 16.64 D ≈ **59.6 D** total (emmetrope focuses at the retina)
+- corneal power 43.0 D + lens 16.64 D ≈ **59.6 D** total in the reduced-eye *model* (emmetrope
+  focuses at the retina); the real crystalline lens contributes ~19–21 D in situ
 - retinal-plane dioptric distance `= 1336 / (axialLength − 1.6)`; refractive error
   `≈ retinalPlane − (cornea + lens + accommodation)` (negative = myopic, positive = hyperopic)
 - axial length change of 1 mm ≈ 2.5–3 D; blur circle `≈ |defocus| × pupil × (depth/1000)`;

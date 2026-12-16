@@ -231,7 +231,9 @@ pub struct AuraDynamics {
     pub mode: AuraMode,
     pub side: Side,
     pub start_radius_deg: f64,
-    pub speed_deg_per_min: f64,
+    /// Speed of the spreading-depolarisation front across V1 in mm/min (typical ~3, range 2–6).
+    /// The field radius follows cortical magnification — see `field::aura_border_radius_deg`.
+    pub cortical_speed_mm_per_min: f64,
     pub max_radius_deg: f64,
     pub border_width_deg: f64,
     pub duration_min: Option<f64>,

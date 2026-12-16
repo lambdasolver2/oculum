@@ -69,7 +69,10 @@ use normalized radius with feather in normalized units.
 ### Aura (migraine) model
 
 - Time `t` minutes 0–40. Start near fixation on the affected hemifield; border radius
-  `r(t) = r0 + speed * t` (speed 2.5°/min, r0 ≈ 3°) capped at field edge; center of
+  `E(t) = (E0 + E2)·exp(v·t / K) − E2` (cortical speed v ≈ 3 mm/min, cortical magnification
+  M(E) = K/(E + E2) with K = 17.3 mm, E2 = 0.75°, E0 ≈ 3°) capped at the field edge, so the
+  border accelerates and (via a √-scaled band width) widens outward; the negative core is the
+  band between the front and the trailing edge E(t − 8 min); center of
   expansion slightly nasal-superior of fixation (typical aura). Affected side: homonymous
   (e.g. right visual field in both eyes = left occipital cortex).
 - Positive border: zigzag radial modulation `r_border(θ) = r(t) * (1 + 0.03·zig(θ, t))`

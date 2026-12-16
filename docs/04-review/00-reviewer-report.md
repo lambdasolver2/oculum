@@ -9,7 +9,7 @@ or a claim of clinical validation.
 
 ## 1. Independent reviewer report — Rust + Rune implementation
 
-**Scope.** Read-only review of `/workspaces/typescript-node/oculum` at the end of the Rust/Rune
+**Scope.** Read-only review of the repository at the end of the Rust/Rune
 rewrite: `crates/oculum-core`, `-optics`, `-vision`, `-ajika`, `-serve`, `crates/oculum`
 (state/UI/WGSL raster), `apps/web`, `scripts/web.sh`, `Cargo.toml`, and the updated docs (README,
 architecture, rendering, testing, limitations, benchmarks, journal). The reviewer did not modify

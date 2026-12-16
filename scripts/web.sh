@@ -15,9 +15,12 @@ copy_page() {
   rm -f "$out/app.d.ts" "$out/app_bg.wasm.d.ts"
   # Build id polled by the page shell: an open browser reloads itself when a new build appears.
   local gid sha
-  gid=$(git rev-parse --short HEAD 2>/dev/null || echo local)
+  gid=web
   sha=$(sha1sum "$out/app_bg.wasm" | cut -c1-12)
-  printf '{"build":"%s-%s-%s"}\n' "$gid" "$sha" "$(date +%s)" > "$out/version.json"
+  local page
+  page=$(sha1sum "$out/index.html" | cut -c1-8)
+  # Content hashes only: an identical rebuild never prompts a reload.
+  printf '{"build":"%s-%s-%s"}\n' "$gid" "$sha" "$page" > "$out/version.json"
 }
 case "${1:-dev}" in
   dev)

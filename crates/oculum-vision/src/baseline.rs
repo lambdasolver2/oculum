@@ -1,9 +1,15 @@
 //! Illustrative seeded lesion table for the baseline "10-year accumulation" scenario.
 //!
-//! Positions are visual-field degrees (x right, y up), not measured perimetry. Sizes are
+//! Positions are visual-field degrees (x = viewer's right, y up), not measured perimetry. Labels
+//! name the FIELD side: for OD the temporal field is +x (blind spot at +15°); for OS the temporal
+//! field is −x (blind spot at −15°), so OS "nasal" lesions sit at positive x. Sizes are
 //! calibrated so the right eye's central-30° model loss is ≈7.7% in 2026, echoing the patient's
 //! subjective estimate; the left eye is milder (right eye worse). Every lesion avoids the foveola
-//! (fixation) and the physiological blind spot.
+//! (fixation). All lesions except `od-2025` avoid the physiological blind spot; `od-2025` models
+//! the reported mid-2025 "new larger blind spot" as an enlargement centred on the right eye's
+//! physiological blind spot (rx 4.5°, ry 5.5° versus the normal 2.7° × 3.7°). Its cause is open:
+//! papilloedema during meningitis, MEWDS, AZOOR or myopic peripapillary atrophy are all candidates
+//! (discriminated by OCT RNFL/ONH, peripapillary FAF/ICGA and a measured blind spot on 24-2).
 
 use crate::types::*;
 
@@ -57,18 +63,20 @@ pub static BASELINE_OD: [Scotoma; 12] = [
     scotoma!("od-8", "2021 · nasal", -18.0, -3.0, 1.66, 1.93, 5.0, 0.88, 0.7, 2021.7, Dead),
     scotoma!("od-9", "2022 · superior paracentral", 2.0, 9.5, 1.56, 1.84, -10.0, 0.9, 0.65, 2022.9, Dead),
     scotoma!("od-10", "2023 · inferior", -7.0, -16.0, 2.3, 1.93, 18.0, 0.88, 0.75, 2023.6, Dead),
-    scotoma!("od-2025", "mid-2025 · new larger blind spot", -4.2, -4.8, 3.77, 3.22, -20.0, 0.95, 0.9, 2025.45, Ischemic, 0.12),
+    // Enlargement of the physiological blind spot itself (centred on the disc projection at
+    // +15°, −1.5°; see `field::blind_spot_for`), not a separate paracentral lesion.
+    scotoma!("od-2025", "mid-2025 · enlarged blind spot", 15.0, -1.5, 4.5, 5.5, 0.0, 0.95, 0.9, 2025.45, Ischemic, 0.12),
     scotoma!("od-2026", "2026 · new / enlarged area", 8.8, -6.8, 3.22, 2.76, 35.0, 0.94, 0.85, 2025.92, Ischemic, 0.1),
 ];
 
 pub static BASELINE_OS: [Scotoma; 7] = [
     scotoma!("os-1", "2015 · superior", -5.0, 6.0, 1.75, 1.5, 15.0, 0.88, 0.65, 2015.8, Dead),
-    scotoma!("os-2", "2017 · inferotemporal", 8.0, -7.0, 1.6, 1.85, -20.0, 0.88, 0.65, 2017.9, Dead),
-    scotoma!("os-3", "2019 · inferonasal", -12.0, -9.0, 1.85, 1.5, 20.0, 0.86, 0.7, 2019.1, Dead),
-    scotoma!("os-4", "2020 · superotemporal", 12.0, 9.0, 1.5, 1.75, 10.0, 0.88, 0.65, 2020.5, Dead),
+    scotoma!("os-2", "2017 · inferonasal", 8.0, -7.0, 1.6, 1.85, -20.0, 0.88, 0.65, 2017.9, Dead),
+    scotoma!("os-3", "2019 · inferotemporal", -12.0, -9.0, 1.85, 1.5, 20.0, 0.86, 0.7, 2019.1, Dead),
+    scotoma!("os-4", "2020 · superonasal", 12.0, 9.0, 1.5, 1.75, 10.0, 0.88, 0.65, 2020.5, Dead),
     scotoma!("os-5", "2022 · paracentral", -2.0, -3.6, 1.05, 0.95, 0.0, 0.92, 0.5, 2022.2, Dead),
     scotoma!("os-6", "2025 · superior", 5.0, 14.0, 2.4, 2.0, -12.0, 0.9, 0.75, 2025.6, Ischemic, 0.08),
-    scotoma!("os-7", "2026 · nasal", -22.0, 7.0, 2.1, 1.8, 25.0, 0.88, 0.7, 2025.96, Dead),
+    scotoma!("os-7", "2026 · temporal", -22.0, 7.0, 2.1, 1.8, 25.0, 0.88, 0.7, 2025.96, Dead),
 ];
 
 pub const BASELINE_YEAR_MIN: f64 = 2014.0;

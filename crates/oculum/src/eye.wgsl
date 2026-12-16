@@ -170,6 +170,30 @@ fn oc_muscle_axis(z: f32) -> vec2<f32> {
     return vec2<f32>(-4.3, 0.35) * smoothstep(-7.0, -27.0, z);
 }
 
+// Signed distance to the ciliary-body meridional section (convex pentagon in (rho, z), mm).
+fn oc_ciliary_sd(m: vec2<f32>) -> f32 {
+    var v = array<vec2<f32>, 5>(
+        vec2<f32>(6.55, 9.45),
+        vec2<f32>(5.05, 8.35),
+        vec2<f32>(6.30, 7.20),
+        vec2<f32>(10.20, 4.65),
+        vec2<f32>(10.55, 4.75),
+    );
+    var d = dot(m - v[0], m - v[0]);
+    var sgn = 1.0;
+    var j = 4;
+    for (var i = oc_zero(); i < 5; i = i + 1) {
+        let e = v[j] - v[i];
+        let w = m - v[i];
+        let b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+        d = min(d, dot(b, b));
+        let c = vec3<bool>((m.y >= v[i].y), (m.y < v[j].y), (e.x * w.y > e.y * w.x));
+        if (all(c) || !any(c)) { sgn = -sgn; }
+        j = i;
+    }
+    return sgn * sqrt(d);
+}
+
 // A rectus muscle as a flat strap (not a tube): a thin, ~10 mm wide tendon fan inserting on the
 // sclera behind the limbus, a belly that wraps the globe (arc of contact) and then runs straight
 // back through the orbit to the annulus of Zinn. Cross-section is a lens-shaped ribbon with thin
@@ -198,7 +222,7 @@ fn oc_rectus(p: vec3<f32>, dir: vec2<f32>, th_i: f32) -> f32 {
     // Thin tendon (~0.3 mm) -> belly ~1 mm on the globe -> ~2 mm in the mid orbit -> apex.
     let th = mix(0.16, 0.50, smoothstep(0.02, 0.12, tz)) + 0.45 * smoothstep(0.15, 0.45, tz) * (1.0 - smoothstep(0.70, 1.0, tz));
     // Fusiform outline: ~10 mm tendon fan, belly bulging a little, tapering to the annulus.
-    let hw = (mix(4.7, 4.0, smoothstep(0.0, 0.10, tz)) + 0.65 * sin(clamp((tz - 0.06) / 0.62, 0.0, 1.0) * OC_PI))
+    let hw = (mix(4.6, 3.8, smoothstep(0.0, 0.10, tz)) + 0.45 * sin(clamp((tz - 0.06) / 0.62, 0.0, 1.0) * OC_PI))
         * mix(1.0, 0.30, smoothstep(0.52, 1.0, tz));
     // Elliptical ribbon cross-section (feathered thin edges), conservatively scaled distance.
     let e = vec2<f32>(lat / hw, d2 / th);
@@ -228,24 +252,33 @@ fn oc_map(p: vec3<f32>) -> OcHit {
     }
     if (inner) {
         let cone_ok = p.z < 9.5 || p.z <= 0.873 * r - 0.255;
+        // Choroid continues forward as the ciliary-body stroma; retina and RPE end at the ora
+        // serrata (~6-7 mm behind the limbus, z ~ 4.6 mm) where the pars plana begins.
         if (cone_ok && oc_vis(16)) {
             var d = abs(r - 11.26) - 0.115;
-            if (p.z > 7.5) { d = max(d, p.z - 0.873 * r + 0.255); }
+            d = max(d, p.z - 5.0);
             d = oc_cut(d, p);
             if (d < res.d) { res = OcHit(d, 16); }
         }
         if (cone_ok && oc_vis(15)) {
             var d = abs(r - 11.11) - 0.035;
-            if (p.z > 7.5) { d = max(d, p.z - 0.873 * r + 0.255); }
+            d = max(d, p.z - 4.6);
             d = oc_cut(d, p);
             if (d < res.d) { res = OcHit(d, 15); }
         }
         if (cone_ok && oc_vis(12)) {
             var d = abs(r - 11.02) - 0.08;
-            if (p.z > 7.5) { d = max(d, p.z - 0.873 * r + 0.255); }
+            d = max(d, p.z - 4.6);
             d = oc_cut(d, p);
             if (d < res.d) { res = OcHit(d, 12); }
         }
+    }
+    if (abs(u(31u)) > 0.5 && oc_vis(1) && p.z > 9.0) {
+        // Cornea as a solid only for 3D-slicer cut faces (the transparent dome itself is the
+        // analytic refraction layer; marching steps through this shell, see oc_render).
+        let dc = length(p - vec3<f32>(0.0, 0.0, 5.03));
+        let d = max(max(abs(dc - 7.525) - 0.275, 9.6 - p.z), length(p.xy) - 6.2);
+        if (d < res.d) { res = OcHit(d, 1); }
     }
     if (oc_vis(3)) {
         let rho = length(p.xy);
@@ -339,11 +372,15 @@ fn oc_map(p: vec3<f32>) -> OcHit {
         if (dm < res.d) { res = OcHit(dm, 25); }
     }
     if (oc_vis(8)) {
+        // Ciliary body: triangular in meridional section — scleral spur in front, the pars plicata
+        // (~2 mm, ~70 radial processes pointing at the lens equator) and the thin pars plana
+        // (~4 mm) running back along the sclera to the ora serrata.
         let q = p - vec3<f32>(0.0, 0.0, ex * 2.2);
         let qr = length(q.xy);
         let ang = atan2(q.y, q.x);
-        let sec = length(vec2<f32>((qr - 5.42) / 0.50, (q.z - 8.15) / 0.66));
-        var d = (sec - 1.0) * 0.46 - 0.025 * sin(ang * 72.0);
+        var d = oc_ciliary_sd(vec2<f32>(qr, q.z));
+        let proc_ = max(sin(ang * 70.0), 0.0) * smoothstep(6.9, 7.9, q.z) * smoothstep(9.3, 8.6, q.z);
+        d -= 0.16 * proc_;
         d = oc_cut(d, p);
         if (d < res.d) { res = OcHit(d, 8); }
     }
@@ -351,8 +388,12 @@ fn oc_map(p: vec3<f32>) -> OcHit {
         let q = p - vec3<f32>(0.0, 0.0, ex * 3.2);
         let qr = length(q.xy);
         let ang = atan2(q.y, q.x);
-        let sp = oc_seg2(vec2<f32>(qr, q.z), vec2<f32>(5.38, 8.10), vec2<f32>(4.68, 6.35));
-        var d = sp - (0.035 + 0.022 * abs(sin(ang * 36.0)));
+        // Zonular fan: anterior fibres from the processes and posterior fibres from the pars
+        // plana, both inserting around the lens equator.
+        let m2 = vec2<f32>(qr, q.z);
+        let sp = min(min(oc_seg2(m2, vec2<f32>(5.25, 8.05), vec2<f32>(4.55, 6.75)), oc_seg2(m2, vec2<f32>(5.6, 7.45), vec2<f32>(4.62, 6.35))),
+                     oc_seg2(m2, vec2<f32>(6.6, 6.7), vec2<f32>(4.5, 6.0)));
+        var d = sp - (0.03 + 0.02 * abs(sin(ang * 36.0)));
         d = oc_cut(d, p);
         if (d < res.d) { res = OcHit(d, 9); }
     }
@@ -1182,8 +1223,9 @@ fn oc_fundus_finish(p: vec3<f32>, v: vec3<f32>, rc: vec3<f32>) -> vec3<f32> {
 // muscle, yellow orbital fat.
 fn oc_slice_fill(id: i32) -> vec3<f32> {
     switch (id) {
-        case 0: { return vec3<f32>(0.86, 0.92, 0.96); }
-        case 3: { return vec3<f32>(0.62, 0.78, 0.90); }
+        case 0: { return vec3<f32>(0.95, 0.93, 0.86); }
+        case 1: { return vec3<f32>(0.78, 0.88, 0.94); }
+        case 3: { return vec3<f32>(0.80, 0.80, 0.76); }
         case 5: { return vec3<f32>(0.55, 0.37, 0.24); }
         case 7: { return vec3<f32>(0.70, 0.84, 0.96); }
         case 8: { return vec3<f32>(0.93, 0.52, 0.44); }
@@ -1796,6 +1838,11 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
             break;
         }
         if (phase == 0) {
+            if (hh.d < 0.0024 + 0.0007 * t && hh.id == 1) {
+                // Transparent cornea shell (slicer only): step through it.
+                t += 0.7;
+                continue;
+            }
             if (hh.d < 0.0024 + 0.0007 * t) {
                 hit_id = hh.id;
                 hit_p = pos;
@@ -1846,6 +1893,7 @@ fn oc_render(uv: vec2<f32>, quality: f32, ray_mode: bool, draft: bool, pxs: f32)
         let cid = oc_classify(hit_id - 64, hit_p);
         let vv = -rd_m;
         var fill = oc_slice_fill(cid);
+        if (oc_style() == 0) { fill = oc_slice_real(cid, hit_p, hit_p.x, 0.0); }
         let mmpp = max(pxs * length(hit_p - ro) / max(fovs, 0.2), 1e-4);
         let ink = 1.0 - smoothstep(0.4, 1.4, abs(cap_d) / mmpp);
         let lam = max(dot(n, OC_LK), 0.0);

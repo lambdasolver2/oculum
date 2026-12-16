@@ -2,7 +2,7 @@
 //! captions and a formatted time label. All outputs are deterministic.
 
 use crate::baseline::make_baseline_model;
-use crate::field::blind_spot_for;
+use crate::field::{aura_border_radius_deg, aura_front_visibility, blind_spot_for};
 use crate::math::{clamp, smoothstep};
 use crate::scenarios::scenario_by_id;
 use crate::types::*;
@@ -149,6 +149,8 @@ fn pats_from_scotomas(
 /* Scenario-specific defect tables                                            */
 /* -------------------------------------------------------------------------- */
 
+/// Right-eye inferonasal BRAO. Inferonasal retina maps to the SUPEROTEMPORAL field (+x is temporal
+/// for OD); the wedge fans up and to the right from the blind spot (20°–78°).
 const SUSAC_OD_SECTOR: SectorDefect = SectorDefect {
     id: "susac-od-sector",
     apex: Vec2::new(15.0, -1.5),
@@ -161,16 +163,20 @@ const SUSAC_OD_SECTOR: SectorDefect = SectorDefect {
     label: Some("Superotemporal field sector (inferonasal retinal artery)"),
 };
 
+/// Left-eye superotemporal BRAO. Superotemporal retina maps to the INFERONASAL field (inverted and
+/// reversed image; for OS the nasal field is +x). The wedge therefore fans from the blind spot
+/// down and to the right (275°–358°), with its upper edge along the horizontal (raphe) line just
+/// below fixation so it never crosses into the superior field.
 const SUSAC_OS_SECTOR: SectorDefect = SectorDefect {
     id: "susac-os-sector",
     apex: Vec2::new(-15.0, -1.5),
-    start_deg: 192.0,
-    end_deg: 255.0,
+    start_deg: 275.0,
+    end_deg: 358.0,
     radius: 50.0,
     depth: 0.86,
     feather: 2.5,
     kind: Some(LesionKind::Ischemic),
-    label: Some("Inferonasal field sector (superior-temporal retinal artery)"),
+    label: Some("Inferonasal field sector (superotemporal retinal artery)"),
 };
 
 const SUSAC_OD_SPOTS: [Scotoma; 3] = [
@@ -522,6 +528,10 @@ pub fn compute_scenario_frame(
             let duration = 600.0;
             let env = vasospasm_envelope(t, duration);
             let residual = vasospasm_residual(t, duration);
+            // Field location: paracentral SUPERIOR field (+7.5°, +3°). The retinal image is
+            // inverted, so this patch lies in the INFERIOR retina just temporal to the disc
+            // (OD: between disc and fovea; OS: temporal to the fovea) — the territory of the
+            // INFEROTEMPORAL arteriole (macular branch). Field, vessel and captions must agree.
             let vaso_centre = Vec2::new(7.5, 3.0);
             let affected = eye;
             let od_base = make_baseline_model(MonocularEye::OD, year);
@@ -572,7 +582,7 @@ pub fn compute_scenario_frame(
             });
             overlays.push(OverlaySpec::VesselSpasm {
                 eye: affected,
-                vessel: VesselId::SuperiorTemporal,
+                vessel: VesselId::InferiorTemporal,
                 intensity: env,
             });
             overlays.push(OverlaySpec::Particles {
@@ -583,15 +593,15 @@ pub fn compute_scenario_frame(
                 intensity: env * 0.7,
             });
             let caption = if t < 48.0 {
-                "Onset: shimmering border and 'camera-flash' burst — a positive phenomenon as perfusion drops."
+                "Onset (hypothesis): shimmering border and 'camera-flash' burst as perfusion drops in the inferotemporal arteriole — seen in the SUPERIOR paracentral field because the retinal image is inverted."
             } else if t < 330.0 {
-                "Peak: branch artery constricts; the ischaemic patch is a negative scotoma ringed by scintillation."
+                "Peak: the inferotemporal branch arteriole constricts; the ischaemic patch of inferior retina is a negative superior-field scotoma ringed by scintillation."
             } else if t < 516.0 {
                 "Resolution: flow returns, shimmer fades; most of the scotoma clears over 5–8 minutes."
             } else if residual > 0.5 {
-                "Resolved: only a tiny permanent residual dot remains — 'rare episodes leave a permanent defect'."
+                "Resolved: only a tiny permanent residual dot remains — 'rare episodes leave a permanent defect' (would predict INL thinning on targeted OCT)."
             } else {
-                "Resolving. In reality an attack must be captured with OCT/OCT-A/FA/field to prove vasospasm."
+                "Resolving. Vasospasm is one candidate mechanism; an attack must be captured with OCT/OCT-A/FA/field to prove it."
             };
             ScenarioFrame {
                 od,
@@ -611,7 +621,7 @@ pub fn compute_scenario_frame(
                     mode: AuraMode::Tia,
                     side,
                     start_radius_deg: 0.0,
-                    speed_deg_per_min: 0.0,
+                    cortical_speed_mm_per_min: 0.0,
                     max_radius_deg: 90.0,
                     border_width_deg: 1.5,
                     duration_min: None,
@@ -621,7 +631,7 @@ pub fn compute_scenario_frame(
                     mode: AuraMode::Aura,
                     side,
                     start_radius_deg: 3.0,
-                    speed_deg_per_min: 2.5,
+                    cortical_speed_mm_per_min: 3.0,
                     max_radius_deg: 88.0,
                     border_width_deg: 1.5,
                     duration_min: Some(40.0),
@@ -636,14 +646,11 @@ pub fn compute_scenario_frame(
             os.aura = Some(dynamics);
             let wave_env = match aura_mode {
                 AuraMode::Tia => 1.0,
-                AuraMode::Aura => {
-                    smoothstep(clamp(t_min / 2.5, 0.0, 1.0))
-                        * (1.0 - smoothstep(clamp((t_min - 32.0) / 8.0, 0.0, 1.0)))
-                }
+                AuraMode::Aura => aura_front_visibility(&dynamics, t_min),
             };
             let wave_radius = match aura_mode {
                 AuraMode::Tia => 70.0,
-                AuraMode::Aura => (3.0 + 2.5 * t_min).min(88.0),
+                AuraMode::Aura => aura_border_radius_deg(&dynamics, t_min),
             };
             let overlays = vec![
                 OverlaySpec::CorticalWave {
@@ -664,15 +671,15 @@ pub fn compute_scenario_frame(
                 },
             ];
             let caption = if aura_mode == AuraMode::Tia {
-                "TIA / stroke comparator: dense homonymous hemianopia respecting the vertical meridian, NO shimmer. Sudden half-field loss is an emergency — exclude stroke.".to_string()
+                "TIA / stroke comparator: sudden, maximal-at-onset dense homonymous hemianopia respecting the vertical meridian, NO shimmer and no march. A TIA resolves (by definition, usually within an hour); a stroke persists. Sudden half-field loss is an emergency — exclude stroke.".to_string()
             } else if t_min < 3.0 {
                 "Aura onset: a positive, scintillating zig-zag border appears near fixation in one hemifield (both eyes).".to_string()
-            } else if t_min < 28.0 {
-                "Cortical spreading depression marches outward ~2.5°/min; behind the border the visual field is negative (scotoma).".to_string()
-            } else if t_min < 36.0 {
-                "The negative scotoma resolves over minutes — typical migraine aura does not leave permanent defects.".to_string()
+            } else if t_min < 18.0 {
+                "Cortical spreading depression crosses V1 at a constant ~3 mm/min; because of cortical magnification the border starts slowly near fixation and accelerates and widens toward the periphery. Behind it the field is negative (scotoma).".to_string()
+            } else if t_min < 27.0 {
+                "The front has left the field; the trailing scotoma recovers from fixation outward — typical migraine aura does not leave permanent defects.".to_string()
             } else {
-                "Resolved by the 40-minute model limit. An aura lasting >60 minutes, or a persistent dense hemianopia, is a red flag for stroke/TIA.".to_string()
+                "Resolved (~26 min in this model; ICHD-3 aura symptoms last 5–60 min). An aura lasting >60 minutes, or a persistent dense hemianopia, is a red flag for stroke/TIA.".to_string()
             };
             ScenarioFrame {
                 od,
@@ -871,79 +878,71 @@ pub fn compute_scenario_frame(
         ScenarioId::Mitochondrial => {
             let hours = t / 3600.0;
             let fatigue = clamp(0.35 + 0.5 * smoothstep(clamp((hours - 6.0) / 14.0, 0.0, 1.0)), 0.0, 1.0);
-            let central_depth = 0.42 + 0.42 * fatigue;
-            let od_central = Scotoma {
-                id: "mito-od-central",
-                center: Vec2::new(0.4, 0.3),
-                rx: 4.2,
-                ry: 4.8,
-                rotation_deg: 0.0,
-                depth: central_depth,
-                feather: 1.8,
+            // MIDD / m.3243A>G-type maculopathy: perifoveal RPE/outer-retinal atrophy gives a
+            // RING of paracentral scotoma around a spared fovea (not the cecocentral scotoma of a
+            // mitochondrial optic neuropathy such as LHON). Depth is modulated through the day to
+            // illustrate the speculative "energy reserve" idea.
+            let ring_depth = 0.38 + 0.42 * fatigue;
+            let od_ring = RingDefect {
+                id: "mito-od-perifoveal-ring",
+                center: Vec2::new(0.3, 0.2),
+                inner_radius: 2.4,
+                outer_radius: 6.2,
+                depth: ring_depth,
+                feather: 1.2,
                 kind: Some(LesionKind::Pressure),
-                label: None,
-                appear_year: None,
-                grow_year: None,
-                grow_to: None,
-                shimmer: Some(0.1 + 0.1 * fatigue),
-                shimmer_width_deg: Some(1.4),
+                label: Some("Perifoveal (MIDD-type) ring scotoma"),
             };
-            let os_central = Scotoma {
-                id: "mito-os-central",
-                center: Vec2::new(-0.3, 0.2),
-                rx: 3.8,
-                ry: 4.4,
-                rotation_deg: 0.0,
-                depth: central_depth * 0.9,
-                feather: 1.8,
+            let os_ring = RingDefect {
+                id: "mito-os-perifoveal-ring",
+                center: Vec2::new(-0.2, 0.2),
+                inner_radius: 2.6,
+                outer_radius: 5.8,
+                depth: ring_depth * 0.9,
+                feather: 1.2,
                 kind: Some(LesionKind::Pressure),
-                label: None,
-                appear_year: None,
-                grow_year: None,
-                grow_to: None,
-                shimmer: Some(0.08 + 0.08 * fatigue),
-                shimmer_width_deg: Some(1.4),
+                label: Some("Perifoveal (MIDD-type) ring scotoma"),
             };
             let mut od = FieldModel::empty("mito-OD", MonocularEye::OD, 2026.0);
-            od.scotomas = vec![od_central, MITO_OD_PARA_1, MITO_OD_PARA_2];
+            od.scotomas = vec![MITO_OD_PARA_1, MITO_OD_PARA_2];
+            od.rings = vec![od_ring];
             od.distortion = 0.1;
             let mut os = FieldModel::empty("mito-OS", MonocularEye::OS, 2026.0);
-            os.scotomas = vec![os_central, MITO_OS_PARA_1];
+            os.scotomas = vec![MITO_OS_PARA_1];
+            os.rings = vec![os_ring];
             os.distortion = 0.08;
-            let overlays = vec![
-                pat(PatSpec {
-                    eye: MonocularEye::OD,
-                    x: 0.4,
-                    y: 0.3,
-                    rx_deg: 4.2,
-                    ry_deg: 4.8,
-                    color: "#4fd1c5",
-                    intensity: 0.35 + 0.45 * fatigue,
-                    pulse: true,
-                }),
-                pat(PatSpec {
-                    eye: MonocularEye::OS,
-                    x: -0.3,
-                    y: 0.2,
-                    rx_deg: 3.8,
-                    ry_deg: 4.4,
-                    color: "#4fd1c5",
-                    intensity: 0.3 + 0.4 * fatigue,
-                    pulse: true,
-                }),
-                OverlaySpec::Particles {
-                    species: ParticleSpecies::Energy,
-                    region: ParticleRegion::Retina,
-                    count: 46,
-                    color: "#4fd1c5",
-                    intensity: 0.35 + 0.55 * fatigue,
-                },
-            ];
+            // Four small retinal patches around each fovea sketch the perifoveal ring on the fundus.
+            let mut overlays: Vec<OverlaySpec> = Vec::new();
+            for (eye, c, r, base_i) in [
+                (MonocularEye::OD, Vec2::new(0.3, 0.2), 4.3, 0.35),
+                (MonocularEye::OS, Vec2::new(-0.2, 0.2), 4.2, 0.3),
+            ] {
+                for k in 0..4 {
+                    let a = k as f64 * std::f64::consts::FRAC_PI_2 + std::f64::consts::FRAC_PI_4;
+                    overlays.push(pat(PatSpec {
+                        eye,
+                        x: c.x + r * a.cos(),
+                        y: c.y + r * a.sin(),
+                        rx_deg: 1.9,
+                        ry_deg: 1.9,
+                        color: "#4fd1c5",
+                        intensity: base_i + 0.42 * fatigue,
+                        pulse: true,
+                    }));
+                }
+            }
+            overlays.push(OverlaySpec::Particles {
+                species: ParticleSpecies::Energy,
+                region: ParticleRegion::Retina,
+                count: 46,
+                color: "#4fd1c5",
+                intensity: 0.35 + 0.55 * fatigue,
+            });
             ScenarioFrame {
                 od,
                 os,
                 overlays,
-                caption: "Speculative metabolic model: outer retina/RPE energy failure gives a bilateral central (cecocentral) scotoma that fluctuates through the day with fatigue. Focal scattered unilateral lesions are less typical; no metabolic testing exists in this case.".to_string(),
+                caption: "Speculative metabolic model: in maternally inherited diabetes and deafness (MIDD, m.3243A>G) the maculopathy is perifoveal RPE/outer-retinal atrophy, giving ring or paracentral scotomas around a spared fovea (a cecocentral scotoma would instead point to a mitochondrial optic neuropathy such as LHON). The diurnal depth change only illustrates the energy-reserve idea; no metabolic or genetic testing exists in this case.".to_string(),
                 ..base.into_frame(tier)
             }
         }

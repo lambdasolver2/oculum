@@ -530,6 +530,43 @@ mod tests {
     }
 
     #[test]
+    fn expert_review_corrections_are_encoded() {
+        // Crescendo TMVL: "several times a day" must raise embolic amaurosis fugax, not only spasm.
+        let q = case_question("q-frequency").unwrap();
+        let several = q.answers.iter().find(|a| a.label.starts_with("Several times")).unwrap();
+        assert!(several.shifts.iter().any(|&(c, w)| c == "amaurosis-fugax" && w > 0));
+        // Eyes closed only excludes optics: neutral for retinal and cortical mechanisms.
+        let q = case_question("q-eyes-closed").unwrap();
+        assert!(q.why_it_matters.contains("Negative phenomena"));
+        let yes = &q.answers[0];
+        for id in ["migraine-aura-typical", "retinal-vasospasm"] {
+            assert!(yes.shifts.iter().all(|&(c, w)| c != id || w == 0), "{id} must be 0");
+        }
+        // VZV vasculopathy exists and outranks acute retinal necrosis in the case analysis.
+        assert!(condition("vzv-vasculopathy").is_some());
+        let rank_of = |id: &str| PATIENT_CASE_ANALYSIS.ranked.iter().find(|r| r.condition_id == id).map(|r| r.rank);
+        assert!(rank_of("vzv-vasculopathy").unwrap() < rank_of("acute-retinal-necrosis").unwrap());
+        for id in ["antiphospholipid-syndrome", "melas", "carotid-low-flow", "big-blind-spot-syndrome"] {
+            assert!(rank_of(id).is_some(), "{id} should be discussed in the analysis");
+        }
+        // First next step is the urgent TMVL / stroke-equivalent work-up, independent of ranking.
+        let first = PATIENT_CASE_ANALYSIS.next_steps[0];
+        for needle in ["arch-to-vertex", "dissection", "rhythm", "bubble", "lupus anticoagulant", "anti-β2GPI", "12 weeks", "homocysteine", "syphilis"] {
+            assert!(first.contains(needle), "first next step lacks {needle}");
+        }
+        // Canonical half-field fact.
+        assert!(PATIENT_CASE_ANALYSIS.key_facts.iter().any(|f| f.contains("duration and degree of recovery are unknown")));
+        assert!(!include_str!("library/analysis.rs").contains("Full recovery is implied"));
+        // A normal photostress result must not point to optic neuritis.
+        let ps = home_test("photostress-recovery").unwrap();
+        assert!(ps.interpretation[0].points_to.is_empty());
+        // Monocular cover-test result includes optic-nerve causes.
+        let cover = home_test("cover-each-eye").unwrap();
+        assert!(cover.interpretation[0].points_to.contains(&"optic-neuritis"));
+        assert!(cover.interpretation[0].points_to.contains(&"papilloedema-iih"));
+    }
+
+    #[test]
     fn privacy_no_personal_name_in_library_sources() {
         // Build the needle at runtime so this test file does not itself contain it.
         let needle: String = ['V', 'i', 'c', 't', 'o', 'r'].iter().collect();

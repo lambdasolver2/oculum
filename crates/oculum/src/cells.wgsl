@@ -77,14 +77,25 @@ fn c_alive(kind: i32, h: f32, a: f32) -> f32 {
     if (st == 7 && kind == 4) { p = smoothstep(0.70, 1.0, s) * smoothstep(0.35, 0.7, c_drusen_lift(a) / 11.0); }
     if (st == 8 && (kind == 3 || kind == 2)) { p = smoothstep(0.6, 1.0, s) * 0.35; }
     if (st == 9 && kind == 3) { p = smoothstep(0.15, 1.0, s) * 0.95; }
+    // PAMM: deep capillary plexus ischaemia -> middle retina (bipolar, horizontal) dies.
+    if (st == 10 && (kind == 2 || kind == 5)) { p = smoothstep(0.30, 1.0, s) * 0.9; }
+    // AZOOR / MEWDS-type outer retinitis: photoreceptors in an expanding zone; RPE spared early.
+    if (st == 11 && kind <= 1) { p = smoothstep(0.55, 1.0, s) * smoothstep(-12.0 - 40.0 * s, -4.0 - 40.0 * s, a) * 0.95; }
+    // Cancer-associated retinopathy (anti-recoverin): diffuse photoreceptor apoptosis.
+    if (st == 12 && kind <= 1) { p = smoothstep(0.30, 1.0, s) * 0.8; }
     // Dying cells shrink (apoptotic condensation) before they disappear.
     return 1.0 - smoothstep(-0.15, 0.08, p - h);
 }
 
 // Outer-segment length factor (shortening precedes photoreceptor death).
-fn c_os_len(cone: bool) -> f32 {
+fn c_os_len(cone: bool, a: f32) -> f32 {
     let st = c_stress();
     let s = c_sev();
+    if (st == 11) {
+        // Ellipsoid-zone / outer-segment loss in the affected zone first (OCT: EZ disruption).
+        return 1.0 - 0.85 * smoothstep(0.1, 0.6, s) * smoothstep(-12.0 - 40.0 * s, -4.0 - 40.0 * s, a);
+    }
+    if (st == 12) { return 1.0 - 0.6 * smoothstep(0.2, 0.9, s); }
     if (st == 5) { return 1.0 - 0.75 * s; }
     if (st == 3) { return 1.0 - 0.45 * smoothstep(0.3, 1.0, s); }
     if (st == 1) { return 1.0 - 0.6 * smoothstep(0.15, 0.8, s); }
@@ -108,7 +119,9 @@ fn c_po2(q: vec3<f32>) -> f32 {
     var caps = 1.0;
     if (st == 2) { caps = 1.0 - 0.95 * s; }
     if (st == 8) { caps = 1.0 - 0.55 * s; }
-    let inner = 24.0 * caps * (exp(-pow((d - 118.0) / 20.0, 2.0)) + exp(-pow((d - 165.0) / 20.0, 2.0)) + exp(-pow((d - 214.0) / 18.0, 2.0)));
+    var deep = 1.0;
+    if (st == 10) { deep = 1.0 - 0.95 * s; }
+    let inner = 24.0 * caps * (deep * exp(-pow((d - 118.0) / 20.0, 2.0)) + exp(-pow((d - 165.0) / 20.0, 2.0)) + exp(-pow((d - 214.0) / 18.0, 2.0)));
     return clamp(max(outer, inner) + 2.0 * caps, 0.0, 80.0);
 }
 
@@ -201,7 +214,7 @@ fn c_map(qin: vec3<f32>) -> CHit {
         let alive = c_alive(select(0, 1, cone), h, q.x);
         if (alive > 0.04) {
             let k = 0.35 + 0.65 * alive;
-            let osl = c_os_len(cone);
+            let osl = c_os_len(cone, q.x);
             var dpr = 1.0e5;
             var idp = 6;
             if (!cone) {
@@ -329,7 +342,10 @@ fn c_map(qin: vec3<f32>) -> CHit {
             var rbc = 2.1;
             if (st == 2) { flow = 18.0 * (1.0 - s); rbc = 2.1 * (1.0 - 0.85 * s); }
             let shifted = vec3<f32>(q.x, id_, q.z);
-            res = c_vessel_z(shifted, select(-45.0, 35.0, q.x > -5.0) + select(0.0, -40.0, q.x > -5.0 && q.x < 15.0), 118.0, 2.6, 0.45, flow, vec3<f32>(rbc, 0.9, 3.4), res, 17);
+            var dflow = flow;
+            var drbc = rbc;
+            if (st == 10) { dflow = flow * (1.0 - s); drbc = rbc * (1.0 - 0.85 * s); }
+            res = c_vessel_z(shifted, select(-45.0, 35.0, q.x > -5.0) + select(0.0, -40.0, q.x > -5.0 && q.x < 15.0), 118.0, 2.6, 0.45, dflow, vec3<f32>(drbc, 0.9, 3.4), res, 17);
             res = c_vessel_z(shifted, select(-25.0, 15.0, q.x > -5.0) + select(0.0, 40.0, q.x > 35.0), 165.0, 2.6, 0.45, flow, vec3<f32>(rbc, 0.9, 3.4), res, 17);
             var sup_a = select(-35.0, 5.0, q.x > -15.0);
             sup_a = select(sup_a, 45.0, q.x > 25.0);
@@ -664,9 +680,12 @@ fn c_render(uv: vec2<f32>, pxs: f32) -> vec3<f32> {
     // Background: dark stage with a light beam arriving from the vitreous side (left).
     var bg = mix(vec3<f32>(0.05, 0.07, 0.10), vec3<f32>(0.10, 0.13, 0.18), q2.y * 0.5 + 0.5);
     // Bounding box of the tissue block (world): x in [-155, 160], y in [-64, 64], z in [-16, 1].
-    let bmin = vec3<f32>(-158.0, -64.0, -16.0);
+    // Detachment lifts the neural retina by c_gap() µm toward the vitreous (world -X).
+    let bmin = vec3<f32>(-158.0 - c_gap(), -64.0, -16.0);
     let bmax = vec3<f32>(162.0, 64.0, 1.5);
-    let inv = 1.0 / rd;
+    // Guard against division by zero for axis-aligned rays (WGSL does not guarantee inf).
+    let rds = select(rd, sign(rd) * 1e-6 + select(vec3<f32>(0.0), vec3<f32>(1e-6), rd == vec3<f32>(0.0)), abs(rd) < vec3<f32>(1e-6));
+    let inv = 1.0 / rds;
     let t0 = (bmin - ro) * inv;
     let t1 = (bmax - ro) * inv;
     let tmin = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));

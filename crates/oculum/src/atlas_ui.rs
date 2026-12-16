@@ -5,7 +5,7 @@ use oculum_core::{STRUCTURES, SYSTEMS, SystemId, structure};
 use oculum_vision::SCENARIOS;
 use rune::{
     Color, Cx, Drag, El, LineCap, MagnifyEvent, Phase, ScrollSpec, ShaderSpec, ShaderStatus, Shape,
-    TextStyle, Tx, WheelEvent, canvas, col, el, row, text_input,
+    Tx, WheelEvent, canvas, col, el, row, text_input,
 };
 
 use crate::eye_shader::{camera_cfg_for, eye_shader, pick_structure, project_point, section_anchor, section_color, view_anchor};
@@ -325,17 +325,36 @@ fn guided_list(s: &AppState) -> El {
     col().w_full().gap(4.0).child(block_title("WHAT GOES WRONG? · CLICK TO WATCH IT HAPPEN")).child(list)
 }
 
+thread_local! {
+    /// (scenario id, time bits, aura mode, eye) -> caption, so the frame model is not recomputed
+    /// on every view rebuild (drags, hovers).
+    static CAPTION_CACHE: std::cell::RefCell<(u64, String)> = const { std::cell::RefCell::new((u64::MAX, String::new())) };
+}
+
+fn guided_caption(s: &AppState) -> String {
+    let key = (s.scenario_id as u64) << 56 ^ s.scenario_t.to_bits() ^ ((s.aura_mode as u64) << 48) ^ ((s.scenario_eye as u64) << 40);
+    if let Some(c) = CAPTION_CACHE.with(|c| {
+        let c = c.borrow();
+        (c.0 == key).then(|| c.1.clone())
+    }) {
+        return c;
+    }
+    let frame = oculum_vision::frame_for_scenario(
+        s.scenario_id,
+        s.scenario_t,
+        &oculum_vision::ScenarioFrameOptions { aura_mode: s.aura_mode, side: s.aura_side, eye: Some(s.scenario_eye) },
+    );
+    CAPTION_CACHE.with(|c| *c.borrow_mut() = (key, frame.caption.clone()));
+    frame.caption
+}
+
 /// Guided progression bar for the eye view (mirrors the Cells view): scenario, narration of the
 /// current moment, Play / Pause / Replay and the episode timeline. "Adjust" swaps in the
 /// anatomy sliders.
 fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
     let sc = *s.scenario();
     let inner = (center_w - 16.0 - 2.0).max(160.0);
-    let frame = oculum_vision::frame_for_scenario(
-        s.scenario_id,
-        s.scenario_t,
-        &oculum_vision::ScenarioFrameOptions { aura_mode: s.aura_mode, side: s.aura_side, eye: Some(s.scenario_eye) },
-    );
+    let caption = guided_caption(s);
     let at_end = s.scenario_t >= sc.time.max - 1e-6;
     let playable = sc.time.play_speed > 0.0;
     let play = stage_btn(
@@ -369,7 +388,7 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
                 .child(play)
                 .child(adjust),
         )
-        .child(txt(if frame.caption.is_empty() { sc.summary.to_string() } else { frame.caption.clone() }, 10.0, 600.0, ACCENT_INK).w_full().wrap());
+        .child(txt(if caption.is_empty() { sc.summary.to_string() } else { caption }, 10.0, 600.0, ACCENT_INK).w_full().wrap());
     if playable {
         let (lo, hi) = (sc.time.min as f32, sc.time.max as f32);
         c = c.child(slider(
@@ -766,7 +785,7 @@ pub(crate) fn style_switch(s: &AppState) -> El {
 
 /// Segmented 2D / 3D switch (first control in the camera bar).
 pub(crate) fn dim_switch(s: &AppState) -> El {
-    let two_d = s.camera == CameraPreset::Section;
+    let two_d = if s.micro { s.cell_2d } else { s.camera == CameraPreset::Section };
     let seg = |label: &'static str, active: bool, to_2d: bool| -> El {
         el()
             .role("button")
@@ -1216,6 +1235,18 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
                 continue;
             }
         }
+        // Internal structures are only labelled when something actually reveals them (cutaway,
+        // explode, slicer cut face, hidden sclera) — otherwise their leader would land on the
+        // outside of the globe.
+        let deep = matches!(
+            st.id,
+            "ciliary-body" | "zonules" | "vitreous" | "retina" | "macula" | "fovea" | "rpe" | "choroid" | "optic-disc"
+                | "retinal-arteries" | "retinal-veins" | "aqueous" | "anterior-chamber"
+        );
+        let revealed = s.cutaway > 0.1 || s.explode > 0.1 || !s.structure_visible("sclera") || s.isolate_active();
+        if deep && !section && !fundus && !pathway_view && cap_anchor.is_none() && !revealed && !always {
+            continue;
+        }
         if !pathway_view && !section && !fundus && cap_anchor.is_none() {
             let l = (anchor[0] * anchor[0] + anchor[1] * anchor[1] + anchor[2] * anchor[2]).sqrt().max(1e-3);
             let facing = (anchor[0] * cam_dir[0] + anchor[1] * cam_dir[1] + anchor[2] * cam_dir[2]) / l;
@@ -1605,17 +1636,22 @@ thread_local! {
 }
 
 /// Signature of everything that changes the 3D image except time (clicks, toggles, presets).
+/// Hover is excluded (a hover highlight should not drop the frame to the lite draft), and values
+/// are hashed directly (no per-frame string formatting).
 pub(crate) fn scene_sig(s: &AppState, aspect: f32) -> u64 {
     use std::hash::{Hash, Hasher};
-    let key = format!(
-        "{:?}|{:.3}|{:.4}|{:.4}|{:.4}|{:.3}|{:.3}|{:.3}|{:.3}|{:.3}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:.3}|{}|{:?}|{}|{}|{}|{}|{:?}|{:.3}|{}|{}|{:?}|{:.3}|{}|{:?}|{:?}|{}",
-        s.camera, aspect, s.orbit_yaw, s.orbit_pitch, s.zoom, s.cutaway, s.explode, s.light, s.accommodation, s.flow,
-        s.selected, s.hovered, s.system_visible, s.hidden, s.isolate, s.scenario_id, 0.0, s.ray_tracing,
-        s.quality, s.style.code(), s.engraving_2d, s.slicer_3d, s.slicer_flip, s.slice_plane, s.slice_offset, s.micro,
-        s.cell_stress, s.cell_selected, s.cell_sev, s.cell_o2, s.cell_hovered, s.scenario_eye, s.labels || s.cell_histo
-    );
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    key.hash(&mut h);
+    for v in [
+        aspect, s.orbit_yaw, s.orbit_pitch, s.zoom, s.cutaway, s.explode, s.light, s.accommodation, s.flow,
+        s.slice_offset, s.cell_sev, s.pan[0], s.pan[1], s.style.code(),
+    ] {
+        v.to_bits().hash(&mut h);
+    }
+    (s.camera as u8, s.slice_plane as u8, s.quality as u8, s.scenario_id as u8).hash(&mut h);
+    (s.ray_tracing, s.slicer_3d, s.slicer_flip, s.micro, s.cell_o2, s.cell_histo, s.cell_2d, s.labels, s.isolate).hash(&mut h);
+    (s.cell_stress, s.cell_selected, s.selected, s.scenario_eye as u8).hash(&mut h);
+    s.system_visible.hash(&mut h);
+    s.hidden.hash(&mut h);
     h.finish()
 }
 

@@ -184,7 +184,7 @@ fn ddx_left(s: &AppState, m: &Metrics) -> El {
                 .child(block_title("THREE THREADS IN THIS PATIENT"))
                 .child(para("1 · Daily 5–10 min monocular shimmer (episodic, one eye, positive).", 9.0, PANEL_TEXT))
                 .child(para("2 · Ten years of fixed monocular 'dead pixels', worse in the right eye (stepwise, persistent).", 9.0, PANEL_TEXT))
-                .child(para("3 · 10 Oct 2026: sudden persistent homonymous hemianopia (both eyes, same side, negative).", 9.0, PANEL_TEXT))
+                .child(para("3 · Woke with a homonymous half-field loss (both eyes, same side, negative); duration and recovery unknown; hospital records unavailable.", 9.0, PANEL_TEXT))
                 .child(note("No single simple diagnosis explains all three; the tree shows why several mechanisms stay on the list.", GOLD)),
         )
         .child(
@@ -367,7 +367,7 @@ fn ddx_stage(s: &AppState, m: &Metrics) -> El {
         Some(badge(
             match lane {
                 Some(0) => "lane A · episodic monocular",
-                Some(1) => "lane B · persistent monocular",
+                Some(1) => "lane B · fixed monocular",
                 Some(2) => "lane C · homonymous",
                 _ => "choose eye pattern",
             },

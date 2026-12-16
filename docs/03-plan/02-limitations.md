@@ -49,8 +49,8 @@
   full brain) are simplified or omitted to keep scope focused on the case.
 - Blood language: compiler/WASM toolchain was not publicly available on 2026-12-15; the app
   is TypeScript. A future Blood kernel can be swapped in behind the pure field interface.
-- The app does not diagnose or store personal health data; everything runs client-side and
-  offline after load.
+- The app does not diagnose or store personal health data; everything runs client-side. After
+  load it only polls the same-origin `version.json` to offer an update banner.
 
 ## What would make it patient-specific
 

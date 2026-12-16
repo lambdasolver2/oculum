@@ -56,7 +56,7 @@ fn phase_text(mech: usize, t: f32) -> (&'static str, &'static str) {
             } else if t < 0.7 {
                 ("2 · Ischaemic cortex cannot respond", "Neurons in the affected V1 territory fail, producing negative field loss in the opposite hemifield of BOTH eyes — no positive shimmer, no zig-zag border.")
             } else {
-                ("3 · Persistent homonymous hemianopia", "Without reperfusion the loss persists. Sudden dense half-vision loss is a stroke emergency until excluded; it is not 'just another aura'.")
+                ("3 · Homonymous hemianopia — transient (TIA) or lasting (stroke)", "A TIA resolves by definition; without reperfusion the loss persists (infarct). Sudden dense half-vision loss is a stroke emergency until excluded — it is not 'just another aura'.")
             }
         }
     }
@@ -301,7 +301,7 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
     let view_mode_label = match info.id {
         "vasospasm" | "vitreoretinal" => "MONOCULAR · OD WORSE",
         "cortical-csd" => "HOMONYMOUS · RIGHT FIELD",
-        _ => "HOMONYMOUS · PERSISTENT LOSS",
+        _ => "HOMONYMOUS · NEGATIVE LOSS",
     };
     let view_card = section_card(
         "WHAT THE PATIENT SEES · VISUAL-FIELD PERCEPTION",
@@ -489,7 +489,7 @@ fn flashes_right(s: &AppState, m: &Metrics) -> El {
             s.set_mode(Mode::Decision);
         }))
         .child(note(
-            "The pathway list runs from the generator of the abnormal signal to the visual cortex. Monocular phenomena stay on one side of the chiasm; homonymous phenomena arise at or behind the chiasm.",
+            "The pathway list runs from the generator of the abnormal signal to the visual cortex. Monocular phenomena arise in front of the chiasm (retina / optic nerve); homonymous phenomena arise behind it (optic tract, radiations, cortex). Chiasmal lesions give heteronymous (usually bitemporal) defects.",
             MUTED,
         ));
     let body = col()

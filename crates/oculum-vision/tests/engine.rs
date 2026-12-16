@@ -39,8 +39,18 @@ fn baseline_tables_and_calibration() {
     for s in BASELINE_OD.iter().chain(BASELINE_OS.iter()) {
         let blind = blind_spot_for(if s.id.starts_with("od") { MonocularEye::OD } else { MonocularEye::OS });
         assert!(s.center.x.hypot(s.center.y) > 3.0);
-        assert!((s.center.x - blind.x).hypot(s.center.y - blind.y) > 6.0);
+        if s.id == "od-2025" {
+            // The mid-2025 event is an enlargement of the right eye's physiological blind spot.
+            assert!((s.center.x - blind.x).hypot(s.center.y - blind.y) < 0.5);
+            assert!(s.rx > BLIND_SPOT_RX && s.ry > BLIND_SPOT_RY);
+        } else {
+            assert!((s.center.x - blind.x).hypot(s.center.y - blind.y) > 6.0);
+        }
     }
+    // Enlarged blind spot in 2026 but not in 2024: a point just outside the normal blind spot.
+    let edge = (15.0 + BLIND_SPOT_RX + 1.2, -1.5);
+    assert!(evaluate_field(&make_baseline_model(MonocularEye::OD, 2024.0), edge.0, edge.1, 0.0).transmission > 0.9);
+    assert!(evaluate_field(&make_baseline_model(MonocularEye::OD, 2026.0), edge.0, edge.1, 0.0).transmission < 0.2);
     assert!(evaluate_field(&make_baseline_model(MonocularEye::OD, 2026.0), 0.0, 0.0, 0.0).transmission > 0.9);
 }
 
@@ -96,7 +106,7 @@ fn aura_is_homonymous_grows_and_resolves_tia_persists() {
             mode,
             side: Side::Right,
             start_radius_deg: 3.0,
-            speed_deg_per_min: 2.5,
+            cortical_speed_mm_per_min: 3.0,
             max_radius_deg: 88.0,
             border_width_deg: 1.5,
             duration_min: Some(40.0),
@@ -105,7 +115,23 @@ fn aura_is_homonymous_grows_and_resolves_tia_persists() {
         m
     };
     let m = mk(MonocularEye::OD, AuraMode::Aura);
-    let t = 15.0 * 60.0;
+    let dynamics = m.aura.unwrap();
+
+    // Cortical magnification: constant cortical speed → accelerating field border.
+    let r = |t_min: f64| aura_border_radius_deg(&dynamics, t_min);
+    assert!((r(0.0) - 3.0).abs() < 1e-9);
+    let k = 3.0 / CORTICAL_MAGNIFICATION_K_MM;
+    let expected10 = (3.0 + CORTICAL_MAGNIFICATION_E2_DEG) * (k * 10.0).exp() - CORTICAL_MAGNIFICATION_E2_DEG;
+    assert!((r(10.0) - expected10).abs() < 1e-9);
+    let early_speed = r(2.0) - r(0.0);
+    let late_speed = r(12.0) - r(10.0);
+    assert!(late_speed > 4.0 * early_speed, "border should accelerate: {early_speed} vs {late_speed}");
+    assert!((r(60.0) - 88.0).abs() < 1e-9, "capped at max radius");
+    assert!(aura_trailing_radius_deg(&dynamics, 5.0).is_none());
+    let trail12 = aura_trailing_radius_deg(&dynamics, 12.0).unwrap();
+    assert!((trail12 - r(12.0 - AURA_RECOVERY_LAG_MIN)).abs() < 1e-9 && trail12 > 5.0);
+
+    let t = 10.0 * 60.0;
     for eye in [MonocularEye::OD, MonocularEye::OS] {
         let mm = mk(eye, AuraMode::Aura);
         assert!(evaluate_field(&mm, 12.0, 0.0, t).transmission < 0.5);
@@ -113,15 +139,26 @@ fn aura_is_homonymous_grows_and_resolves_tia_persists() {
         assert!(evaluate_field(&mm, -12.0, 0.0, t).glow < 1e-6);
     }
     let t5 = 5.0 * 60.0;
+    let t10 = 10.0 * 60.0;
+    let t12 = 12.0 * 60.0;
     let t20 = 20.0 * 60.0;
-    let border = evaluate_field(&m, 54.9, 0.0, t20);
-    assert!(border.glow > 0.2, "border glow={}", border.glow);
-    assert!(evaluate_field(&m, 1.0, 0.0, t20).transmission < 0.4);
+    // The scintillating border sits near E(12 min) (allowing for the zig-zag modulation).
+    let r12 = r(12.0);
+    let border_glow = (0..=40)
+        .map(|i| evaluate_field(&m, r12 - 2.0 + 0.1 * f64::from(i), 0.0, t12).glow)
+        .fold(0.0_f64, f64::max);
+    assert!(border_glow > 0.2, "border glow={border_glow}");
+    // Negative scotoma behind the front early on, recovering from fixation outward later.
+    assert!(evaluate_field(&m, 1.0, 0.0, t5).transmission < 0.4);
+    assert!(evaluate_field(&m, 1.0, 0.0, t20).transmission > 0.9);
+    assert!(evaluate_field(&m, 60.0, 0.0, t20).transmission < 0.4);
     assert!(evaluate_field(&m, 25.0, 0.0, t5).transmission > 0.9);
     let resolved = evaluate_field(&m, 12.0, 0.0, 45.0 * 60.0);
     assert!(resolved.transmission > 0.95);
     assert!(resolved.glow < 0.05);
-    assert!(field_metrics(&m, t20).central30_loss_pct > field_metrics(&m, t5).central30_loss_pct);
+    assert!(field_metrics(&m, t10).central30_loss_pct > field_metrics(&m, t5).central30_loss_pct);
+    // Front has left the field by ~20 min, so no scintillation remains.
+    assert!(aura_front_visibility(&dynamics, 30.0) < 0.05);
 
     for eye in [MonocularEye::OD, MonocularEye::OS] {
         let tia = mk(eye, AuraMode::Tia);
@@ -184,6 +221,49 @@ fn scenario_frames_behave() {
     assert!(mA.peak_glow > mT.peak_glow + 0.2);
     assert!(mT.central30_loss_pct > mA.central30_loss_pct);
     assert!(tia_f.overlays.iter().any(|o| matches!(o, OverlaySpec::CorticalWave { mode: AuraMode::Tia, .. })));
+}
+
+#[test]
+fn field_locations_match_vessels_and_labels() {
+    // Vasospasm: superior paracentral field patch ↔ inferior retina ↔ inferotemporal arteriole.
+    let vaso = scenario_by_id(ScenarioId::Vasospasm);
+    let peak = compute_scenario_frame(ScenarioId::Vasospasm, 180.0, &vaso.time, &ScenarioFrameOptions::default());
+    let v = peak.od.vasospasm.unwrap();
+    assert!(v.center.y > 0.0, "patch must be in the superior field");
+    assert!(peak.overlays.iter().any(|o| matches!(o, OverlaySpec::VesselSpasm { vessel: VesselId::InferiorTemporal, .. })));
+    assert!(!peak.overlays.iter().any(|o| matches!(o, OverlaySpec::VesselSpasm { vessel: VesselId::SuperiorTemporal, .. })));
+
+    // Susac OS: superotemporal artery ↔ inferonasal field (OS nasal = +x), below the raphe.
+    let susac = scenario_by_id(ScenarioId::Susac);
+    let f = compute_scenario_frame(ScenarioId::Susac, 0.0, &susac.time, &ScenarioFrameOptions::default());
+    let mut os = f.os.clone();
+    os.scotomas.clear();
+    os.haze = 0.0;
+    os.include_blind_spot = false;
+    assert!(evaluate_field(&os, 15.0, -20.0, 0.0).transmission < 0.3, "inferonasal OS field should be lost");
+    assert!(evaluate_field(&os, -30.0, -20.0, 0.0).transmission > 0.95, "inferotemporal OS field spared");
+    assert!(evaluate_field(&os, 15.0, 10.0, 0.0).transmission > 0.95, "superior OS field spared (raphe)");
+    assert!(f.os.sectors[0].label.unwrap().contains("Inferonasal field"));
+    assert!(f.overlays.iter().any(|o| matches!(o, OverlaySpec::VesselOcclusion { eye: MonocularEye::OS, vessel: VesselId::SuperiorTemporal, .. })));
+
+    // Baseline labels name the FIELD side: OS temporal is −x, nasal is +x.
+    for s in BASELINE_OS.iter().chain(BASELINE_OD.iter()) {
+        let label = s.label.unwrap();
+        let od = s.id.starts_with("od");
+        let temporal_x = if od { s.center.x > 0.0 } else { s.center.x < 0.0 };
+        if label.contains("temporal") {
+            assert!(temporal_x, "{} labelled temporal at x={}", s.id, s.center.x);
+        }
+        if label.contains("nasal") {
+            assert!(!temporal_x, "{} labelled nasal at x={}", s.id, s.center.x);
+        }
+    }
+
+    // Mitochondrial (MIDD) model is a perifoveal ring sparing fixation, not a cecocentral scotoma.
+    let mito = scenario_by_id(ScenarioId::Mitochondrial);
+    let m = compute_scenario_frame(ScenarioId::Mitochondrial, mito.time.default_t, &mito.time, &ScenarioFrameOptions::default());
+    assert!(!m.od.rings.is_empty());
+    assert!(evaluate_field(&m.od, 0.3, 0.2, 0.0).transmission > evaluate_field(&m.od, 4.5, 0.2, 0.0).transmission);
 }
 
 #[test]

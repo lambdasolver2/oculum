@@ -351,7 +351,17 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         .fill(STAGE)
         .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             let raw = if ev.dy.abs() > 0.01 { ev.dy } else { ev.dx };
-            let amount = if let Some(t) = ev.ticks { t * 0.16 } else if ev.precise { raw * 0.0012 } else { raw.signum() * 0.16 };
+            if raw.abs() < 0.001 && ev.ticks.is_none() {
+                return false;
+            }
+            // Same handling as the eye stage: notched wheel ~16% per line, trackpad deltas smooth.
+            let amount = if let Some(t) = ev.ticks {
+                if t.abs() > 1e-4 { t * 0.16 } else if ev.precise { raw * 0.0012 } else { raw.signum() * 0.16 }
+            } else if ev.precise {
+                raw * 0.0012
+            } else {
+                raw.signum() * 0.16
+            };
             if amount.abs() < 1e-5 {
                 return false;
             }
@@ -434,7 +444,9 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             .child(scale_switch(s))
             .child(el().size(1.0, 13.0).fill(BORDER))
             .child(txt(
-                if two_d(s) {
+                if m.center_w < 640.0 {
+                    if two_d(s) { "2D" } else { "3D · drag to orbit" }
+                } else if two_d(s) {
                     if s.cell_histo { "H&E histology section · light enters from the left" } else { "Cell illustration · light enters from the left (vitreous)" }
                 } else {
                     "Cellular retina · 3D · drag to orbit · right-drag to pan"
@@ -444,36 +456,43 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 PANEL_TEXT,
             )),
     );
-    let view = flat_bar(
-        row()
-            .gap(3.0)
-            .center_y()
-            .child(stage_btn("Labels", s.labels, |s: &mut AppState| s.toggle_labels()))
-            .child(stage_btn("O₂ / ROS map", s.cell_o2, |s: &mut AppState| s.cell_o2 = !s.cell_o2))
-            .child(stage_btn("Illustration", two_d(s) && !s.cell_histo, |s: &mut AppState| {
-                s.cell_histo = false;
-                if !two_d(s) {
-                    s.set_dimension_2d(true);
-                }
-            }))
-            .child(stage_btn("H&E histology", two_d(s) && s.cell_histo, |s: &mut AppState| {
-                s.cell_histo = true;
-                if !two_d(s) {
-                    s.set_dimension_2d(true);
-                }
-            }))
-            .child(el().size(1.0, 13.0).fill(BORDER))
-            .child(stage_btn("−", false, |s: &mut AppState| s.zoom = (s.zoom / 1.2).clamp(0.45, 4.0)))
-            .child(txt(format!("{:.0}%", s.zoom * 100.0), 8.8, 650.0, PANEL_TEXT).w(34.0).align(rune::Align::Center))
-            .child(stage_btn("+", false, |s: &mut AppState| s.zoom = (s.zoom * 1.2).clamp(0.45, 4.0)))
-            .child(stage_btn("Fit", false, |s: &mut AppState| {
-                s.zoom = 1.0;
-                s.pan = [0.0, 0.0];
-                s.orbit_yaw = 0.0;
-                s.orbit_pitch = 0.0;
-            }))
-            .child(stage_btn("Pan", s.pan_mode, |s: &mut AppState| s.pan_mode = !s.pan_mode)),
-    );
+    let narrow = m.center_w < 640.0;
+    let tools = row()
+        .gap(3.0)
+        .center_y()
+        .child(stage_btn("Labels", s.labels, |s: &mut AppState| s.toggle_labels()))
+        .child(stage_btn("O₂ / ROS map", s.cell_o2, |s: &mut AppState| s.cell_o2 = !s.cell_o2))
+        .child(stage_btn("Illustration", two_d(s) && !s.cell_histo, |s: &mut AppState| {
+            s.cell_histo = false;
+            if !two_d(s) {
+                s.set_dimension_2d(true);
+            }
+        }))
+        .child(stage_btn("H&E histology", two_d(s) && s.cell_histo, |s: &mut AppState| {
+            s.cell_histo = true;
+            if !two_d(s) {
+                s.set_dimension_2d(true);
+            }
+        }));
+    let zoom = row()
+        .gap(3.0)
+        .center_y()
+        .child(stage_btn("−", false, |s: &mut AppState| s.zoom = (s.zoom / 1.2).clamp(0.45, 4.0)))
+        .child(txt(format!("{:.0}%", s.zoom * 100.0), 8.8, 650.0, PANEL_TEXT).w(38.0).align(rune::Align::Center))
+        .child(stage_btn("+", false, |s: &mut AppState| s.zoom = (s.zoom * 1.2).clamp(0.45, 4.0)))
+        .child(stage_btn("Fit", false, |s: &mut AppState| {
+            s.zoom = 1.0;
+            s.pan = [0.0, 0.0];
+            s.orbit_yaw = 0.0;
+            s.orbit_pitch = 0.0;
+        }))
+        .child(stage_btn("Pan", s.pan_mode, |s: &mut AppState| s.pan_mode = !s.pan_mode));
+    // Narrow stages: two rows so nothing overflows the centre column.
+    let view = if narrow {
+        flat_bar(col().gap(3.0).child(tools).child(zoom))
+    } else {
+        flat_bar(row().gap(3.0).center_y().child(tools).child(el().size(1.0, 13.0).fill(BORDER)).child(zoom))
+    };
     let bar_h = 92.0;
     let bar_y = (m.main_h - 10.0 - bar_h).max(120.0);
     host = host
@@ -490,7 +509,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         }
         host = host.child(
             col()
-                .absolute(m.center_x + 10.0, bar_y - 40.0)
+                .absolute(m.center_x + m.center_w * 0.5 - 120.0, if narrow { 96.0 } else { 70.0 })
                 .gap(2.0)
                 .padding(5.0)
                 .radius(3.0)

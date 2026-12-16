@@ -602,7 +602,8 @@ fn help_modal(s: &AppState, root_w: f32, root_h: f32) -> Option<El> {
         .child(txt("Help, shortcuts & safety", 19.0, 650.0, TEXT))
         .child(lead("A browser-native 3D eye atlas, pathology scenario explorer, case dossier, visual-field lab and optics lab — written entirely in Rust with Rune and compiled to WebAssembly/WebGPU. No Blender, no external models, no TypeScript."))
         .child(section("MODES"))
-        .child(bullet("Atlas — navigate the procedural 24 mm right eye; focus presets open the eye (Inside · Cutaway), the five blood supplies and the neural pathway (including short ciliary nerves and V1). Drag to orbit, scroll to zoom, click-to-inspect, fundus camera; optional heavier ray-traced mode.", ACCENT))
+        .child(bullet("Atlas · Eye — the procedural 24 mm right eye. 'What goes wrong?' plays a pathophysiology in the right view with narration; 3D / 2D switch (2D = MRI-style axial / sagittal / coronal sections with a slice scroll bar and localizer); 3D slicer; Realistic / Textbook / Engraving styles; focus presets (Inside · Cutaway, blood supply, nerves); click-to-inspect, fundus camera.", ACCENT))
+        .child(bullet("Atlas · Cells — rods and cones with mitochondria-packed inner segments, RPE, Bruch's membrane, choriocapillaris and the retinal capillary plexuses, bipolar / horizontal / amacrine / ganglion cells and Müller glia; O₂ / ROS map; 'What can kill these cells?' plays each mechanism from onset to end stage; 2D illustration or H&E histology.", ACCENT))
         .child(bullet("Vision Lab — perimetry-style OD/OS maps + first-person scene composited from the same deterministic field engine, with episode playback and aura/TIA comparators.", ACCENT))
         .child(bullet("Differential — an interactive visual decision tree: three simple questions about one eye vs homonymous, timing and positive vs negative phenomena route to mechanistic areas (autoimmune, blood/vascular, viral, cancer-associated antibody, bacterial, genetic, cortical/mechanical) with examples, questions and discriminating tests.", ACCENT))
         .child(bullet("Flashes — an animated mechanism-level simulation of how the patient's flashes arise: retinal vasospasm, cortical spreading depression (aura comparator), vitreoretinal traction and occipital TIA/stroke; shows the anatomy, pathway and perceived visual field.", ACCENT))
@@ -611,7 +612,9 @@ fn help_modal(s: &AppState, root_w: f32, root_h: f32) -> Option<El> {
         .child(section("SHORTCUTS"))
         .child(shortcut("1 – 6", "switch mode (Atlas / Vision Lab / Differential / Flashes / Case / Optics)"))
         .child(shortcut("Scroll / pinch", "zoom in / out in the 3D Atlas (also − and +, 0 resets)"))
-        .child(shortcut("Space", "play / pause episode clock (Atlas and Vision Lab)"))
+        .child(shortcut("Right-drag / Shift-drag", "pan (also the Pan toggle); Fit resets zoom + pan"))
+        .child(shortcut("[  ]", "previous / next slice in the 2D section (or use the scroll bar)"))
+        .child(shortcut("Space", "play / pause the episode (Eye, Vision Lab) or the disease progression (Cells)"))
         .child(shortcut("R", "toggle ray-traced heavy mode"))
         .child(shortcut("L", "toggle 3D labels"))
         .child(shortcut("C", "toggle cutaway (50%)"))
@@ -625,7 +628,7 @@ fn help_modal(s: &AppState, root_w: f32, root_h: f32) -> Option<El> {
         .child(section("EVIDENCE & LIMITS"))
         .child(bullet("Not a medical device, not a diagnosis, not medical advice. The case is a patient narrative without raw imaging, fields, CSF or hospital records.", GOLD))
         .child(bullet("Anatomy is procedural and population-average, not patient-specific. Visual-field defects and percentages are illustrative model output — the ~7.7% right-eye model loss is calibrated near the patient's subjective ~7% estimate.", GOLD))
-        .child(bullet("Retinal vasospasm, Susac syndrome, post-infectious immune injury and mitochondrial failure are hypotheses with gaps, not conclusions.", GOLD))
+        .child(bullet("Retinal vasospasm, embolic / thrombophilic disease, VZV vasculopathy, Susac syndrome, outer retinopathy (AZOOR / MEWDS), post-infectious immune injury and mitochondrial disease are hypotheses with gaps, not conclusions — the monocular episodes' mechanism is undetermined until tested.", GOLD))
         .child(bullet("Seek emergency care for sudden vision loss, half-field loss, facial droop/weakness/speech trouble, vision loss with fever/severe headache/neck stiffness, known VZV meningitis with new eye symptoms, or new flashes/floaters/curtain.", RED))
         .child(section("TECHNOLOGY"))
         .child(para("Rust workspace: oculum-core (anatomy + case data), oculum-optics (reduced eye + Snell tracer), oculum-vision (field engine, scenarios, metrics), oculum (Rune UI + WGSL shaders + CPU rasterizers), apps/web (thin wasm32 entry). Built with Rune's web-build.sh pipeline pinned to the same Rune revision opencode-rune uses. The domain crates are pure safe Rust and covered by tests; a native Ajika query crate caches scenario/field/optics derivations for fast iteration.", 10.6, PANEL_TEXT))
@@ -672,8 +675,10 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let [w, h] = cx.layout_size("app-root").unwrap_or([1280.0, 860.0]);
     let m = Metrics::compute(w, h, s.left_open, s.right_open);
     if s.mode != Mode::Atlas && !shader_settled() {
-        // No 3D viewport on this tab: nothing for the boot shell to wait for.
-        publish_shader_state(true, false);
+        // No 3D viewport on this tab: let the boot shell hide, but do not latch the eye shader as
+        // settled — its real status is still published when the Atlas is shown.
+        #[cfg(target_arch = "wasm32")]
+        perf::shader_state(true, false);
     }
     let (left, stage, right) = match s.mode {
         Mode::Atlas => atlas_ui::panels(s, cx, &m),
@@ -801,9 +806,16 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis(500));
         }
     }
+    // Vision Lab rasters cost ~0.1-0.2 s: during playback refresh at most ~4x per second so input
+    // stays responsive; a final refresh always lands once playback stops.
     if s.mode == Mode::Vision && s.vision_dirty {
-        s.refresh_vision_caches();
-        changed = true;
+        if !s.scenario_playing || t - s.last_vision_refresh >= 0.25 {
+            s.refresh_vision_caches();
+            s.last_vision_refresh = t;
+            changed = true;
+        } else {
+            tx.wake_after(Duration::from_millis(((0.25 - (t - s.last_vision_refresh)) * 1000.0).max(10.0) as u64));
+        }
     }
     if s.mode == Mode::Optics && s.optics_dirty {
         // Only refresh the pixel caches here; the trace stays cheap to compute in the view.
@@ -857,7 +869,17 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "5" => { s.set_mode(Mode::Case); true }
             "6" => { s.set_mode(Mode::Optics); true }
             " " => {
-                if matches!(s.mode, Mode::Atlas | Mode::Vision) {
+                if s.mode == Mode::Atlas && s.micro {
+                    if s.cell_stress == 0 {
+                        s.guide_cell_stress(1);
+                    } else {
+                        if s.cell_sev >= 0.999 {
+                            s.cell_sev = 0.0;
+                        }
+                        s.cell_playing = !s.cell_playing;
+                    }
+                    true
+                } else if matches!(s.mode, Mode::Atlas | Mode::Vision) {
                     s.toggle_play();
                     true
                 } else {

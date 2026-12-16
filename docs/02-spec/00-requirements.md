@@ -83,7 +83,8 @@ both the **anatomy/mechanism** and **what the person would see**.
   path tracing init fails. Cutaway/clipping suspended in ray-traced mode with a notice.
 - F6.3 Quality presets (Performance / Balanced / Cinematic) controlling DPR, post FX, shadow
   resolution. Pause 3D when hidden (Vision/Case modes).
-- F6.4 No runtime network requests; fonts system/local; works offline after build.
+- F6.4 No external/third-party network requests; fonts system/local. The only runtime request
+  after boot is a same-origin poll of `version.json` (update banner); no personal data is sent.
 
 ### F7 — Shell & UX
 - F7.1 Modes: Atlas, Vision Lab, Case Dossier, Optics, with top nav and keyboard shortcuts.
@@ -120,4 +121,5 @@ both the **anatomy/mechanism** and **what the person would see**.
    hint appears if slow.
 5. Case Dossier shows timeline, hypothesis matrix with evidence tiers, red flags, questions.
 6. Optics mode traces rays and responds to axial length/accommodation.
-7. No console errors; no external network requests after load; disclaimers visible.
+7. No console errors; no external network requests after load (same-origin `version.json` update
+   polling only); disclaimers visible.

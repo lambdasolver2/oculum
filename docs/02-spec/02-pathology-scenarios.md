@@ -41,16 +41,21 @@ UI and colors the badge:
 - **Caveat:** never captured during an attack; normal inter-attack exams expected.
 - **Next tests:** attack-capture OCT/OCT-A/FA/field; diary; specialist-directed medication trial.
 
-### S3 — `migraine-aura` "Migraine aura vs TIA/stroke (Oct 2026 half-vision)"
-- **Tier:** plausible (Oct episode labeled aura) + comparator toggle.
+### S3 — `migraine-aura` "Migraine aura vs TIA/stroke (the waking half-field event)"
+- **Tier:** plausible (the patient labelled the event an aura) + comparator toggle. Canonical fact: the
+  patient woke with a homonymous half-field loss; duration and degree of recovery are unknown;
+  hospital records are unavailable.
 - **Anatomy:** visual cortex (V1), optic radiations; pathology overlay cortical spreading
   wave ring over V1.
 - **Field program (homonymous both eyes, right or left hemifield):**
-  - *Aura mode (0–30 min):* scintillating zigzag crescent starting near fixation, marching
-    outward ~2.5°/min; behind the border a negative scotoma; at peak a homonymous hemianopia
-    respecting vertical meridian with shimmering border; resolves by 30–40 min.
-  - *TIA/stroke comparator:* dense homonymous hemianopia with sharp respect of vertical
-    meridian, **no shimmer**, persistent; flag urgent evaluation.
+  - *Aura mode (0–~26 min):* scintillating zigzag crescent starting near fixation; the front
+    crosses V1 at a constant ~3 mm/min, which through cortical magnification gives a field
+    radius E(t) = (E0 + 0.75)·e^{t·v/17.3} − 0.75 — slow near fixation, accelerating and widening
+    outward, leaving the field after ~18 min; behind the border a negative scotoma that recovers
+    from fixation outward ~8 min after the front passes.
+  - *TIA/stroke comparator:* sudden, maximal-at-onset dense homonymous hemianopia with sharp
+    respect of the vertical meridian, **no shimmer**, no march; resolves in TIA (by definition),
+    persists in stroke (the model shows the persistent stroke case); flag urgent evaluation.
 - **3D overlay:** V1 cortex patch with expanding emissive wave ring + posterior cerebral
   artery territory; optic pathways dim.
 - **Caveat:** aura is typically binocular/homonymous and positive; 10-year monocular dead
@@ -100,12 +105,15 @@ UI and colors the badge:
 - **Tier:** speculative (user idea).
 - **Anatomy:** photoreceptors (outer retina), RPE, retinal ganglion cells; extraocular
   muscles maybe fatigable.
-- **Field program:** bilateral central/cecocentral scotoma with flickering intensity,
-  paracentral thinning, fatigue fluctuation; time slider 0–24 h (worse after stress).
+- **Field program:** bilateral perifoveal ring scotoma around a spared fovea (MIDD /
+  m.3243A>G pattern dystrophy) plus small paracentral spots, with illustrative fatigue
+  fluctuation; time slider 0–24 h. A cecocentral scotoma would be the LHON optic-nerve pattern
+  and is deliberately not used.
 - **3D overlay:** dim ATP/energy pulses in outer retina, swollen/dim photoreceptor patches,
   vessels with reduced flow particles.
 - **Caveat:** no documented hypoglycaemia/lactate/mitochondrial data; simplified teaching model.
-- **Next tests:** metabolic labs, lactate/pyruvate, mitochondrial genetics, specialist.
+- **Next tests:** audiogram, FAF/OCT for perifoveal atrophy, m.3243A>G on urine/buccal cells,
+  lactate/pyruvate, MR spectroscopy; MELAS (stroke-like occipital episodes) must not be dismissed.
 
 ### S8 — `infectious` "Bacterial / viral retinitis comparator (endophthalmitis, CMV, toxoplasmosis)"
 - **Tier:** comparator (user asked how virus/bacteria affect sight).

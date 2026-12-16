@@ -533,7 +533,10 @@ fn vision_right(s: &AppState, m: &Metrics) -> El {
             format!("Evidence tier: {} · educational model, not a diagnosis.", sc.tier.label()),
             colr,
         ))
-        .child(button("Inspect this scenario in 3D Atlas →", false, |s: &mut AppState| s.set_mode(Mode::Atlas)))
+        .child(button("Inspect this scenario in 3D Atlas →", false, |s: &mut AppState| {
+            s.micro = false;
+            s.set_mode(Mode::Atlas);
+        }))
         .child(rule_line())
         .child(block_title("PLAYBACK & MODEL"))
         .child(para("Use the footer play button (or Space) to run the episode clock; speed cycles 0.5× / 1× / 2× / 4×. Scrub time with the footer slider. Switching to Case or Optics pauses playback.", 10.0, MUTED))

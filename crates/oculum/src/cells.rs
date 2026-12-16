@@ -4,7 +4,7 @@
 use rune::{ElementShader, ShaderUniforms};
 
 use crate::eye_shader::CamCfg;
-use crate::state::{AppState, CameraPreset};
+use crate::state::AppState;
 
 pub const CELLS_WGSL: &str = include_str!("cells.wgsl");
 
@@ -108,7 +108,7 @@ pub const CELL_TYPES: &[CellType] = &[
         layer: "ONL",
         anchor: [-15.0, 66.0, 0.4],
         color: 0x5242a0,
-        role: "Cell bodies of ~92 million rods and ~5 million cones; rod nuclei have an inverted chromatin pattern that focuses light.",
+        role: "Cell bodies of ~92 million rods and ~4.6 million cones (Curcio) packed 8–10 nuclei deep; the ONL thickness on OCT is a direct readout of how many photoreceptors are left.",
         supply: "Diffusion from the choroid (no retinal capillaries in the outer retina).",
         vulnerability: "Thinning ONL = photoreceptor death (RP, detachment, AMD, AZOOR).",
     },
@@ -379,6 +379,54 @@ pub const CELL_STRESSES: &[CellStress] = &[
             "Thinned nerve fibre layer, cupped disc, arcuate field loss.",
         ],
     },
+    CellStress {
+        name: "Paracentral acute middle maculopathy (PAMM)",
+        short: "PAMM",
+        kills: "Bipolar & horizontal cells (middle retina, INL)",
+        mechanism: "The deep capillary plexus at the INL/OPL border is a watershed at the end of the retinal circulation. When perfusion pressure falls (branch or central artery hypoperfusion, vasospasm, sickle cell, hypercoagulability) it fails first: the inner nuclear layer becomes ischaemic while ganglion cells (superficial plexus) and photoreceptors (choroid) survive. The INL then thins permanently — a lifelong footprint on OCT.",
+        timescale: "Minutes–hours of ischaemia; INL thinning visible on OCT within weeks and permanent.",
+        clue: "Small paracentral negative scotoma; hyper-reflective INL band on OCT acutely, later INL thinning; en-face OCT shows fern-like or globular lesions; look for an embolic / vascular cause.",
+        guide_2d: true,
+        guide_o2: true,
+        stages: [
+            "Deep-plexus flow stops at the INL/OPL watershed (O₂ map: middle retina turns blue).",
+            "Bipolar and horizontal cells swell — hyper-reflective INL band on OCT.",
+            "Middle-retinal neurons die; ganglion cells (superficial plexus) and photoreceptors (choroid) survive.",
+            "Permanent INL thinning — a fixed paracentral 'dead pixel'.",
+        ],
+    },
+    CellStress {
+        name: "Outer retinitis (AZOOR / MEWDS spectrum)",
+        short: "AZOOR / MEWDS",
+        kills: "Photoreceptor outer segments → photoreceptors (zonal)",
+        mechanism: "An (often post-viral or autoimmune) inflammatory process targets the photoreceptor–RPE interface: outer segments and the ellipsoid zone are disrupted in a zone that typically starts at or spreads from the optic disc, producing photopsia (stressed photoreceptors fire) and an enlarging blind spot or scotoma. MEWDS usually recovers within weeks; AZOOR can progress to permanent zonal photoreceptor and later RPE loss with a demarcation line.",
+        timescale: "Days–weeks (MEWDS: recovery in ~6–10 weeks; AZOOR: months, may progress or recur).",
+        clue: "Photopsia + enlarging blind spot in a near-normal fundus; ellipsoid-zone loss on OCT, hyperautofluorescent zone on FAF, abnormal mfERG; young myopic women over-represented.",
+        guide_2d: true,
+        guide_o2: false,
+        stages: [
+            "Inflammation reaches the photoreceptor–RPE interface near the disc.",
+            "Outer segments / ellipsoid zone break up in the zone (photopsia, enlarging blind spot).",
+            "The zone expands; photoreceptors there start to die (AZOOR) — MEWDS usually recovers here.",
+            "Zonal photoreceptor loss with a demarcation line; RPE atrophy may follow.",
+        ],
+    },
+    CellStress {
+        name: "Autoimmune retinopathy (CAR)",
+        short: "Autoimmune (CAR)",
+        kills: "Photoreceptors (diffuse)",
+        mechanism: "Antibodies against retinal proteins (e.g. recoverin, α-enolase) — often paraneoplastic (small-cell lung cancer, others) — enter photoreceptors, disturb calcium signalling and trigger apoptosis. Cones are hit early (photosensitivity, colour loss, central scotomas) and rods (night blindness, ring scotomas). Melanoma-associated retinopathy instead targets ON-bipolar cells (TRPM1).",
+        timescale: "Weeks–months, subacute and bilateral.",
+        clue: "Bilateral rapidly progressive loss with photopsia and a near-normal fundus; markedly reduced ERG; search for a hidden cancer.",
+        guide_2d: true,
+        guide_o2: false,
+        stages: [
+            "Anti-retinal antibodies reach photoreceptors (often before the cancer is known).",
+            "Outer segments shorten; photosensitivity, flickering photopsia, colour loss.",
+            "Diffuse photoreceptor apoptosis — ERG amplitudes fall.",
+            "Widespread photoreceptor loss with thinning of the outer retina.",
+        ],
+    },
 ];
 
 pub fn stress(i: usize) -> &'static CellStress {
@@ -397,7 +445,7 @@ pub fn anchor_world(c: &CellType, state: &AppState) -> [f32; 3] {
 }
 
 pub fn two_d(state: &AppState) -> bool {
-    state.camera == CameraPreset::Section
+    state.cell_2d
 }
 
 /// 3D camera of the cellular diorama.

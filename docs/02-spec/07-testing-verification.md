@@ -106,6 +106,13 @@ are labelled accordingly.
 
 - Native tests: **26 pass** (`oculum-core` 6, `oculum-optics` 7, `oculum-vision` 13) after adding
   `ddx` data tests, 29-structure anatomy catalog and short ciliary nerves.
+- Clinical expert-review update: **37 native tests pass** (`oculum-core` 16, `oculum-optics` 7,
+  `oculum-vision` 6 unit + 8 integration). New tests pin the corrected facts: canonical half-field
+  wording, crescendo-TMVL scoring, neutral eyes-closed weights, first next step = urgent TMVL work-up,
+  VZV vasculopathy outranking acute retinal necrosis, photostress/cover-test interpretation, traction
+  flash geometry (nasal retina → temporal field), vasospasm patch/vessel consistency, Susac OS sector
+  in the inferonasal field, OS baseline label sides, MIDD perifoveal ring, blind-spot enlargement and
+  the cortical-magnification aura model.
 - Final release: `scripts/web.sh build` succeeded; `app_bg.wasm` 16,366,307 B raw / 5,948,089 B
   gzip; `app.js` 162,073 B. WGSL eye shader validated with naga in `/tmp/opencode/wgslcheck`.
 - Browser (Chromium/WebGPU): verified responsive layout at 1280×860, 1018×875, 940×640; Atlas

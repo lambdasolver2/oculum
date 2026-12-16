@@ -9,9 +9,9 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
     CaseQuestion {
         id: "q-cover-test",
         question: "During an episode, what happened when you covered each eye in turn?",
-        why_it_matters: "Monocular phenomena arise in the eye or optic nerve; homonymous phenomena arise behind the chiasm. This one answer halves the differential.",
+        why_it_matters: "Monocular phenomena arise in the eye or optic nerve; homonymous phenomena arise behind the chiasm. This one answer halves the differential. Pitfalls: patients often attribute a homonymous defect to the eye with the temporal loss, and the far temporal crescent (beyond ~60°) is seen by one eye only even when the lesion is cortical.",
         answers: &[
-            Answer { label: "Only one eye sees it", shifts: &[("retinal-vasospasm", 3), ("retinal-migraine", 3), ("amaurosis-fugax", 3), ("posterior-vitreous-detachment", 2), ("retinal-tear", 2), ("rhegmatogenous-retinal-detachment", 2), ("azoor", 2), ("migraine-aura-typical", -3), ("occipital-tia", -3), ("occipital-epilepsy", -3), ("visual-snow-syndrome", -2)] },
+            Answer { label: "Only one eye sees it", shifts: &[("retinal-vasospasm", 3), ("retinal-migraine", 3), ("amaurosis-fugax", 3), ("carotid-low-flow", 2), ("optic-neuritis", 1), ("papilloedema-iih", 1), ("posterior-vitreous-detachment", 2), ("retinal-tear", 2), ("rhegmatogenous-retinal-detachment", 2), ("azoor", 2), ("migraine-aura-typical", -3), ("occipital-tia", -3), ("occipital-epilepsy", -3), ("visual-snow-syndrome", -2)] },
             Answer { label: "Both eyes, same side of space", shifts: &[("migraine-aura-typical", 3), ("occipital-tia", 3), ("occipital-stroke", 3), ("occipital-epilepsy", 3), ("retinal-vasospasm", -3), ("retinal-migraine", -3), ("amaurosis-fugax", -3), ("posterior-vitreous-detachment", -3)] },
             Answer { label: "Everywhere in both eyes", shifts: &[("visual-snow-syndrome", 3), ("hypoglycaemia", 2), ("orthostatic-hypotension", 2), ("digoxin-toxicity", 1), ("pde5-inhibitor-effects", 1)] },
             Answer { label: "Never tested", shifts: &[] },
@@ -56,9 +56,10 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
     CaseQuestion {
         id: "q-eyes-closed",
         question: "Is it still visible with your eyes closed in a dark room?",
-        why_it_matters: "Optical phenomena (tear film, halos, floaters) need light; retinal and cortical phenomena persist with eyes closed.",
+        why_it_matters: "Optical phenomena (tear film, halos, floaters) need light, so persistence with eyes closed only EXCLUDES optical causes. Positive phenomena from the retina persist with eyes closed just as cortical ones do, so this answer does not separate eye from brain (use the cover test). Negative phenomena (dimming, a dark patch) cannot be judged with the eyes closed at all.",
         answers: &[
-            Answer { label: "Yes, still visible", shifts: &[("migraine-aura-typical", 2), ("retinal-vasospasm", 1), ("occipital-epilepsy", 1), ("visual-snow-syndrome", 1), ("dry-eye", -3), ("keratoconus", -3)] },
+            // Deliberately neutral (0) for retinal and cortical mechanisms: both persist with eyes closed.
+            Answer { label: "Yes, still visible", shifts: &[("migraine-aura-typical", 0), ("retinal-vasospasm", 0), ("dry-eye", -3), ("keratoconus", -3)] },
             Answer { label: "No, disappears", shifts: &[("dry-eye", 2), ("keratoconus", 2), ("vitreous-haemorrhage", 1), ("entoptic-phenomena", 1)] },
         ],
     },
@@ -136,7 +137,7 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
         answers: &[
             Answer { label: "Yes, with light-headedness on standing", shifts: &[("orthostatic-hypotension", 3), ("papilloedema-iih", 1)] },
             Answer { label: "Yes, with headache and whooshing in the ears", shifts: &[("papilloedema-iih", 3)] },
-            Answer { label: "Lowering the head seems to help", shifts: &[("orthostatic-hypotension", 1), ("retinal-vasospasm", 1)] },
+            Answer { label: "Lowering the head seems to help", shifts: &[("orthostatic-hypotension", 1), ("retinal-vasospasm", 1), ("carotid-low-flow", 1)] },
             Answer { label: "No relation", shifts: &[] },
         ],
     },
@@ -165,7 +166,7 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
         question: "Any hearing loss, tinnitus or vertigo?",
         why_it_matters: "Low-frequency sensorineural loss with retinal events suggests Susac; pulsatile tinnitus suggests raised ICP; non-pulsatile tinnitus is common in visual snow.",
         answers: &[
-            Answer { label: "Measured hearing loss or vertigo episodes", shifts: &[("susac-syndrome", 3)] },
+            Answer { label: "Measured hearing loss or vertigo episodes", shifts: &[("susac-syndrome", 3), ("melas", 2)] },
             Answer { label: "Pulsatile (heartbeat) whooshing", shifts: &[("papilloedema-iih", 3)] },
             Answer { label: "Continuous non-pulsatile ringing only", shifts: &[("visual-snow-syndrome", 1), ("susac-syndrome", 1)] },
             Answer { label: "None", shifts: &[("susac-syndrome", -1)] },
@@ -176,7 +177,7 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
         question: "Any weakness, numbness, speech, balance or double-vision symptoms with the episodes?",
         why_it_matters: "Additional neurological deficits indicate brain involvement — stroke/TIA pathway.",
         answers: &[
-            Answer { label: "Yes", shifts: &[("occipital-tia", 3), ("occipital-stroke", 3), ("migraine-aura-typical", 1), ("susac-syndrome", 1), ("hypoglycaemia", 1)] },
+            Answer { label: "Yes", shifts: &[("occipital-tia", 3), ("occipital-stroke", 3), ("vzv-vasculopathy", 1), ("antiphospholipid-syndrome", 1), ("melas", 1), ("migraine-aura-typical", 1), ("susac-syndrome", 1), ("hypoglycaemia", 1)] },
             Answer { label: "No", shifts: &[] },
         ],
     },
@@ -226,7 +227,7 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
         question: "Are you significantly short-sighted?",
         why_it_matters: "Myopia brings earlier PVD, more lattice degeneration and tears, and is common in AZOOR/MEWDS.",
         answers: &[
-            Answer { label: "Yes, moderate or high myopia", shifts: &[("posterior-vitreous-detachment", 1), ("retinal-tear", 2), ("rhegmatogenous-retinal-detachment", 2), ("azoor", 1), ("mewds", 1)] },
+            Answer { label: "Yes, moderate or high myopia", shifts: &[("posterior-vitreous-detachment", 1), ("retinal-tear", 2), ("rhegmatogenous-retinal-detachment", 2), ("azoor", 1), ("mewds", 1), ("punctate-inner-choroidopathy", 2), ("big-blind-spot-syndrome", 1)] },
             Answer { label: "No / long-sighted", shifts: &[("acute-angle-closure", 1)] },
         ],
     },
@@ -236,7 +237,7 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
         why_it_matters: "Post-viral states precede MEWDS, AZOOR and optic neuritis; herpes viruses can cause acute retinal necrosis.",
         answers: &[
             Answer { label: "Flu-like illness in the weeks before", shifts: &[("mewds", 2), ("azoor", 1), ("optic-neuritis", 1), ("acute-macular-neuroretinopathy", 1)] },
-            Answer { label: "Shingles, herpes meningitis or encephalitis", shifts: &[("acute-retinal-necrosis", 2), ("uveitis", 1)] },
+            Answer { label: "Shingles, herpes meningitis or encephalitis", shifts: &[("vzv-vasculopathy", 3), ("acute-retinal-necrosis", 1), ("uveitis", 1)] },
             Answer { label: "No", shifts: &[] },
         ],
     },
@@ -267,17 +268,29 @@ pub static CASE_QUESTIONS: &[CaseQuestion] = &[
             Answer { label: "With each blink, clears after blinking", shifts: &[("dry-eye", 3)] },
             Answer { label: "During rubbing or hard blinks/sneezes", shifts: &[("pressure-phosphenes", 3)] },
             Answer { label: "After a bright light or camera flash", shifts: &[("photostress-afterimage", 3)] },
+            Answer { label: "Bright light makes one eye go dim for a while", shifts: &[("carotid-low-flow", 3), ("central-serous-chorioretinopathy", 1)] },
             Answer { label: "Not linked", shifts: &[("dry-eye", -1), ("pressure-phosphenes", -1), ("photostress-afterimage", -1)] },
         ],
     },
     CaseQuestion {
         id: "q-frequency",
         question: "How often do episodes happen?",
-        why_it_matters: "Several stereotyped events per day suggest seizure, vasospasm or obscurations; migraine auras are usually less frequent.",
+        why_it_matters: "Several stereotyped events per day suggest crescendo embolic TMVL (an urgent stroke-equivalent), seizure, vasospasm or obscurations; migraine auras are usually less frequent.",
         answers: &[
-            Answer { label: "Several times a day", shifts: &[("retinal-vasospasm", 2), ("occipital-epilepsy", 2), ("papilloedema-iih", 1), ("orthostatic-hypotension", 1), ("migraine-aura-typical", -1)] },
+            Answer { label: "Several times a day", shifts: &[("amaurosis-fugax", 2), ("retinal-vasospasm", 2), ("occipital-epilepsy", 2), ("carotid-low-flow", 1), ("antiphospholipid-syndrome", 1), ("papilloedema-iih", 1), ("orthostatic-hypotension", 1), ("migraine-aura-typical", -1)] },
             Answer { label: "A few per month or less", shifts: &[("migraine-aura-typical", 2), ("retinal-migraine", 1)] },
             Answer { label: "Constant", shifts: &[("visual-snow-syndrome", 3), ("persistent-aura-without-infarction", 2)] },
+        ],
+    },
+    CaseQuestion {
+        id: "q-clotting-family",
+        question: "Any personal or family history of blood clots, miscarriage, livedo (lace-like skin mottling), sickle cell, or maternal relatives with deafness and diabetes?",
+        why_it_matters: "Thrombophilia and antiphospholipid syndrome cause transient monocular loss, retinal infarcts and young stroke; haemoglobinopathies cause macular infarcts; a maternal pattern of deafness and diabetes suggests m.3243A>G (MIDD/MELAS).",
+        answers: &[
+            Answer { label: "Clots, miscarriage or livedo", shifts: &[("antiphospholipid-syndrome", 3), ("amaurosis-fugax", 1), ("occipital-tia", 1)] },
+            Answer { label: "Sickle cell disease or trait in the family", shifts: &[("sickle-cell-retinopathy", 3), ("pamm", 1)] },
+            Answer { label: "Maternal relatives with deafness and/or diabetes", shifts: &[("melas", 3)] },
+            Answer { label: "None known", shifts: &[] },
         ],
     },
     CaseQuestion {

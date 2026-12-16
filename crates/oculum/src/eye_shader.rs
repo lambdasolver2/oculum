@@ -604,6 +604,43 @@ pub fn section_color(id: &str) -> Option<u32> {
     })
 }
 
+/// Anchor used for click-picking — same rules as the labels: with the 3D slicer prefer the cut
+/// face, skip structures on the removed side, and in ordinary 3D views skip anchors facing away.
+fn pick_anchor(state: &AppState, cfg: &CamCfg, id: &str) -> Option<[f32; 3]> {
+    let section = cfg.view_mode > 2.5;
+    let fundus = (cfg.view_mode - 1.0).abs() < 0.5;
+    let pathway = (cfg.view_mode - 2.0).abs() < 0.5;
+    if state.slicer_3d && !section && !fundus {
+        if let Some(a) = section_anchor(id, &section_cfg_for(state)) {
+            return Some(a);
+        }
+    }
+    let a = view_anchor(id, cfg, state.explode)?;
+    if section || fundus || pathway {
+        return Some(a);
+    }
+    if state.slicer_3d {
+        let c = match state.slice_plane {
+            SlicePlane::Axial => a[1],
+            SlicePlane::Sagittal => a[0],
+            SlicePlane::Coronal => a[2],
+        };
+        if (c - state.slice_offset) * if state.slicer_flip { -1.0 } else { 1.0 } > 0.0 {
+            return None;
+        }
+    }
+    let dir = [cfg.yaw.sin() * cfg.pitch.cos(), cfg.pitch.sin(), cfg.yaw.cos() * cfg.pitch.cos()];
+    let l = dot(a, a).sqrt().max(1e-3);
+    if dot(a, dir) / l < -0.05 && state.selected != Some(id_static(id)?) {
+        return None;
+    }
+    Some(a)
+}
+
+fn id_static(id: &str) -> Option<&'static str> {
+    STRUCTURES.iter().find(|s| s.id == id).map(|s| s.id)
+}
+
 /// Pick the visible structure whose projected anchor is closest to the click.
 pub fn pick_structure(state: &AppState, aspect: f32, w: f32, h: f32, x: f32, y: f32) -> Option<&'static str> {
     let cfg = camera_cfg_for(state);
@@ -612,7 +649,7 @@ pub fn pick_structure(state: &AppState, aspect: f32, w: f32, h: f32, x: f32, y: 
         if !st.pickable || !state.structure_visible(st.id) {
             continue;
         }
-        let Some(anchor) = view_anchor(st.id, &cfg, state.explode) else { continue };
+        let Some(anchor) = pick_anchor(state, &cfg, st.id) else { continue };
         let Some((px, py)) = project_point(&cfg, aspect, anchor, w, h) else { continue };
         let d = (px - x).hypot(py - y);
         if d < 30.0 && best.is_none_or(|(_, bd)| d < bd) {

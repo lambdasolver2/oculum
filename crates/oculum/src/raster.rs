@@ -325,8 +325,9 @@ impl Canvas {
         }
     }
 
-    pub fn write_to(&self, px: &Pixels) {
-        px.set(self.w as u32, self.h as u32, self.px.clone());
+    /// Hand the finished pixels to the texture (moves the buffer — no per-frame copy).
+    pub fn write_to(self, px: &Pixels) {
+        px.set(self.w as u32, self.h as u32, self.px);
     }
 }
 
@@ -1197,18 +1198,19 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
     let os_out = nerve_out(os);
     let tract_r = (250.0_f32, 112.0_f32);
     let tract_l = (250.0_f32, 160.0_f32);
-    // Optic radiations: upper (parietal) bundle direct, lower bundle loops forward (Meyer's loop).
-    let rad_r_up = [(lgn_r.0 + 8.0, lgn_r.1 - 4.0), (400.0, 60.0), (480.0, 66.0), (v1_r.0 - 22.0, v1_r.1 - 6.0)];
-    let rad_r_lo = [(lgn_r.0 + 6.0, lgn_r.1 + 4.0), (282.0, 124.0), (360.0, 120.0), (460.0, 108.0), (v1_r.0 - 22.0, v1_r.1 + 8.0)];
-    let rad_l_up = [(lgn_l.0 + 6.0, lgn_l.1 - 4.0), (282.0, 148.0), (360.0, 152.0), (460.0, 164.0), (v1_l.0 - 22.0, v1_l.1 - 8.0)];
-    let rad_l_lo = [(lgn_l.0 + 8.0, lgn_l.1 + 4.0), (400.0, 212.0), (480.0, 206.0), (v1_l.0 - 22.0, v1_l.1 + 6.0)];
+    // Optic radiations: a direct (parietal) bundle to V1 and Meyer's loop, which swings forward
+    // into the temporal lobe and carries the SUPERIOR visual field (inferior retina).
+    let rad_r_direct = [(lgn_r.0 + 8.0, lgn_r.1 - 4.0), (400.0, 60.0), (480.0, 66.0), (v1_r.0 - 22.0, v1_r.1 - 6.0)];
+    let rad_r_meyer = [(lgn_r.0 + 6.0, lgn_r.1 + 4.0), (282.0, 124.0), (360.0, 120.0), (460.0, 108.0), (v1_r.0 - 22.0, v1_r.1 + 8.0)];
+    let rad_l_meyer = [(lgn_l.0 + 6.0, lgn_l.1 - 4.0), (282.0, 148.0), (360.0, 152.0), (460.0, 164.0), (v1_l.0 - 22.0, v1_l.1 - 8.0)];
+    let rad_l_direct = [(lgn_l.0 + 8.0, lgn_l.1 + 4.0), (400.0, 212.0), (480.0, 206.0), (v1_l.0 - 22.0, v1_l.1 + 6.0)];
     let fibre = c8(120, 112, 98);
     // Nerves (two bundles each), chiasm crossing, tracts.
     poly_line(&mut cv, &[od_out, (150.0, 112.0), chiasm, tract_r, lgn_r], temporal_c, 1.6, 0.55);
     poly_line(&mut cv, &[od_out, (150.0, 116.0), chiasm, tract_l, lgn_l], nasal_c, 1.6, 0.55);
     poly_line(&mut cv, &[os_out, (150.0, 160.0), chiasm, tract_l, lgn_l], temporal_c, 1.6, 0.55);
     poly_line(&mut cv, &[os_out, (150.0, 156.0), chiasm, tract_r, lgn_r], nasal_c, 1.6, 0.55);
-    for r in [&rad_r_up[..], &rad_r_lo[..], &rad_l_up[..], &rad_l_lo[..]] {
+    for r in [&rad_r_direct[..], &rad_r_meyer[..], &rad_l_meyer[..], &rad_l_direct[..]] {
         poly_line(&mut cv, r, fibre, 2.4, 0.75);
     }
     cv.circle(chiasm.0, chiasm.1, 6.0, c8(40, 54, 70), 1.0);
@@ -1273,6 +1275,8 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
 
     // ---------- the active route and its spike train ----------
     let mut route: Vec<(f32, f32)> = Vec::new();
+    // Second route (TIA): the other eye's fibres for the same half-field.
+    let mut route2: Vec<(f32, f32)> = Vec::new();
     let mut src = (0.0, 0.0);
     let mut caption = "";
     match info.id {
@@ -1280,15 +1284,16 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
             // OD nasal hemiretina (ischaemic sector) -> crosses -> left LGN layers 1/4/6 -> left V1.
             src = (od.0 + (er - 3.5) * 0.85_f32.cos(), od.1 + (er - 3.5) * 0.85_f32.sin());
             route = vec![src, od_out, (150.0, 116.0), chiasm, tract_l, lgn_l];
-            route.extend_from_slice(&rad_l_up);
+            route.extend_from_slice(&rad_l_meyer);
             caption = "OD NASAL RETINA FIRES -> CROSSES -> LEFT V1 -> SHIMMER IN THE RIGHT EYE'S TEMPORAL FIELD";
         }
         "vitreoretinal" => {
-            // Traction on OD temporal periphery -> uncrossed -> right LGN layers 2/3/5 -> right V1.
-            src = (od.0 + (er - 3.5) * (-1.15_f32).cos(), od.1 + (er - 3.5) * (-1.15_f32).sin());
-            route = vec![src, od_out, (150.0, 112.0), chiasm, tract_r, lgn_r];
-            route.extend_from_slice(&rad_r_lo);
-            caption = "TRACTION ON OD TEMPORAL RETINA -> UNCROSSED -> RIGHT V1 -> FLASH IN THE NASAL FIELD";
+            // Traction on OD NASAL peripheral retina -> crosses -> left LGN layers 1/4/6 -> left V1
+            // -> brief flash in the TEMPORAL visual field (where PVD photopsias are usually seen).
+            src = (od.0 + (er - 3.5) * 1.15_f32.cos(), od.1 + (er - 3.5) * 1.15_f32.sin());
+            route = vec![src, od_out, (150.0, 116.0), chiasm, tract_l, lgn_l];
+            route.extend_from_slice(&rad_l_direct);
+            caption = "TRACTION ON OD NASAL PERIPHERAL RETINA -> CROSSES -> LEFT V1 -> FLASH IN THE TEMPORAL FIELD";
         }
         "cortical-csd" => {
             caption = "NOTHING COMES FROM THE EYES: THE WAVE STARTS IN LEFT V1 -> RIGHT HALF-FIELD OF BOTH EYES";
@@ -1297,8 +1302,12 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
             // Normal right-hemifield input (OD nasal + OS temporal) reaches a silent left V1.
             src = (od.0 + (er - 3.5) * 0.85_f32.cos(), od.1 + (er - 3.5) * 0.85_f32.sin());
             route = vec![src, od_out, (150.0, 116.0), chiasm, tract_l, lgn_l];
-            route.extend_from_slice(&rad_l_up);
-            caption = "INPUT ARRIVES BUT ISCHAEMIC LEFT V1 CANNOT RESPOND -> DARK RIGHT HALF-FIELD (NEGATIVE)";
+            route.extend_from_slice(&rad_l_meyer);
+            // ... and OS temporal (uncrossed) fibres carry the same right half-field to the left LGN.
+            let src2 = (os.0 + (er - 3.5) * 0.85_f32.cos(), os.1 + (er - 3.5) * 0.85_f32.sin());
+            route2 = vec![src2, os_out, (150.0, 160.0), chiasm, tract_l, lgn_l];
+            route2.extend_from_slice(&rad_l_meyer);
+            caption = "BOTH EYES' RIGHT-FIELD INPUT ARRIVES BUT ISCHAEMIC LEFT V1 CANNOT RESPOND -> DARK RIGHT HALF-FIELD";
         }
     }
     if !route.is_empty() {
@@ -1328,6 +1337,18 @@ pub fn render_flash_circuit(pixels: &Pixels, mech: usize, t: f32) {
             let p = poly_at(&route, u);
             cv.glow(p.0, p.1, 9.0, gold, 2.0, 0.9 * env);
             cv.circle(p.0, p.1, 2.2, c8(255, 245, 220), env);
+        }
+        if !route2.is_empty() {
+            poly_line(&mut cv, &route2, route_col, 3.2, 0.35 + 0.6 * env);
+            for k in 0..n_sp {
+                let u = ((t * 2.2) - (k as f32 + 0.5) / n_sp as f32).rem_euclid(1.0);
+                if u > 0.83 {
+                    continue;
+                }
+                let p = poly_at(&route2, u);
+                cv.glow(p.0, p.1, 9.0, gold, 2.0, 0.9 * env);
+                cv.circle(p.0, p.1, 2.2, c8(255, 245, 220), env);
+            }
         }
         // Generator site glow.
         if !tia {
@@ -1480,7 +1501,7 @@ pub fn render_flash_view(pixels: &Pixels, mech: usize, t: f32) {
         "vasospasm" => format!("MONOCULAR · POSITIVE SHIMMER · {}", if env < 0.08 { "RESOLVED" } else { "ACTIVE" }),
         "cortical-csd" => format!("HOMONYMOUS · RIGHT FIELD · WAVE {}", if env < 0.05 { "RESOLVED" } else { "MARCHING" }),
         "vitreoretinal" => format!("MONOCULAR · PERIPHERAL ARC · {}", if env < 0.08 { "GONE" } else { "BRIEF" }),
-        _ => "HOMONYMOUS · PERSISTENT · NO SHIMMER".to_string(),
+        _ => "HOMONYMOUS · NEGATIVE · NO SHIMMER".to_string(),
     };
     cv.text(&footer, 14, h - 16, 1, c8(170, 184, 200), 0.95, 0);
     // phase progress strip along bottom

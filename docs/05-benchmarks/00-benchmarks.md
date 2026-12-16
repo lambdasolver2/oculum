@@ -10,7 +10,7 @@ marketing FPS claim; limitations of the verification browser are called out expl
 | CPU | 13th Gen Intel(R) Core(TM) i7-1355U, 6 logical CPUs visible in container |
 | Memory | 39 GiB RAM (~33 GiB available during build) |
 | Disk | overlay ~631 GiB free |
-| OS | Linux container, `/workspaces/typescript-node/oculum` (not a git repo) |
+| OS | Linux container (dev workspace) |
 | Rust | rustc/cargo 1.99.1 (`rust-toolchain.toml`), target `wasm32-unknown-unknown` |
 | wasm-bindgen CLI | 0.2.130 (matches `Cargo.lock`) |
 | Rune | git rev `ebb7f1ed090048f6df9c74b5cbfdab7a657c76b1`; vendored wgpu/wgpu-hal/naga 30.0.1, parley_engine 0.12.0 |
@@ -112,8 +112,8 @@ from `cargo`/`web-build.sh` output.)
 - **Console**: no errors on successful loads; one benign Rune CPU-boot warning ("CPU canvas degraded
   GPU-only feature ElementShader … until GPU hand-over") appears once per cold load.
 - **Network**: all runtime requests are local same-origin static files (`app.js`, `app_bg.wasm`,
-  snippets, fonts) — no external requests. (Verified earlier with TS prototype's request log; the
-  Rust bundle embeds no URLs and adds no fetch calls.)
+  snippets, fonts) — no external requests. The boot page also polls the same-origin `version.json`
+  to show an update banner.
 
 ## 6. Reproduce
 

@@ -97,7 +97,7 @@ pub const DDX_LANES: [DdxLane; 3] = [
         title: "Episodic · one eye · positive shimmer",
         question: "Do the flashes happen in ONE eye, last minutes, and look like sparkles, streaks or a shimmering border?",
         pattern: "Monocular · transient · positive",
-        summary: "A positive monocular phenomenon points to the retina or optic nerve before the chiasm. In this patient: transient monocular shimmer, several times a day, 5–10 minutes.",
+        summary: "A monocular phenomenon points to the retina, choroid or optic nerve before the chiasm. In this patient: transient shimmer described as monocular (not yet verified by a cover test), several times a day, 5–10 minutes — recurrent transient monocular vision loss is a stroke-equivalent until embolic, thrombophilic and carotid causes are excluded.",
         categories: &[DdxDomain::BloodVascular, DdxDomain::CorticalMechanical, DdxDomain::Autoimmune],
         color: "#b42318",
     },
@@ -115,9 +115,9 @@ pub const DDX_LANES: [DdxLane; 3] = [
         id: "homonymous-sudden",
         step: "C",
         title: "Sudden · both eyes · same side (homonymous)",
-        question: "Did half of the vision disappear suddenly in BOTH eyes on the same side and stay that way?",
-        pattern: "Homonymous · persistent · negative field loss",
-        summary: "A homonymous defect respecting the vertical meridian localises behind the chiasm (optic tract, radiation or V1). Sudden persistent loss without shimmer is a stroke/TIA emergency until excluded.",
+        question: "Did half of the vision disappear suddenly in BOTH eyes on the same side?",
+        pattern: "Homonymous · sudden · negative field loss",
+        summary: "A homonymous defect respecting the vertical meridian localises behind the chiasm (optic tract, radiation or V1). Sudden loss without shimmer is a stroke/TIA emergency until excluded — transient if TIA, persistent if stroke. In this patient: the patient woke with a homonymous half-field loss; duration and degree of recovery are unknown; hospital records are unavailable.",
         categories: &[DdxDomain::BloodVascular, DdxDomain::CorticalMechanical, DdxDomain::CancerAntibody, DdxDomain::Genetics, DdxDomain::Autoimmune, DdxDomain::Virus, DdxDomain::Bacteria],
         color: "#a56410",
     },
@@ -171,8 +171,9 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         tagline: "Perfusion failure, constriction, occlusion or stroke",
         mechanism: "The retina has two supplies: the central retinal artery for the inner retina and the choroid for the outer retina. Transient constriction (vasospasm) fires retinal cells briefly — positive shimmer — while persistent occlusion kills tissue and leaves a negative scotoma. Behind the chiasm, emboli or thrombus in V1/optic radiation cause sudden homonymous hemianopia.",
         diseases: &[
-            "Retinal migraine / branch retinal artery vasospasm",
-            "CRAO / BRAO; Susac microangiopathy; retinal vein occlusion",
+            "Embolic / crescendo transient monocular vision loss: carotid or vertebral dissection, PFO/cardiac embolism, antiphospholipid syndrome and thrombophilia",
+            "VZV vasculopathy after zoster or VZV meningitis (treatable: IV aciclovir + steroids); carotid low flow (positional or light-induced dimming)",
+            "Retinal migraine / arteriolar vasospasm (diagnosis of exclusion, ICHD-3 1.2.4); CRAO / BRAO / PAMM; Susac microangiopathy; sickle cell, hyperviscosity, Purtscher-like retinopathy",
             "Occipital TIA or ischaemic stroke; PRES and hypertensive retinopathy",
         ],
         ask: &[
@@ -181,12 +182,12 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
             "Migraine history, pregnancy/post-partum, vasoactive drugs?"
         ],
         tests: &[
-            "BP, glucose/HbA1c, lipids, ECG, CBC; urgent stroke pathway for sudden persistent homonymous loss",
-            "Dilated fundus, OCT/OCT-A, FAF; fluorescein angiography if active occlusion is suspected",
-            "Carotid/echo and brain imaging guided by the stroke syndrome; ESR/CRP for vasculitis",
+            "Urgent stroke-equivalent work-up: CTA or MRA arch-to-vertex incl. dissection; ECG + prolonged rhythm monitoring; TTE with bubble study (PFO)",
+            "FBC, ESR/CRP, glucose, lipids; antiphospholipid antibodies (lupus anticoagulant, anticardiolipin, anti-β2GPI — repeat at 12 weeks), thrombophilia screen, homocysteine, syphilis serology",
+            "MRI brain with DWI/SWI + vessel-wall sequence; CSF anti-VZV IgG antibody index if VZV vasculopathy is possible; dilated fundus, registered OCT/OCT-A, FA",
         ],
-        patient_fit: "The best fit for the transient monocular shimmer episodes (retinal vasospasm), and the 10 Oct 2026 sudden homonymous hemianopia is a TIA/stroke red flag. A single vascular mechanism does not smoothly explain 10 years of stepwise 'dead pixels'.",
-        caveat: "Vasospasm is rarely captured unless imaging happens during an attack; sudden persistent homonymous loss still needs emergency assessment.",
+        patient_fit: "The transient monocular episodes have three co-equal candidate mechanisms until tested — embolic/thrombophilic TMVL, vasospasm and outer retinopathy — and the vascular ones must be worked up first. Separately, the patient woke with a homonymous half-field loss; duration and degree of recovery are unknown; hospital records are unavailable — a TIA/stroke red flag, with VZV vasculopathy (after the VZV meningitis) and antiphospholipid syndrome as treatable must-not-miss causes. A normal OCT/OCT-A argues against repeated retinal infarcts as the source of the 10 years of stepwise 'dead pixels'.",
+        caveat: "Vasospasm is a diagnosis of exclusion and is rarely captured unless imaging happens during an attack; any sudden homonymous loss — even if it resolves — needs emergency assessment.",
         scenario: Some("vasospasm"),
         atlas_structure: Some("retinal-arteries"),
     },
@@ -196,6 +197,7 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         tagline: "VZV, HSV, CMV and post-infectious immune injury",
         mechanism: "Herpesviruses can reach the retina during reactivation or meningitis, producing necrotising retinitis or occlusive vasculitis. Even after the virus is controlled, persistent viral proteins or cross-reactive immune responses may drive outer-retinal inflammation and photoreceptor/RPE loss.",
         diseases: &[
+            "VZV vasculopathy — TIA, stroke or TMVL months to years after zoster or VZV meningitis; treatable with IV aciclovir + steroids",
             "VZV retinitis / acute retinal necrosis (ARN); VZV meningitis-associated eye disease",
             "HSV and CMV retinitis (CMV in immunocompromised hosts)",
             "Post-infectious immune-mediated outer retinopathy",
@@ -208,10 +210,11 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         tests: &[
             "Dilated fundus exam with scleral depression; wide-field imaging; OCT and FAF",
             "Aqueous/vitreous PCR for VZV, HSV, CMV when retinitis is suspected",
+            "For ischaemic events after VZV: CSF anti-VZV IgG antibody index (more sensitive than PCR late), MRI DWI + vessel-wall imaging, MRA/CTA",
             "HIV testing when indicated; lumbar puncture if meningitis or CNS involvement is suspected",
         ],
-        patient_fit: "VZV meningitis in May–June 2025 is documented, so viral or post-viral injury is plausible around the 2025–2026 new spots. It does not explain the 10 years of prior stepwise scotomas beginning around 2014.",
-        caveat: "No ocular PCR, aqueous sample or acute-phase retinal examination exists in this narrative; the link remains a hypothesis.",
+        patient_fit: "VZV meningitis in 2025 is documented, so VZV vasculopathy is a treatable must-not-miss for the later homonymous half-field event, and viral or post-viral injury is plausible around the newer spots. It does not explain the decade of stepwise scotomas that began long before.",
+        caveat: "No ocular PCR, aqueous sample, CSF antibody index or acute-phase retinal examination exists in this narrative; the link remains a hypothesis to be tested, not dismissed.",
         scenario: Some("vzv"),
         atlas_structure: Some("retina"),
     },
@@ -272,7 +275,7 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         mechanism: "Pathogenic variants in photoreceptor, RPE, mitochondrial or metabolic genes cause progressive retinal degeneration, often beginning in childhood or young adulthood. Mitochondrial DNA is inherited maternally and can produce stroke-like episodes (including homonymous hemianopia) plus retinal or optic-nerve involvement (MELAS).",
         diseases: &[
             "Retinitis pigmentosa, cone-rod dystrophy, Stargardt disease, Best disease",
-            "MELAS and other mitochondrial retinopathies (maternal inheritance, stroke-like episodes, hearing loss, diabetes)",
+            "MELAS / MIDD (m.3243A>G): stroke-like occipital episodes with hemianopia, migraine, hearing loss, diabetes, perifoveal pattern dystrophy with ring/paracentral scotomas",
             "Wolfram syndrome (DIDMOAD), X-linked retinoschisis and other monogenic syndromes",
         ],
         ask: &[
@@ -282,10 +285,10 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         ],
         tests: &[
             "Pedigree and family eye examinations; OCT, FAF, full-field and multifocal ERG, kinetic visual fields",
-            "Genetic testing via a retinal dystrophy panel; mitochondrial DNA testing (blood may miss — urine/buccal/saliva often needed)",
+            "Genetic testing via a retinal dystrophy panel; m.3243A>G testing on urine sediment or buccal cells (blood may miss low heteroplasmy); audiogram",
             "Clinical genetics and neuro-metabolic referral when systemic features are present",
         ],
-        patient_fit: "A slow, stepwise 10-year monocular course could superficially resemble a retinal dystrophy, but asymmetric 'dead pixels' plus VZV meningitis and abrupt homonymous hemianopia do not fit one simple inherited dystrophy. Genetic testing would answer this branch definitively.",
+        patient_fit: "An inherited retinal dystrophy fits asymmetric scattered 'dead pixels' poorly, but MELAS/m.3243A>G should NOT be dismissed: it links a stroke-like homonymous event that may recover, migraine, hearing symptoms (tinnitus without an audiogram) and a perifoveal maculopathy. An audiogram, FAF and urine m.3243A>G testing would answer this branch.",
         caveat: "Genetic testing can find variants of uncertain significance; results need a clinical geneticist and should not be over-interpreted.",
         scenario: Some("mitochondrial"),
         atlas_structure: Some("retina"),
@@ -296,9 +299,9 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         tagline: "Migraine spreading depression and vitreoretinal traction",
         mechanism: "Cortical spreading depression is a slow self-propagating wave of neuronal/glial depolarisation across V1 followed by suppression, producing a positive scintillating border that marches outward and leaves a temporary negative scotoma. Vitreoretinal traction is mechanical: the vitreous pulls on peripheral retina and triggers brief monocular arc flashes.",
         diseases: &[
-            "Migraine aura / cortical spreading depression — binocular, homonymous, zig-zag border moving ~2.5°/min, usually <60 min",
-            "Vitreoretinal traction / posterior vitreous detachment — brief monocular arc flashes in the temporal periphery, often with floaters",
-            "Occipital seizure or TIA comparator — persistent homonymous loss without a shimmering border",
+            "Migraine aura / cortical spreading depression — binocular, homonymous zig-zag border that starts near fixation and accelerates outward (constant ~3 mm/min across V1), 5–60 min",
+            "Vitreoretinal traction / posterior vitreous detachment — brief monocular arc flashes in the temporal visual field (traction on the nasal peripheral retina), often with floaters",
+            "Occipital seizure (brief coloured circles in the contralateral hemifield) or TIA/stroke comparator — sudden homonymous loss without a shimmering border (resolves in TIA, persists in stroke)",
         ],
         ask: &[
             "Are the lines seen by BOTH eyes in the same half of vision? Do they zig-zag and expand?",
@@ -308,10 +311,10 @@ pub const DDX_CATEGORIES: [DdxCategory; 7] = [
         tests: &[
             "Clinical description and visual-field testing (static and kinetic); drawing what the patient sees is diagnostic",
             "Dilated fundus examination with scleral depression and macular OCT to exclude tear/detachment",
-            "Urgent stroke imaging if sudden persistent homonymous loss; EEG/neuroimaging if seizure is suspected",
+            "Urgent stroke imaging for any sudden homonymous loss, even if it resolved; EEG/neuroimaging if seizure is suspected",
         ],
-        patient_fit: "Migraine aura is an important comparator but does NOT unify the story: 10 years of fixed monocular scotomas, monocular 5–10 minute shimmer several times a day, and a persistent homonymous hemianopia are red flags for vascular or retinal disease, not simple aura.",
-        caveat: "Never label sudden persistent half-vision loss as 'just another aura' without emergency assessment; vitreoretinal traction is not a cause of fixed scotomas.",
+        patient_fit: "Migraine aura is an important comparator but does NOT unify the story: 10 years of fixed monocular scotomas and shimmer described as monocular, 5–10 minutes, several times a day point to the eye; and the patient woke with a homonymous half-field loss; duration and degree of recovery are unknown; hospital records are unavailable. Aura is a diagnosis to reach after ischaemia is excluded, not before.",
+        caveat: "Never label sudden half-vision loss as 'just another aura' without emergency assessment; vitreoretinal traction is not a cause of fixed scotomas.",
         scenario: Some("migraine-aura"),
         atlas_structure: Some("v1"),
     },
@@ -342,18 +345,18 @@ pub struct FlashMechanism {
 pub const FLASH_MECHANISMS: [FlashMechanism; 4] = [
     FlashMechanism {
         id: "vasospasm",
-        title: "Retinal vasospasm — the patient's shimmer episodes",
+        title: "Retinal vasospasm — candidate mechanism for the patient's shimmer episodes",
         short: "Retinal vasospasm",
         domain: DdxDomain::BloodVascular,
-        trigger: "A branch of the central retinal artery constricts transiently, reducing blood flow to a patch of inner retina.",
-        retina_step: "Ischaemic retinal ganglion cells and their axons depolarise spontaneously, firing bursts to the brain. Positive light is generated in the affected sector while surrounding retina is suppressed.",
+        trigger: "Hypothesis: a branch arteriole of the central retinal artery — in this simulation the inferotemporal arteriole, which supplies inferior retina and therefore the SUPERIOR paracentral field — constricts transiently, reducing blood flow to a patch of inner retina.",
+        retina_step: "Ischaemic inner-retinal neurons may depolarise and fire briefly before falling silent — a positive burst is hypothesised but unproven (ischaemic TMVL is predominantly negative). Silent tissue produces the negative scotoma.",
         pathway_step: "The signal travels from that eye's retina → optic nerve → optic chiasm → optic tract → lateral geniculate nucleus → optic radiation → primary visual cortex (V1). Because the input is from one eye, the phenomenon is monocular.",
         cortex_step: "V1 receives a monocular, spatially localised burst and maps it to the visual field of that eye (the right eye is worse in this patient).",
-        perception_step: "Several times a day for 5–10 minutes: shimmering, bright spots or a flashing border in one eye, sometimes leaving a tiny fixed dark spot afterwards.",
+        perception_step: "Several times a day for 5–10 minutes: shimmering, bright spots or a flashing border in one eye (in the simulation: the superior paracentral field), sometimes leaving a tiny fixed dark spot afterwards.",
         pathway: &["Retina (spasm)", "Optic nerve", "Chiasm", "Optic tract", "LGN", "V1"],
         why: "Transient ischaemic depolarisation creates a POSITIVE visual experience (light/shimmer). Tissue that fails to conduct creates a NEGATIVE scotoma. Both can coexist when the spasm is incomplete or leaves a small infarct.",
-        clue: "The patient describes transient monocular disturbances, several per day, 5–10 minutes, with shimmering/bright spots and OD worse.",
-        caveat: "Proving retinal vasospasm requires capturing an attack with OCT-A, fluorescein angiography or field testing. It remains a plausible mechanism, not a diagnosis.",
+        clue: "The patient describes transient disturbances as monocular (unverified), several per day, 5–10 minutes, with shimmering/bright spots and OD worse. Duration does not separate retina from cortex (aura lasts 5–60 min); only a cover test does.",
+        caveat: "One of three co-equal candidates (with embolic/thrombophilic TMVL and outer retinopathy). It is a diagnosis of exclusion: the urgent TMVL work-up (arch-to-vertex CTA/MRA, rhythm monitoring, bubble echo, antiphospholipid and thrombophilia tests) comes first, and proof requires capturing an attack with OCT-A, fluorescein angiography or field testing.",
         scenario: Some("vasospasm"),
         tia: false,
         atlas_structure: "retinal-arteries",
@@ -367,12 +370,12 @@ pub const FLASH_MECHANISMS: [FlashMechanism; 4] = [
         trigger: "A self-propagating wave of neuronal and glial depolarisation begins in V1, usually without any retinal lesion.",
         retina_step: "The eyes, retina and optic nerves are normal. The visual signal reaches the cortex unchanged; the phenomenon is generated in the brain.",
         pathway_step: "Both eyes project to V1; each occipital hemisphere represents the opposite visual hemifield. The patient therefore sees the same event in BOTH eyes on the SAME side (homonymous), respecting the vertical meridian.",
-        cortex_step: "The depolarisation wave crawls across the cortical surface at ~2–3 mm/min (about 2.5° of visual field per minute). Behind it, cortical suppression causes a negative scotoma.",
-        perception_step: "A scintillating zig-zag border (fortification spectrum) expands over 20–40 minutes, leaving a transient grey/blank area behind it, then resolves. It is binocular and homonymous.",
+        cortex_step: "The depolarisation wave crawls across the cortical surface at a roughly constant ~3 mm/min. Because cortical magnification is high at the fovea and falls with eccentricity (M ≈ 17.3/(E + 0.75) mm/deg), the field border follows E(t) = (E0 + 0.75)·e^{t·v/17.3} − 0.75: slow near fixation, accelerating and widening toward the periphery. Behind it, cortical suppression causes a negative scotoma.",
+        perception_step: "A scintillating zig-zag border (fortification spectrum) starts near fixation and expands at an accelerating rate over ~20–30 minutes (ICHD-3: 5–60 min), leaving a transient grey/blank area behind it, then resolves. It is binocular and homonymous.",
         pathway: &["V1 (CSD wave)", "Visual association cortex", "Both eyes · same hemifield"],
-        why: "Cortical spreading depression explains the positive expanding zig-zag border and its slow march; it does NOT explain a decade of fixed monocular 'dead pixels' or a persistent hemianopia after 24 hours.",
-        clue: "The patient's monocular 5–10 minute shimmer and 10 Oct persistent half-vision loss do not fit typical aura. Treat aura as a comparator and a potential red herring, never as a blanket explanation.",
-        caveat: "Aura lasting >60 minutes, or persistent homonymous loss, is a red flag for stroke/TIA and requires emergency evaluation. This is the TIA/stroke contrast used in Vision Lab.",
+        why: "Cortical spreading depression explains the positive expanding zig-zag border and its march; it does NOT explain a decade of fixed monocular 'dead pixels', and a homonymous defect that does not resolve is not aura.",
+        clue: "The patient's shimmer described as monocular does not fit typical aura (though its 5–10 minute duration does). For the half-field event, the patient woke with a homonymous half-field loss; duration and degree of recovery are unknown; hospital records are unavailable — waking with it hides any march. Treat aura as a comparator and a potential red herring, never as a blanket explanation.",
+        caveat: "Aura lasting >60 minutes, negative-only or maximal-at-onset homonymous loss, or a defect that persists, is a red flag for stroke/TIA and requires emergency evaluation. This is the TIA/stroke contrast used in Vision Lab.",
         scenario: Some("migraine-aura"),
         tia: false,
         atlas_structure: "v1",
@@ -383,11 +386,11 @@ pub const FLASH_MECHANISMS: [FlashMechanism; 4] = [
         title: "Vitreoretinal traction — mechanical photopsia",
         short: "Vitreoretinal traction",
         domain: DdxDomain::CorticalMechanical,
-        trigger: "The vitreous gel pulls on the peripheral retina, especially during a posterior vitreous detachment.",
+        trigger: "The vitreous gel pulls on the NASAL peripheral retina at the vitreous base, especially during a posterior vitreous detachment.",
         retina_step: "Mechanical stretch directly depolarises retinal photoreceptors and neurons, producing a brief flash without ischaemia or a spreading wave.",
         pathway_step: "The mechanically evoked signal follows the normal visual pathway from the affected eye to V1; it is strictly monocular.",
-        cortex_step: "V1 interprets the signal as a light in the temporal periphery of that eye.",
-        perception_step: "A brief spark, arc or ring of light in the outer corner of ONE eye, often when moving the eye or in dim light; may be accompanied by new floaters or a dark curtain if a retinal tear progresses.",
+        cortex_step: "Because the retinal image is inverted and reversed, a signal from the NASAL peripheral retina is mapped by V1 to the TEMPORAL visual field of that eye — the flash is seen in the temporal periphery.",
+        perception_step: "A brief spark, arc or ring of light in the temporal (outer) periphery of ONE eye's visual field, often when moving the eye or in dim light; may be accompanied by new floaters or a dark curtain if a retinal tear progresses.",
         pathway: &["Vitreoretinal traction", "Retina", "Optic nerve", "LGN → V1"],
         why: "Mechanical depolarisation is brief and monocular, unlike the 5–10 minute shimmering episodes the patient reports; a fixed dark spot persists only if the retina tears or detaches, which is a clinical emergency.",
         clue: "Not documented in this narrative. New floaters, flashes plus a curtain would prompt same-day dilated fundus examination and OCT.",
@@ -399,18 +402,18 @@ pub const FLASH_MECHANISMS: [FlashMechanism; 4] = [
     },
     FlashMechanism {
         id: "occipital-tia",
-        title: "Occipital TIA / stroke — what the half-vision morning shows",
+        title: "Occipital TIA / stroke — the must-not-miss reading of the waking half-field event",
         short: "Occipital TIA / stroke",
         domain: DdxDomain::BloodVascular,
         trigger: "An embolus or thrombus reduces blood flow to the occipital cortex or optic radiation.",
         retina_step: "The retina and optic nerves are normal; the failing tissue is cortical or retro-chiasmal.",
         pathway_step: "Left V1 / optic radiation → right homonymous hemifield; right V1 / optic radiation → left homonymous hemifield. Both eyes lose the same side of vision.",
         cortex_step: "Ischaemic neurons cannot respond, so there is negative field loss without any positive shimmer.",
-        perception_step: "Sudden, painless, dense homonymous hemianopia that persists; no zig-zag border. Sudden half-vision loss is a stroke emergency until excluded.",
+        perception_step: "Sudden, painless, maximal-at-onset homonymous hemianopia with no zig-zag border and no march. A TIA resolves (by definition); a stroke persists. Sudden half-vision loss is a stroke emergency until excluded.",
         pathway: &["Occipital cortex", "Posterior cerebral artery", "Homonymous hemifield"],
-        why: "The absence of positive shimmer and the persistence of the field loss separate TIA/stroke from migraine aura — exactly the contrast shown on the 10 Oct 2026 'half-vision morning'.",
-        clue: "The patient woke with half of vision gone and called it 'another migraine aura'. Persistent dense homonymous loss without shimmer is the classic red flag.",
-        caveat: "This is the serious comparator in the case; it does not prove stroke either. Emergency assessment (stroke team, MRI/CT, vascular risk workup) is required in real life.",
+        why: "Negative onset at maximum, without shimmer or march, separates ischaemia from migraine aura; persistence then separates stroke from TIA. In young adults look for dissection, PFO, antiphospholipid syndrome/thrombophilia, VZV vasculopathy and MELAS-type stroke-like episodes.",
+        clue: "Canonical fact: the patient woke with a homonymous half-field loss; duration and degree of recovery are unknown; hospital records are unavailable. The patient later called it a migraine aura. Waking with a homonymous loss removes the onset time and any chance of seeing a march, so it is treated as ischaemic until imaging and records say otherwise.",
+        caveat: "This is the serious comparator in the case; it does not prove stroke either. Emergency assessment (stroke team, MRI with DWI, arch-to-vertex vascular imaging, rhythm monitoring, bubble echo) is required in real life.",
         scenario: Some("migraine-aura"),
         tia: true,
         atlas_structure: "v1",
@@ -477,5 +480,24 @@ mod tests {
         assert!(vaso.pathway_step.contains("monocular") || vaso.perception_step.contains("one eye"));
         let csd = flash_mechanism(1);
         assert!(csd.pathway_step.contains("homonymous"));
+    }
+
+    #[test]
+    fn half_field_event_and_flash_geometry_are_consistent() {
+        // One canonical fact: duration and recovery of the homonymous event are unknown.
+        let lane_c = DDX_LANES.iter().find(|l| l.id == "homonymous-sudden").unwrap();
+        assert!(!lane_c.question.contains("stay that way"));
+        assert!(lane_c.summary.contains("duration and degree of recovery are unknown"));
+        assert!(!lane_c.pattern.contains("persistent"));
+        let tia = FLASH_MECHANISMS.iter().find(|m| m.id == "occipital-tia").unwrap();
+        assert!(tia.perception_step.contains("A TIA resolves"));
+        // Vasospasm is a candidate mechanism, not "the" explanation.
+        assert!(flash_mechanism(0).title.contains("candidate mechanism"));
+        // Traction on NASAL peripheral retina is seen in the TEMPORAL field.
+        let traction = FLASH_MECHANISMS.iter().find(|m| m.id == "vitreoretinal").unwrap();
+        assert!(traction.cortex_step.contains("NASAL peripheral retina"));
+        assert!(traction.cortex_step.contains("TEMPORAL visual field"));
+        // CSD text describes the accelerating (cortical-magnification) border, not a linear rate.
+        assert!(!flash_mechanism(1).cortex_step.contains("2.5°"));
     }
 }

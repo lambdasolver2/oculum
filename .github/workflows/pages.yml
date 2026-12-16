@@ -44,6 +44,9 @@ jobs:
       - name: Native domain tests
         run: cargo test -p oculum-core -p oculum-optics -p oculum-vision
 
+      - name: Validate WGSL shaders (naga)
+        run: cargo run -q -p oculum-wgslcheck
+
       - name: Build static bundle (Rust -> wasm32 -> wasm-bindgen)
         run: scripts/web.sh build
 
@@ -65,6 +68,8 @@ jobs:
 
   deploy:
     needs: build
+    # Only the main branch publishes the site (workflow_dispatch from other branches only builds).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

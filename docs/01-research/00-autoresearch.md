@@ -121,8 +121,9 @@ prefiltered with `PMREMGenerator`; ACES tone mapping + post chain.
 normal monocular field ≈ 100° temporal, 60° nasal, 60° superior, 70° inferior; physiological
 blind spot ≈ 12–17° temporal, ~1.5° below horizontal (~5.5° × 7.5°); visual field is inverted
 and reversed relative to the retina; fixed scotomas from retinal lesions are small, soft-edged
-"dead pixels"; migraine aura is a *positive* scintillating zigzag border expanding at
-~2–3°/min over 20–40 min, often homonymous, respecting the vertical meridian; retinal
+"dead pixels"; migraine aura is a *positive* scintillating zigzag border that starts near
+fixation and accelerates outward (constant ~3 mm/min across V1, scaled by cortical magnification)
+over ~20–30 min (ICHD-3: 5–60 min), homonymous, respecting the vertical meridian; retinal
 vasospasm/amaurosis fugax causes transient monocular negative/positive phenomena lasting
 minutes; Susac syndrome causes branch retinal artery occlusions (altitudinal/sectorial
 monocular scotomas), hearing loss/tinnitus, encephalopathy.

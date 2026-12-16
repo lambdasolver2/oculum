@@ -271,6 +271,50 @@ fn vasospasm_at(v: &VasospasmDynamics, x: f64, y: f64, t_sec: f64) -> DefectEval
     }
 }
 
+/// Eccentricity constant E2 (deg) of the V1 cortical-magnification model M(E) = K / (E + E2).
+pub const CORTICAL_MAGNIFICATION_E2_DEG: f64 = 0.75;
+/// Scaling constant K (mm) of the V1 cortical-magnification model M(E) = K / (E + E2).
+pub const CORTICAL_MAGNIFICATION_K_MM: f64 = 17.3;
+/// Minutes after the front passes before a cortical location recovers (trailing scotoma edge).
+pub const AURA_RECOVERY_LAG_MIN: f64 = 8.0;
+
+/// Unclamped field eccentricity (deg) of a spreading-depolarisation front that started at
+/// `start_radius_deg` and has travelled across V1 at a constant cortical speed for `t_min`.
+fn aura_front_raw_deg(a: &AuraDynamics, t_min: f64) -> f64 {
+    let e2 = CORTICAL_MAGNIFICATION_E2_DEG;
+    let k = a.cortical_speed_mm_per_min.max(0.0) / CORTICAL_MAGNIFICATION_K_MM;
+    (a.start_radius_deg.max(0.0) + e2) * (k * t_min.max(0.0)).exp() - e2
+}
+
+/// Field eccentricity (deg) of the advancing scintillating border at `t_min` minutes.
+///
+/// Cortical distance from the foveal representation is d(E) = K·ln(E + E2) (cortical
+/// magnification M(E) = K / (E + E2), K ≈ 17.3 mm, E2 ≈ 0.75°), so a constant cortical speed v
+/// gives E(t) = (E0 + E2)·e^{k t} − E2 with k = v / K. With v ≈ 3 mm/min the front starts slowly
+/// near fixation (~0.65°/min at 3°) and accelerates/enlarges toward the periphery, reaching the
+/// edge of the field after roughly 18 minutes. Capped at `max_radius_deg`.
+pub fn aura_border_radius_deg(a: &AuraDynamics, t_min: f64) -> f64 {
+    aura_front_raw_deg(a, t_min).min(a.max_radius_deg)
+}
+
+/// Field eccentricity (deg) of the trailing (recovering) edge of the negative scotoma, i.e. where
+/// the front was `AURA_RECOVERY_LAG_MIN` minutes earlier; `None` before any location has
+/// recovered.
+pub fn aura_trailing_radius_deg(a: &AuraDynamics, t_min: f64) -> Option<f64> {
+    (t_min > AURA_RECOVERY_LAG_MIN).then(|| aura_front_raw_deg(a, t_min - AURA_RECOVERY_LAG_MIN))
+}
+
+/// 0..1 visibility of the scintillating front: fades in over ~2.5 min, fades out as the front
+/// leaves the edge of the field, and is cut by the `duration_min` safety limit.
+pub fn aura_front_visibility(a: &AuraDynamics, t_min: f64) -> f64 {
+    let duration_min = a.duration_min.unwrap_or(40.0);
+    let t = clamp(t_min, 0.0, duration_min);
+    let resolve = 1.0 - smoothstep(clamp((t - (duration_min - 8.0)) / 8.0, 0.0, 1.0));
+    let max_r = a.max_radius_deg.max(1.0);
+    let exit = 1.0 - smoothstep(clamp((aura_front_raw_deg(a, t) - max_r) / (0.25 * max_r), 0.0, 1.0));
+    smoothstep(clamp(t / 2.5, 0.0, 1.0)) * exit * resolve
+}
+
 fn aura_at(a: &AuraDynamics, x: f64, y: f64, t_sec: f64) -> DefectEval {
     let sign = match a.side {
         Side::Right => 1.0,
@@ -300,24 +344,33 @@ fn aura_at(a: &AuraDynamics, x: f64, y: f64, t_sec: f64) -> DefectEval {
         };
     }
 
-    // Resolve by duration_min (default 40 min).
+    // Resolve by duration_min (default 40 min) as a safety limit.
     let resolve = 1.0 - smoothstep(clamp((t_min - (duration_min - 8.0)) / 8.0, 0.0, 1.0));
-    let r_base = (a.start_radius_deg + a.speed_deg_per_min * t_min).min(a.max_radius_deg);
+    let r_base = aura_border_radius_deg(a, t_min);
     let theta = y.atan2(x);
     let zig = 0.045 * (theta * 9.0 + t_min * 0.35).sin()
         + 0.022 * (theta * 21.0 - t_min * 0.8).sin();
     let r_border = (r_base * (1.0 + zig)).max(0.5);
     let d = x.hypot(y);
 
-    // Negative scotoma behind the advancing border.
+    // Negative scotoma behind the advancing border; cortex recovers `AURA_RECOVERY_LAG_MIN`
+    // minutes after the front has passed, so vision returns from fixation outward.
     let core_env = smoothstep(clamp(t_min / 3.0, 0.0, 1.0)) * resolve;
-    let inside = r_border - d;
+    let behind_front = r_border - d;
+    let inside = match aura_trailing_radius_deg(a, t_min) {
+        Some(r_trail) => behind_front.min(d - r_trail),
+        None => behind_front,
+    };
     let core_shape = smoothstep(clamp(inside / 1.5, 0.0, 1.0));
     let attenuation = clamp(0.93 * core_env * core_shape, 0.0, 1.0);
 
     // Positive scintillating (zig-zag) border.
-    let env = smoothstep(clamp(t_min / 2.5, 0.0, 1.0)) * resolve;
-    let width = a.border_width_deg.max(0.5);
+    let env = aura_front_visibility(a, t_min);
+    // The border also widens as it moves peripherally (inverse cortical magnification; damped
+    // with a square root so the band stays legible).
+    let e2 = CORTICAL_MAGNIFICATION_E2_DEG;
+    let widen = ((r_base + e2) / (a.start_radius_deg.max(0.5) + e2)).max(1.0).sqrt();
+    let width = a.border_width_deg.max(0.5) * widen;
     let band = (-((d - r_border) / width).powi(2) * 2.2).exp();
     let ziggle = 0.58 + 0.42 * (0.5 + 0.5 * (theta * 22.0 + t_min * 5.5).sin());
     let glow = 1.35 * env * band * ziggle;

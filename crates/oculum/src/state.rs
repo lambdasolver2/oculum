@@ -370,7 +370,7 @@ pub const TOUR_STEPS: [TourStep; 11] = [
     },
     TourStep {
         title: "The shimmering border",
-        body: "A migraine aura is cortical spreading depression over V1: a positive scintillating zig-zag border marches outward at ~2.5°/min in both eyes on the same side (homonymous), leaving a transient negative scotoma. Watch it cross the night street in both eyes.",
+        body: "A migraine aura is cortical spreading depression over V1: a positive scintillating zig-zag border starts near fixation and marches outward, speeding up in degrees per minute as it reaches the periphery (the wave travels ~3 mm/min across V1, and cortical magnification shrinks with eccentricity). It appears in both eyes on the same side (homonymous) and leaves a transient negative scotoma that recovers behind it. Watch it cross the night street in both eyes.",
         mode: Mode::Vision,
         scenario_id: ScenarioId::MigraineAura,
         scenario_t: Some(1080.0),
@@ -540,9 +540,13 @@ pub struct AppState {
     pub cell_o2: bool,
     /// Cells 2D: H&E histology instead of the (default) cell illustration.
     pub cell_histo: bool,
+    /// Cells scale: 2D (illustration / H&E) instead of the 3D diorama (independent of the eye camera).
+    pub cell_2d: bool,
     /// Eye view: show the anatomy sliders (cutaway, explode, light, ...) instead of the
     /// guided progression bar.
     pub show_adjust: bool,
+    /// Clock time of the last Vision Lab raster refresh (playback throttling).
+    pub last_vision_refresh: f64,
     pub cell_playing: bool,
     pub cell_selected: Option<i32>,
     pub cell_hovered: Option<i32>,
@@ -640,7 +644,9 @@ impl AppState {
             cell_sev: 0.0,
             cell_o2: false,
             cell_histo: false,
+            cell_2d: false,
             show_adjust: false,
+            last_vision_refresh: -1.0,
             cell_playing: false,
             cell_selected: None,
             cell_hovered: None,
@@ -853,6 +859,10 @@ impl AppState {
     /* --------------------------------- atlas -------------------------------- */
 
     pub fn select_structure(&mut self, id: Option<&'static str>) {
+        // Eye structures live at the eye scale (cross-links from other tabs land here).
+        if id.is_some() {
+            self.micro = false;
+        }
         self.selected = id;
     }
 
@@ -898,6 +908,10 @@ impl AppState {
         }
         self.camera = preset;
         self.pan = [0.0, 0.0];
+        // The Cutaway preset opens the globe (a closed globe would hide what it is meant to show).
+        if preset == CameraPreset::Cutaway && self.cutaway < 0.1 {
+            self.cutaway = 0.55;
+        }
         self.orbit_yaw = 0.0;
         self.orbit_pitch = 0.0;
         self.zoom = 1.0;
@@ -982,6 +996,13 @@ impl AppState {
 
     /// 2D / 3D switch: toggles between the textbook cross-section and the last 3D view.
     pub fn set_dimension_2d(&mut self, two_d: bool) {
+        // The Cells scale keeps its own 2D flag so the eye camera is never disturbed by it.
+        if self.micro {
+            self.cell_2d = two_d;
+            self.pan = [0.0, 0.0];
+            self.zoom = 1.0;
+            return;
+        }
         if two_d {
             self.set_camera(CameraPreset::Section);
         } else if self.camera == CameraPreset::Section {
@@ -1022,7 +1043,8 @@ impl AppState {
     /// Multiply the current magnification, clamped to a useful macro-to-context range.
     pub fn zoom_by(&mut self, factor: f32) {
         if factor.is_finite() && factor > 0.0 {
-            self.zoom = (self.zoom * factor).clamp(0.45, 2.6);
+            let max = if self.micro { 4.0 } else { 2.6 };
+            self.zoom = (self.zoom * factor).clamp(0.45, max);
         }
     }
 
@@ -1297,6 +1319,12 @@ impl AppState {
             Eye::OS => MonocularEye::OS,
             _ => MonocularEye::OD,
         });
+        // Tour steps are eye-scale views: leave the Cells scale and stop other animations.
+        self.micro = false;
+        self.cell_playing = false;
+        self.auto_rotate = false;
+        self.pointer_drag = false;
+        self.interact_until = 0.0;
         self.mode = step.mode;
         self.scenario_id = step.scenario_id;
         self.scenario_t = scenario_t;

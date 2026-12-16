@@ -46,7 +46,7 @@ Approximate clinical limits for a healthy adult (Goldmann III4e / kinetic perime
 | `blindspot` | fixed physiological blind spot | optic nerve head (every eye, OD +15°/OS −15°) |
 | `sector` (wedge from origin or apex) | altitudinal/sector loss respecting horizontal raphe | BRAO / Susac, retinal artery occlusion |
 | `hemifield` (optionally curved/sparing) | homonymous half-field loss (same side in both eyes) | migraine aura / post-chiasmal lesion / TIA comparator |
-| `central` (ring/disc around fixation) | central/cecocentral scotoma | mitochondrial, optic neuropathy, macular disease |
+| `central` (ring/disc around fixation) | central/cecocentral scotoma (cecocentral = optic-nerve/LHON pattern); perifoveal ring (MIDD maculopathy) | optic neuropathy, macular disease, mitochondrial |
 | `ring` / `arc` | ring scotoma / arcuate scotoma | retina pigmentosa comparator, glaucoma arcuate |
 | `aura` (dynamic crescent/zigzag) | **positive** shimmering, sparkling, expanding zigzag border with negative core | migraine aura (cortical spreading depression); visual snow/flash variants |
 | `shimmer` (perilesional) | scintillation/flash on blink around scotoma | vasospasm, migraine, photopsia |
@@ -65,10 +65,12 @@ so defects feel organic rather than hard holes. A dead scotoma can be `depth 1` 
   probability toggle leaves one small scotoma after resolution. Episode time scrubber
   0–10 min with play at realistic 1 s = 1 min? (Let play map 1 real second = 30 episode
   seconds so it is watchable; show clock.)
-- **Scintillating aura march:** positive zigzag border expands from near fixation toward
-  periphery at ~2–3°/min; core behind border becomes negative scotoma. Simulated over
-  0–30 min, homonymous (same side in OD and OS); for the Oct 2026 "half vision gone" we
-  include a 0–40 min view plus a persistent dense comparator (TIA/stroke) with no shimmer.
+- **Scintillating aura march:** positive zigzag border expands from near fixation toward the
+  periphery; a constant ~3 mm/min cortical speed becomes an accelerating field border through
+  cortical magnification (E(t) = (E0 + 0.75)·e^{t·v/17.3} − 0.75); core behind border becomes a
+  negative scotoma that recovers from fixation outward. Homonymous (same side in OD and OS); for the
+  waking half-field event (duration and degree of recovery unknown; records unavailable) we include
+  a 0–40 min view plus a sudden dense comparator with no shimmer (transient = TIA, persistent = stroke).
 - **Cumulative 10-year timeline:** 2014→2026 slider adds permanent spots progressively
   (seeded list with dates: 3 early 2014–2017, 4 mid 2018–2023, new larger spot mid-2025,
   2026 enlargement, etc.). Display estimated central-30° loss % over time; OD worse.

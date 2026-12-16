@@ -18,6 +18,8 @@ pub use baseline::{
     make_baseline_model,
 };
 pub use field::{
+    AURA_RECOVERY_LAG_MIN, CORTICAL_MAGNIFICATION_E2_DEG, CORTICAL_MAGNIFICATION_K_MM,
+    aura_border_radius_deg, aura_front_visibility, aura_trailing_radius_deg,
     BLIND_SPOT_FEATHER, BLIND_SPOT_RX, BLIND_SPOT_RY, binocular_metrics, blind_spot_attenuation,
     blind_spot_for, evaluate_binocular, evaluate_eye, evaluate_field, field_metrics,
     field_to_retinal, field_to_retinal_arc_mm, inside_normal_field, natural_limit_deg,
