@@ -37,7 +37,7 @@ pub(crate) fn stage_btn(
     active: bool,
     on_press: impl Fn(&mut AppState) + 'static,
 ) -> El {
-    control(label, active, 8.8, on_press).h(21.0)
+    control(label, active, 8.8, on_press).px(6.).h(21.0)
 }
 
 fn control(
@@ -46,23 +46,7 @@ fn control(
     size: f32,
     on_press: impl Fn(&mut AppState) + 'static,
 ) -> El {
-    let label = label.into();
-    el()
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .h(30.0)
-        .px(6.0)
-        .center()
-        .radius(16.0)
-        .fill(if active { ACCENT } else { CARD })
-        .hover_fill(if active { ACCENT_INK } else { CARD_HI })
-        .press_fill(if active { ACCENT } else { ACCENT_DIM })
-        .child(txt(label, size, 650.0, if active { BG } else { TEXT }).single_line())
-        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            on_press(s);
-            tx.instant();
-        })
+    segment_button(label,active,size,on_press)
 }
 
 fn instrument(group: El) -> El {
@@ -825,7 +809,6 @@ pub(crate) fn style_switch(s: &AppState) -> El {
         r = r.child(
             control(st.label(), s.style == st, 9.5, move |s| s.style = st)
                 .label(format!("Style: {}", st.label()))
-                .px(4.0)
                 .grow(1.0),
         );
     }
@@ -916,7 +899,7 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
             if s.ray_tracing { "ray-traced" } else { "realtime" }), 9.8, 600.0, PANEL_TEXT).px(8.0));
     }
     if !s.left_open && center_w >= 860.0 {
-        r = r.child(style_switch(s).w(220.0));
+        r = r.child(style_switch(s).w(252.0));
     }
     r
 }

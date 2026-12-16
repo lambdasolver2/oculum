@@ -173,7 +173,7 @@ fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
             600.0,
             if active { BG } else { PANEL_TEXT },
         ))
-        .on_press(move |s: &mut AppState| s.set_mode(mode));
+        .on_press(move |s: &mut AppState,tx:&mut Tx| {s.set_mode(mode);tx.instant();});
     if !compact {
         tab = tab.child(
             el()
@@ -188,7 +188,7 @@ fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
 }
 
 fn render_controls(s: &AppState, w: f32) -> El {
-    let narrow = w < 1200.0;
+    let narrow = (860.0..980.0).contains(&w);
     let ray_on = s.ray_tracing;
     let ray_btn = el()
         .key("ray-toggle")
@@ -209,34 +209,15 @@ fn render_controls(s: &AppState, w: f32) -> El {
             let on = !s.ray_tracing;
             s.set_ray_tracing(on);
         });
-    // Quality: fixed-width segmented control (all options visible, one font size, centred text).
-    let q_seg = |label: &'static str, q: Quality, w: f32| -> El {
-        let active = s.quality == q;
-        el()
-            .role("button")
+    let q_seg = |label: &'static str, q: Quality| -> El {
+        segment_button(label,s.quality==q,10.,move|s|s.set_quality(q))
             .label(format!("Render quality: {}", q.label()))
-            .focusable(true)
-            .h(28.0)
-            .w(w)
-            .center()
-            .fill(if active { ACCENT } else { CARD })
-            .hover_fill(if active { ACCENT } else { CARD_HI })
-            .radius(14.0)
-            .child(txt(label, 10.0, 600.0, if active { BG } else { PANEL_TEXT }).align(rune::Align::Center))
-            .on_press(move |s: &mut AppState| s.set_quality(q))
     };
-    let quality_btn = row()
+    let quality_btn = segmented()
         .key("quality-seg")
-        .gap(CONTROL_GAP)
-        .h(36.0)
-        .px(3.)
-        .center_y()
-        .radius(18.0)
-        .border(1.0, BORDER)
-        .fill(CARD)
-        .child(q_seg("Fast", Quality::Performance, 40.0))
-        .child(q_seg("Balanced", Quality::Balanced, 58.0))
-        .child(q_seg(if narrow { "Max" } else { "Cinematic" }, Quality::Cinematic, if narrow { 38.0 } else { 62.0 }));
+        .child(q_seg("Fast", Quality::Performance))
+        .child(q_seg("Balanced", Quality::Balanced))
+        .child(q_seg(if narrow { "Max" } else { "Cinematic" }, Quality::Cinematic));
     row().w_full().gap(6.0).flex_wrap().child(quality_btn).child(ray_btn)
 }
 
@@ -262,7 +243,7 @@ fn topbar(s: &AppState, w: f32) -> El {
     } else if s.mode == Mode::Atlas {
         eye::view::dim_switch(s)
     } else {
-        button("Eye anatomy", false, |s| s.set_mode(Mode::Atlas))
+        el()
     };
     row()
         .w_full()

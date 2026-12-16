@@ -28,20 +28,7 @@ copy_page() {
   cp apps/web/anatomy/scans/{*.bin,README.md} "$out/anatomy/scans/"
   cp -r apps/web/anatomy/{sections,exams} "$out/anatomy/"
   rm -f "$out/app.d.ts" "$out/app_bg.wasm.d.ts"
-  # Build id polled by the page shell: an open browser reloads itself when a new build appears.
-  local gid sha
-  gid=web
-  sha=$(sha1sum "$out/app_bg.wasm" | cut -c1-12)
-  local page
-  page=$(cat "$out/index.html" "$out/render.js" "$out/vision.js" apps/web/sw.js "$out/anatomy/"*.mesh "$out/anatomy/detail/"*.mesh "$out/anatomy/extras/"*.mesh "$out/anatomy/archive/"*.idx "$out/anatomy/volumes/"*.ctz "$out/anatomy/radiograph/"*.gray "$out/anatomy/"*.bin "$out/anatomy/volumes/"*.bin "$out/anatomy/scans/"*.bin "$out/anatomy/voxels/"*.vox "$out/anatomy/sections/"*.rgb "$out/anatomy/exams/"*.bin | sha1sum | cut -c1-8)
-  sed "s/__BUILD_ID__/$sha-$page/g" apps/web/sw.js > "$out/sw.js"
-  # Include all generated Rune bridge chunks. Asset URLs are relative to the
-  # service-worker scope so the same bundle works at a Pages subpath.
-  (cd "$out" && find anatomy snippets -type f ! -name fibres.bin \( -name '*.mesh' -o -name '*.js' -o -name '*.idx' -o -name '*.gray' -o -name '*.ctz' -o -name '*.bin' -o -name '*.vox' -o -name '*.rgb' \) -print | sort) > "$out/offline.txt"
-  printf '%s\n' ./ index.html app.js render.js vision.js app_bg.wasm Inter-Medium.ttf Inter-Regular.ttf Inter-SemiBold.ttf >> "$out/offline.txt"
-  if [[ -s "$out/spell.wasm" ]]; then echo spell.wasm >> "$out/offline.txt"; fi
-  # Content hashes only: an identical rebuild never prompts a reload.
-  printf '{"build":"%s-%s-%s"}\n' "$gid" "$sha" "$page" > "$out/version.json"
+  python3 scripts/cache.py "$out"
 }
 case "${1:-dev}" in
   dev)

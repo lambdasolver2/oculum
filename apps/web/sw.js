@@ -1,82 +1,105 @@
-// Browser-only storage bridge. Rune owns every view and interaction.
-const prefix = 'oculum-static-' + self.registration.scope + '-';
-const cacheName = prefix + '__BUILD_ID__';
+// The build supplies hashes of the actual files served under this Pages scope.
+const files = __FILE_HASHES__;
 const root = new URL(self.registration.scope);
-const anatomy = /^anatomy\/(?:(?:(?:detail|extras)\/)?[\w-]+\.mesh|archive\/[\w-]+\.idx|radiograph\/[\w-]+\.gray|volumes\/[\w-]+\.(?:ctz|bin)|(?:scans|exams)\/[\w-]+\.bin|sections\/\d+\.rgb|mr-(?:male|female)\.bin|voxels\/[\w-]+\.vox)$/;
-const shell = /^(?:\.\/|index\.html|(?:app|render|vision)\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js)$/;
-self.addEventListener('install', event => {
-  event.waitUntil(self.skipWaiting());
-});
+const cacheName = `oculum-files-${root.href}`;
+const legacyPrefix = `oculum-static-${root.href}-`;
+const pending = new Map();
+const known = path => Object.hasOwn(files, path);
+function key(path) {
+  const url = new URL(path, root);
+  url.searchParams.set('sha256', files[path]);
+  return url.href;
+}
+
+// Bring forward downloads from the old build-wide cache once. Check each
+// file separately and migrate sequentially to bound peak memory.
+async function maintain() {
+  const store = await caches.open(cacheName);
+  const current = new Set(Object.keys(files).map(key));
+  for (const request of await store.keys()) {
+    if (!current.has(request.url)) await store.delete(request);
+  }
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(legacyPrefix)) continue;
+    const old = await caches.open(name);
+    for (const request of await old.keys()) {
+      const path = new URL(request.url).pathname.slice(root.pathname.length) || 'index.html';
+      if (!known(path) || await store.match(key(path))) continue;
+      const response = await old.match(request);
+      if (!response) continue;
+      const hash = await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer());
+      if (btoa(String.fromCharCode(...new Uint8Array(hash))) === files[path]) {
+        await store.put(key(path), response);
+      }
+    }
+    await caches.delete(name);
+  }
+}
+
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) {
-      if (key.startsWith(prefix) && key !== cacheName) await caches.delete(key);
-    }
+    try { await maintain(); } catch (e) { console.warn('Atlas cache maintenance:', e); }
     await self.clients.claim();
   })());
 });
+
+async function download(store, path, background) {
+  const url = new URL(path, root);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // Check the decoded response against the manifest before caching it.
+      // This also rejects truncated transfers and mixed deployment versions.
+      const response = await fetch(url, {
+        integrity: `sha256-${files[path]}`,
+        priority: background ? 'low' : 'auto',
+        cache: 'reload',
+      });
+      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+      try {
+        await store.put(key(path), response.clone());
+      } catch (error) {
+        if (background) throw error;
+        // A full cache must not prevent a foreground view from opening.
+      }
+      return response;
+    } catch (error) {
+      if (error.name === 'QuotaExceededError' || attempt >= 2) throw error;
+    }
+  }
+}
+
+async function load(path, background, retry) {
+  const store = await caches.open(cacheName);
+  const saved = await store.match(key(path), {ignoreVary:true});
+  if (saved && !retry) return saved;
+  // A click can request the same image as the background preloader.
+  if (!pending.has(path)) {
+    pending.set(path, download(store, path, background).finally(() => pending.delete(path)));
+  }
+  return (await pending.get(path)).clone();
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
-  // The Rune offline panel requests one asset per step. Only the worker
-  // knows the active cache version. A successful response means the body
-  // has been fully stored, rather than just receiving its HTTP headers.
-  if (request.method === 'GET' && url.origin === root.origin &&
-      url.pathname === root.pathname + 'offline-step') {
-    event.respondWith((async () => {
-      const path = url.searchParams.get('asset') || '';
-      if (!shell.test(path) && !anatomy.test(path))
-        return new Response(null, {status:400});
-      const key = new URL(path,root).href;
-      const cache = await caches.open(cacheName);
-      if (!(await cache.match(key))) {
-        for(let attempt=0;attempt<3;attempt++){
-          try {
-            const response=await fetch(key,{priority:'low',cache:attempt?'reload':'default'});
-            if (!response.ok) return new Response(null,{status:response.status});
-            await cache.put(key,response);
-            break;
-          } catch(error) {
-            if(error.name==='QuotaExceededError') return new Response(null,{status:507});
-            if(attempt===2) throw error;
-          }
-        }
-      }
-      return new Response(null,{status:204, headers:{'Cache-Control':'no-store'}});
-    })().catch(() => new Response(null, {status:503})));
-    return;
-  }
   if (request.method !== 'GET' || url.origin !== root.origin ||
       !url.pathname.startsWith(root.pathname) || request.headers.has('Range')) return;
-  const path = url.pathname.slice(root.pathname.length);
-  const asset = anatomy.test(path);
-  if (!asset && path && !shell.test(path)) return;
-  event.respondWith((async () => {
-    const store = await caches.open(cacheName).catch(() => null);
-    if (!store) return fetch(request);
-    const key = new URL(path, root).href;
-    const saved = await store.match(key);
-    if (asset && saved && !Number(url.searchParams.get('attempt'))) return saved;
-    // Workers import the same glue as the page. Reuse this build's cached
-    // modules and verify small responses before passing them to Chrome:
-    // a forwarded preview can close a stream after returning 200 headers.
-    const module = path.endsWith('.js') || path.endsWith('.ttf');
-    // Looking up the client during a module worker's bootstrap can wait for
-    // that same worker to finish loading. Use the import's referrer instead.
-    if (module && saved && !url.search &&
-        (path.startsWith('snippets/') || /\/(?:render|vision)\.js$/.test(request.referrer))) return saved;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const response = await fetch(request, attempt ? {cache: 'reload'} : {});
-        if (response.status === 200) {
-          if (module) await response.clone().arrayBuffer();
-          event.waitUntil(store.put(key, response.clone()).catch(() => {}));
-        }
-        return response;
-      } catch (error) {
-        if (saved) return saved;
-        if (!module || attempt >= 2) throw error;
-      }
+  const path = url.pathname.slice(root.pathname.length) || 'index.html';
+  if (path === 'offline-step') {
+    const asset = url.searchParams.get('asset');
+    if (!known(asset)) {
+      event.respondWith(new Response(null, {status:400}));
+      return;
     }
-  })());
+    event.respondWith(load(asset, true, false)
+      .then(() => new Response(null, {status:204, headers:{'Cache-Control':'no-store'}}))
+      .catch(e => new Response(null, {status:e.name === 'QuotaExceededError' ? 507 : 503})));
+    return;
+  }
+  // version.json and the worker update check always go to the server.
+  if (!known(path)) return;
+  const retry = request.cache === 'no-store' || Number(url.searchParams.get('attempt')) > 0 ||
+    Number(url.searchParams.get('r')) > 0;
+  event.respondWith(load(path, false, retry).catch(() => fetch(request)));
 });

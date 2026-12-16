@@ -124,6 +124,7 @@ const FILMS: &[Film] = &[
 
 #[derive(Default)]
 pub struct Player {
+    entering: Cell<bool>,
     film: usize,
     pub elapsed: f32,
     pub playing: bool,
@@ -133,6 +134,13 @@ pub struct Player {
     fast: bool,
 }
 impl Player {
+    pub fn enter(&mut self){
+        self.ready.set(false);
+        self.failed.set(false);
+        self.covered.set(false);
+        self.entering.set(true);
+        self.playing=self.elapsed<DURATION;
+    }
     fn chapter(&self) -> usize {
         ((self.elapsed / CHAPTER) as usize).min(3)
     }
@@ -161,7 +169,7 @@ pub fn poll(s: &mut AppState, dt: f32, tx: &mut Tx) -> bool {
     if p.playing && p.ready.get() {
         p.seek(p.elapsed + dt * if p.fast { 2.0 } else { 1.0 });
     }
-    tx.wake_after(Duration::from_millis(if p.ready.get() { 33 } else { 120 }));
+    tx.wake_after(Duration::from_millis(if p.ready.get() { 33 } else { 40 }));
     true
 }
 
@@ -348,6 +356,7 @@ fn legend(kind: Mechanism, step: usize) -> &'static str {
 
 // Each anatomical shot has one moving annotation, projected with the render camera.
 struct Shot {
+    params: [f32;36],
     source: &'static str,
     shader: ElementShader,
     label: &'static str,
@@ -443,6 +452,7 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             ([-2.59, -1.87, -10.46], "Inferior arcade")
         };
         Shot {
+            params:u,
             source: eye::EYE_WGSL,
             shader: ElementShader::new(eye::EYE_WGSL).uniforms(uniforms(&u)),
             label,
@@ -523,6 +533,7 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             eye::project_point_m(&cfg, aspect, anchor, w, h, false)
         };
         Shot {
+            params:{let mut p=[0.;36];p[..u.len()].copy_from_slice(&u);p},
             source: cells::CELLS_WGSL,
             shader: ElementShader::new(cells::CELLS_WGSL).uniforms(uniforms(&u)),
             label,
@@ -552,6 +563,7 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             _ => "Lodged embolus",
         };
         Shot {
+            params:[0.;36],
             source: DETAIL,
             shader,
             label,
@@ -577,7 +589,19 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
     let chrome = if compact { 253. } else { 208. } + if mobile { 52. } else { 0. };
     let h = (m.main_h - chrome).clamp(150., w * 1.35);
     let scene = shot(s, w, h);
-    let status = cx.shader_status(&ShaderSpec::new(scene.source));
+    let entering=p.entering.replace(false);
+    if entering {cx.wake_at_unix(cx.unix_ms()+16);}
+    let (rendered,status)=if entering {
+        (el(),ShaderStatus::Pending)
+    }else if cfg!(target_arch="wasm32") && scene.source!=DETAIL {
+        #[cfg(target_arch="wasm32")]
+        {eye::tiles::playback::surface(p.film*4+step,scene.params,scene.source==cells::CELLS_WGSL,p.playing,w,h)}
+        #[cfg(not(target_arch="wasm32"))]
+        {unreachable!()}
+    }else{
+        let status=cx.shader_status(&ShaderSpec::new(scene.source));
+        (eye::raster_layer(scene.shader,w,h,if p.playing {600_000.}else{f32::INFINITY}),status)
+    };
     p.covered.set(mobile && s.phone_sheet != 0);
     p.failed.set(status == ShaderStatus::Failed);
     p.ready.set(status == ShaderStatus::Ready);
@@ -587,21 +611,7 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
         .fill(STAGE)
         .radius(15.)
         .clip_rounded(15.)
-        .child(
-            eye::raster_layer(
-                scene.shader,
-                w,
-                h,
-                if !p.playing || scene.source == DETAIL {
-                    f32::INFINITY
-                } else if scene.source == cells::CELLS_WGSL {
-                    200_000.
-                } else {
-                    360_000.
-                },
-            )
-            .key("case-shot"),
-        );
+        .child(rendered.key("case-shot"));
     if !p.ready.get() {
         image = image.child(
             row()
@@ -619,6 +629,13 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
                     GOLD,
                 )),
         );
+        if !p.failed.get(){
+            let width=(w-32.).min(196.);
+            let offset=(width-48.)*(s.clock as f32*1.6%2.-1.).abs();
+            image=image.child(el().key("simulation-loading").absolute((w-width)*0.5,h*0.45+28.)
+                .size(width,5.).radius(3.).fill(BORDER_HI)
+                .child(el().absolute(offset,0.).size(48.,5.).radius(3.).fill(GOLD)));
+        }
     } else if step == 3 {
         for (x, name) in [(0.25, "Left eye"), (0.75, "Right eye")] {
             image = image.child(

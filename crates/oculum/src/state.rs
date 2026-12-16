@@ -830,7 +830,7 @@ impl AppState {
         if mode == Mode::Simulation {
             self.exit_tour();
             self.left_open = true;
-            self.simulation.playing = self.simulation.elapsed < crate::simulation::DURATION;
+            self.simulation.enter();
         }
         if leaving_atlas {
             self.ray_tracing = false;

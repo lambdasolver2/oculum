@@ -44,7 +44,7 @@ pub(super) fn cancelled(frame: &Frame) -> bool {
     if IN_WORKER.get() {
         return CANCELLED.get() && frame.quality == Quality::Still;
     }
-    !VIEW.with_borrow(|v| frame.wanted(v))
+    !playback::busy(frame.quality.lane()) && !VIEW.with_borrow(|v| frame.wanted(v))
 }
 pub(super) fn cancel() {
     CLIENT.with_borrow(|client| {

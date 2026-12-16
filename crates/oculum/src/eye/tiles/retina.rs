@@ -48,9 +48,10 @@ pub(super) fn plan(s: &AppState, m: &crate::theme::Metrics, dpi: f32) {
         ))
     });
 }
+pub(super) fn busy()->bool { STATE.with_borrow(|r| r.busy) }
 pub(super) fn prepare() {
     STATE.with_borrow_mut(|r| {
-        if r.primed || r.busy || r.failed {
+        if r.primed || r.busy || r.failed || playback::busy(RETINA) {
             return;
         }
         if let Some((scene, w, h)) = r.warm {
@@ -148,7 +149,7 @@ pub(crate) fn surface(
             .frame
             .as_ref()
             .is_none_or(|f| !same_view(f.scene, scene));
-        if !current && !r.busy && !r.failed && now >= r.start_at {
+        if !current && !r.busy && !r.failed && !playback::busy(RETINA) && now >= r.start_at {
             r.busy = true;
             r.primed = true;
             render(scene, rw, rh);

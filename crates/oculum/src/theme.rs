@@ -488,6 +488,17 @@ pub fn metric_row(label: &str, value: String, color: Color) -> El {
 
 pub const TOPBAR_H: f32 = 52.0;
 pub const CONTROL_GAP:f32=6.;
+/// Let text determine the width; preserve the same inset in either state.
+pub fn segment_button(label:impl Into<String>,active:bool,size:f32,action:impl Fn(&mut crate::state::AppState) + 'static)->El{
+    let label=label.into();
+    el().role("button").label(label.clone()).focusable(true)
+        .h(30.).px(10.).center().radius(16.)
+        .fill(if active {ACCENT}else{CARD})
+        .hover_fill(if active {ACCENT_INK}else{CARD_HI})
+        .press_fill(if active {ACCENT}else{ACCENT_DIM})
+        .child(txt(label,size,650.,if active{BG}else{TEXT}).single_line())
+        .on_press(move|s:&mut crate::state::AppState,tx:&mut Tx|{action(s);tx.instant();})
+}
 pub fn segmented()->El {
     row().gap(CONTROL_GAP).center_y().padding(4.).radius(22.).fill(glass()).border(1.,BORDER)
 }

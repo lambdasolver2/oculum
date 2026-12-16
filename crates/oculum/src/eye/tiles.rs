@@ -13,6 +13,7 @@ use wasm_bindgen_futures::spawn_local;
 use wgpu::*;
 pub(crate) mod retina;
 mod worker;
+pub(crate) mod playback;
 
 /// Initialize transport only once the atlas has an interactive first frame.
 /// No eye camera, graphics device or full-detail shader is needed yet.
@@ -260,7 +261,7 @@ pub fn pick(x: f32, y: f32) -> Option<i32> {
 impl View {
     fn dispatch(&mut self, scene: Scene, quality: Quality) {
         let lane = quality.lane();
-        if self.busy[lane] || self.failed[lane] {
+        if self.busy[lane] || self.failed[lane] || playback::busy(lane) {
             return;
         }
         let class = quality.class(scene.camera);
@@ -460,9 +461,11 @@ pub fn surface(
 pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
     let active = s.mode == Mode::Atlas && !s.body.active && !s.micro && s.mri.is_none();
     let cells = s.mode == Mode::Atlas && !s.body.active && s.micro && s.mri.is_none();
-    if active || cells || s.body.active {
+    let sim=s.mode==Mode::Simulation && !s.body.active;
+    if active || cells || sim || s.body.active {
         worker::check_startup();
     }
+    let film_changed=playback::poll(sim,tx);
     let retina_changed = retina::poll(cells, tx);
     VIEW.with_borrow_mut(|v| {
         if !active && (!s.body.active || v.prefetch.is_none()) {
@@ -549,7 +552,7 @@ pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
         if loading {
             tx.wake_after(Duration::from_millis(75));
         }
-        retina_changed || (active && (changed || loading))
+        film_changed || retina_changed || (active && (changed || loading))
     })
 }
 struct Renderer {

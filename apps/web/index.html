@@ -68,10 +68,10 @@
     </div>
   </div>
   <script type="module">
-    if ('serviceWorker' in navigator && window.isSecureContext) {
-      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
-        .catch(() => console.info('Offline cache unavailable'));
-    }
+    const cacheRegistration = 'serviceWorker' in navigator && window.isSecureContext
+      ? navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+          .catch(() => null)
+      : Promise.resolve(null);
     const boot = document.getElementById('boot');
     const err = document.getElementById('boot-error');
     const fill = document.getElementById('boot-fill');
@@ -139,6 +139,14 @@
     }
     try {
       setProgress(12, 'Loading WebAssembly JavaScript module…', 'MODULE');
+      // Let the worker retain the very first Wasm download, too. Never
+      // block startup indefinitely when browser storage is disabled.
+      if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
+        await Promise.race([sleep(2500), cacheRegistration.then(reg => {
+          if (!reg || navigator.serviceWorker.controller) return;
+          return new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true}));
+        })]);
+      }
       // Retry the module fetch a couple of times: navigation from another heavy WebGPU page can
       // abort the first fetch in some browsers; a fresh fetch succeeds without bugging the user.
       let mod = null;
@@ -151,7 +159,7 @@
           await sleep(250 * (attempt + 1));
         }
       }
-      setProgress(32, 'Downloading the anatomy atlas…', 'WASM');
+      setProgress(32, 'Loading the anatomy atlas…', 'WASM');
       let inited = false;
       let lastErr = null;
       for (let attempt = 0; attempt < 3 && !inited; attempt++) {
@@ -202,8 +210,7 @@
             return (await r.json()).build || null;
           } catch (_) { return null; }
         };
-        const first = await read();
-        if (!first) return;
+        const first = '__BUILD_ID__';
         let lastInput = performance.now();
         let pressed = false;
         const touch = () => { lastInput = performance.now(); };
@@ -229,7 +236,12 @@
           if (!pending) {
             if (document.hidden) return;
             const now = await read();
-            if (now && now !== first) { pending = true; showBanner(); }
+            if (now && now !== first) {
+              const reg = await cacheRegistration;
+              if (reg) await reg.update().catch(() => {});
+              pending = true;
+              showBanner();
+            }
             return;
           }
           if (!pressed && performance.now() - lastInput > 30000) location.reload();
