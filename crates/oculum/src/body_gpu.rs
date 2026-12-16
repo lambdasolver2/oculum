@@ -12,14 +12,14 @@ use wgpu::{util::DeviceExt, *};
 struct Layer {
     vertices: Buffer,
     indices: Buffer,
-    count: u32,
+    ranges: Vec<(usize, std::ops::Range<u32>)>,
 }
 struct Studio {
     dev: Device,
     queue: Queue,
     geometry: RenderPipeline,
     lighting: RenderPipeline,
-    layers: [Option<Layer>; 15],
+    layers: [Option<Layer>; 32],
 }
 pub struct Frame {
     pub width: u32,
@@ -32,7 +32,7 @@ pub struct Job {
     pub key: u64,
     pub width: u32,
     pub height: u32,
-    pub view: [f32; 16],
+    pub view: [f32; 20],
     pub colors: Vec<u32>,
     pub mask: u32,
 }
@@ -75,7 +75,8 @@ async fn prepare(job: &Job) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         GPU.set(Some(Studio::new(dev, queue)));
     }
-    for (i, layer) in LAYERS.iter().enumerate() {
+    for i in 0..32 {
+        let layer = LAYERS[i % 16];
         if job.mask & (1 << i) == 0 || GPU.with_borrow(|g| g.as_ref().unwrap().layers[i].is_some())
         {
             continue;
@@ -89,12 +90,18 @@ async fn prepare(job: &Job) -> Result<(), String> {
         let (v, n) = catalog()
             .parts
             .iter()
-            .filter(|p| p.layer == i)
+            .filter(|p| p.pack() == i)
             .fold((0, 0), |(v, n), p| {
                 (v + p.vertex_count * 24, n + p.index_count)
             });
         let load = |attempt| async move {
-            let url = format!("anatomy/{}.mesh?pack=2&attempt={attempt}", layer.0);
+            let folder = if i >= 16 && i != 25 { "detail/" } else { "" };
+            let file = match i {
+                30 => "attachments",
+                25 => "mr-eye",
+                _ => layer.0,
+            };
+            let url = format!("anatomy/{folder}{file}.mesh?pack=4&attempt={attempt}");
             let response: web_sys::Response =
                 JsFuture::from(web_sys::window().unwrap().fetch_with_str(&url))
                     .await
@@ -121,7 +128,17 @@ async fn prepare(job: &Job) -> Result<(), String> {
             g.layers[i] = Some(Layer {
                 vertices: g.upload(&raw[..v], BufferUsages::VERTEX),
                 indices: g.upload(&raw[v..], BufferUsages::INDEX),
-                count: n as u32,
+                ranges: catalog()
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.pack() == i)
+                    .scan(0u32, |offset, (id, p)| {
+                        let start = *offset;
+                        *offset += p.index_count as u32;
+                        Some((id + 1, start..*offset))
+                    })
+                    .collect(),
             });
         });
     }
@@ -227,7 +244,8 @@ impl Studio {
         );
         let colors = self.upload(
             &job.colors
-                .into_iter()
+                .iter()
+                .copied()
                 .flat_map(u32::to_le_bytes)
                 .collect::<Vec<_>>(),
             BufferUsages::STORAGE,
@@ -295,7 +313,23 @@ impl Studio {
                     let layer = layer.as_ref().unwrap();
                     pass.set_vertex_buffer(0, layer.vertices.slice(..));
                     pass.set_index_buffer(layer.indices.slice(..), IndexFormat::Uint32);
-                    pass.draw_indexed(0..layer.count, 0, 0..1);
+                    // Skip hidden meshes, coalescing adjacent visible ranges.
+                    let mut visible = 0..0;
+                    for (id, span) in &layer.ranges {
+                        if job.colors[*id] == 0 {
+                            continue;
+                        }
+                        if visible.end != span.start {
+                            if !visible.is_empty() {
+                                pass.draw_indexed(visible.clone(), 0, 0..1);
+                            }
+                            visible.start = span.start;
+                        }
+                        visible.end = span.end;
+                    }
+                    if !visible.is_empty() {
+                        pass.draw_indexed(visible, 0, 0..1);
+                    }
                 }
             } else {
                 pass.draw(0..3, 0..1);

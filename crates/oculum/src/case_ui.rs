@@ -99,6 +99,7 @@ fn case_left(_s: &AppState, m: &Metrics) -> El {
                 .child(eyebrow("CASE DOSSIER"))
                 .child(section_title("Contents")),
         )
+        .child(button("Simulate the patient case", true, |s| s.set_mode(Mode::Simulation)))
         .child(toc)
         .child(rule_line())
         .child(

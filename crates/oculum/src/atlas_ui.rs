@@ -416,6 +416,23 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
     c
 }
 
+pub(crate) fn eye_system(s: &AppState, m: &Metrics) -> El {
+    let mut branch = col().w_full().gap(8.0).pl(10.0)
+        .border_sides([0.0,0.0,0.0,1.0], GOLD.alpha(0.42))
+        .child(eyebrow("2  ·  EYE"))
+        .child(row().gap(5.).flex_wrap()
+            .child(button("Connections",false,|s|crate::body::connections(s,0)))
+            .child(button("Orbital MRI",false,crate::mr_eye::open)))
+        .child(button("Simulation · patient case", true, |s| s.set_mode(Mode::Simulation)).w_full().h(31.0));
+    if !s.micro {
+        branch = branch.child(style_switch(s)).child(crate::render_controls(s,m.w));
+    } else {
+        branch = branch.child(block_title("CELLULAR RETINA"));
+    }
+    col().w_full().gap(12.0).child(crate::body::system_picker(&s.body))
+        .child(branch).child(rule_line())
+}
+
 fn atlas_left(s: &AppState, m: &Metrics) -> El {
     if !m.left_open {
         return panel_rail(m.left_rail_x(), 8.0, "Open anatomy browser", true);
@@ -450,6 +467,7 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
         .padding(12.0)
         .gap(10.0)
         .child(search_box(s))
+        .child(eye_system(s,m))
         .child(row().gap(5.0).flex_wrap()
             .child(button("Dissect", s.dissect, |s| { s.dissect = !s.dissect; s.isolate = false; }))
             .child(button("Quiz", false, |s| s.quiz_step(0)))
@@ -483,7 +501,7 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
                         .w_full()
                         .justify_between()
                         .center_y()
-                        .child(block_title("SYSTEMS"))
+                        .child(block_title("EYE LAYERS"))
                         .child(
                             row()
                                 .gap(8.0)
@@ -795,7 +813,7 @@ fn atlas_right(s: &AppState, m: &Metrics) -> El {
 
 /// Style: Realistic (default) · Textbook · Engraving — applies to 2D and 3D.
 pub(crate) fn style_switch(s: &AppState) -> El {
-    let mut r = row().radius(2.0).border(1.0, BORDER);
+    let mut r = row().w_full().gap(3.0).flex_wrap();
     for st in crate::state::RenderStyle::ALL {
         let active = s.style == st;
         r = r.child(
@@ -803,7 +821,7 @@ pub(crate) fn style_switch(s: &AppState) -> El {
                 .role("button")
                 .label(format!("Style: {}", st.label()))
                 .focusable(true)
-                .h(21.0)
+                .h(26.0)
                 .px(6.0)
                 .center()
                 .fill(if active { ACCENT } else { CARD })
@@ -825,19 +843,19 @@ pub(crate) fn dim_switch(s: &AppState) -> El {
             .role("button")
             .label(if to_2d { "2D section view" } else { "3D view" })
             .focusable(true)
-            .h(21.0)
-            .w(30.0)
+            .h(32.0)
+            .w(43.0)
             .center()
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })
             .press_fill(INSET)
-            .radius(11.0)
-            .child(txt(label, 9.2, 700.0, if active { BG } else { PANEL_TEXT }))
+            .radius(16.0)
+            .child(txt(label, 11.0, 650.0, if active { BG } else { PANEL_TEXT }))
             .on_press(move |s: &mut AppState| s.set_dimension_2d(to_2d))
     };
     row()
-        .radius(2.0)
-        .border(1.0, ACCENT)
+        .padding(4.0).radius(22.0).fill(glass())
+        .border(1.0, BORDER)
         .child(seg("3D", !two_d, false))
         .child(seg("2D", two_d, true))
 }
@@ -848,7 +866,7 @@ fn camera_bar(s: &AppState, center_w: f32) -> El {
         stage_btn(preset.label(), active, move |s: &mut AppState| s.set_camera(preset))
     };
     if two_rows {
-        let mut r1 = row().gap(3.0).center_y().child(dim_switch(s)).child(scale_switch(s));
+        let mut r1 = row().gap(3.0).center_y();
         let mut r2 = row().gap(3.0).center_y();
         for (i, preset) in CameraPreset::ALL.into_iter().enumerate() {
             let b = btn(preset, s.camera == preset);
@@ -860,7 +878,7 @@ fn camera_bar(s: &AppState, center_w: f32) -> El {
         }
         flat_bar(col().gap(3.0).child(r1).child(r2))
     } else {
-        let mut r = row().gap(3.0).center_y().child(dim_switch(s)).child(scale_switch(s)).child(el().size(1.0, 13.0).fill(BORDER));
+        let mut r = row().gap(3.0).center_y();
         for preset in CameraPreset::ALL {
             r = r.child(btn(preset, s.camera == preset));
         }
@@ -879,7 +897,7 @@ fn view_bar(s: &AppState, center_w: f32) -> El {
         .child(stage_btn("Isolate", s.isolate, |s: &mut AppState| {
             s.isolate = !s.isolate;
         }))
-        .child(style_switch(s))
+        .child(if !s.left_open { style_switch(s).w(190.0) } else { el() })
         .child(stage_btn("Slicer", s.slicer_3d, |s: &mut AppState| {
             let on = !s.slicer_3d;
             s.set_slicer_3d(on);
@@ -948,7 +966,7 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
         .role("slider")
         .label("Slice position")
         .range_value(f64::from(s.slice_offset), f64::from(lo), f64::from(hi))
-        .range_step(0.5)
+        .range_step(0.01)
         .a11y_value(s.slice_plane.describe(s.slice_offset))
         .focusable(true)
         .absolute(x, y)
@@ -971,7 +989,7 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
                 .border(1.0, Color::WHITE),
         )
         .on_step(move |s: &mut AppState, steps: i32, _| {
-            let v = s.slice_offset + steps as f32 * 0.5;
+            let v = s.slice_offset + steps as f32 * 0.01;
             s.set_slice_offset(v);
         })
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
@@ -986,7 +1004,7 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
             if steps.abs() < 1e-4 {
                 return false;
             }
-            let v = s.slice_offset + steps * 0.5;
+            let v = s.slice_offset + steps * 0.05;
             s.set_slice_offset(v);
             tx.instant();
             true
@@ -1080,8 +1098,8 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
             .child(stage_btn("Slicer off", false, |s: &mut AppState| s.set_slicer_3d(false)));
     }
     let (lo, hi) = s.slice_plane.range();
-    let pos = slider(
-        "sl-slice", "Slice position", s.slice_offset, lo, hi, s.slice_plane.describe(s.slice_offset), inner,
+    let pos = stepped_slider(
+        "sl-slice", "Slice position", s.slice_offset, lo, hi, s.slice_plane.describe(s.slice_offset), inner,0.01,
         |s| s.slice_offset, |s, v| s.set_slice_offset(v),
     );
     let orient = match s.slice_plane {
@@ -1613,7 +1631,9 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         .child(el().size(5.0, 5.0).radius(1.0).fill(ACCENT))
         .child(txt(
             {
-                if s.quiz.is_some() {
+                if shader_state == ShaderStatus::Pending {
+                    "Preparing the eye model…".to_string()
+                } else if s.quiz.is_some() {
                     "Identify the structure".to_string()
                 } else if let Some(st) = s.hovered.and_then(structure) {
                     format!("{}  ·  {}", st.system.short(), st.name)
@@ -1677,6 +1697,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
 }
 
 pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) {
+    if let Some(study)=&s.mri {return crate::mr_eye::panels(s,study,m);}
     if s.micro {
         return crate::cells_ui::panels(s, cx, m);
     }
@@ -1736,15 +1757,16 @@ pub(crate) fn scale_switch(s: &AppState) -> El {
             .role("button")
             .label(if micro { "Cellular scale: rods, cones, mitochondria, capillaries" } else { "Whole-eye scale" })
             .focusable(true)
-            .h(21.0)
-            .px(7.0)
+            .h(32.0)
+            .px(10.0)
             .center()
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })
             .press_fill(INSET)
-            .radius(11.0)
-            .child(txt(label, 9.2, 700.0, if active { BG } else { PANEL_TEXT }))
+            .radius(16.0)
+            .child(txt(label, 10.8, 650.0, if active { BG } else { PANEL_TEXT }))
             .on_press(move |s: &mut AppState| s.set_micro(micro))
     };
-    row().radius(2.0).border(1.0, ACCENT).child(seg("Eye", !s.micro, false)).child(seg("Cells", s.micro, true))
+    row().padding(4.0).radius(22.0).fill(glass()).border(1.0, BORDER)
+        .child(seg("Whole eye", !s.micro, false)).child(seg("Cells", s.micro, true))
 }

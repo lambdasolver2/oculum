@@ -7,7 +7,7 @@ use rune::{
     col, el, row,
 };
 
-use crate::atlas_ui::{dim_switch, flat_bar, scale_switch, stage_btn};
+use crate::atlas_ui::{eye_system, flat_bar, stage_btn};
 use crate::cells::{CELL_STRESSES, CELL_TYPES, CELLS_WGSL, anchor_world, cell_shader, cell_type, project, stress, two_d};
 use crate::state::AppState;
 use crate::theme::*;
@@ -65,6 +65,7 @@ fn left(s: &AppState, m: &Metrics) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .padding(8.0)
         .gap(8.0)
+        .child(eye_system(s,m))
         .child(block_title("WHAT CAN KILL THESE CELLS?"))
         .child(killers)
         .child(block_title("CELLS · LIGHT ENTERS FROM THE VITREOUS (LEFT)"))
@@ -439,9 +440,6 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
         row()
             .gap(3.0)
             .center_y()
-            .child(dim_switch(s))
-            .child(scale_switch(s))
-            .child(el().size(1.0, 13.0).fill(BORDER))
             .child(txt(
                 if m.center_w < 640.0 {
                     if two_d(s) { "2D" } else { "3D · drag to orbit" }

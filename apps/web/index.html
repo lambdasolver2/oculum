@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual" />
   <meta name="color-scheme" content="light dark" />
-  <title>OCULUM — Human Anatomy &amp; Eye Lab</title>
+  <title>OCULUM — Human Anatomy Atlas</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='6' fill='%230696d7'/%3E%3Ccircle cx='32' cy='32' r='20' fill='%23ffffff'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%237a4a1d'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23070b11'/%3E%3Ccircle cx='28' cy='28' r='2.4' fill='%23ffffff'/%3E%3C/svg%3E" />
   <style>
     :root { --bg: #0e1013; --panel: #1a1d22; --head: #20232a; --line: #353a42; --line-hi: #444950; --text: #faf8f3; --body: #dadde4; --muted: #a9afb8; --dim: #98a4b0; --accent: #f4cb70; --ink: #075d86; --gold: #f4cb70; --red: #b42318; }
@@ -57,7 +57,7 @@
           </svg>
         </div>
         <div class="boot-name">OCULUM</div>
-        <div class="boot-sub">Human anatomy &amp; Eye lab</div>
+        <div class="boot-sub">Human anatomy atlas</div>
         <div class="boot-rule"></div>
         <div class="boot-status"><span class="dot-pulse" id="boot-dot"></span><span id="boot-status">Loading WebAssembly module…</span></div>
         <div class="boot-progress"><div id="boot-fill"></div></div>
@@ -68,6 +68,10 @@
     </div>
   </div>
   <script type="module">
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .catch(() => console.info('Offline cache unavailable'));
+    }
     const boot = document.getElementById('boot');
     const err = document.getElementById('boot-error');
     const fill = document.getElementById('boot-fill');

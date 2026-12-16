@@ -4,10 +4,6 @@ use rune::{Align, Color, Drag, El, Phase, ScrollSpec, TextStyle, Tx, col, el, ro
 
 /* ------------------------------- palette --------------------------------- */
 
-fn lin(hex: u32) -> Color {
-    Color::srgb(hex)
-}
-
 const fn rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
 pub const BG: Color = rgb(0.004, 0.005, 0.006);
 pub const PANEL: Color = rgb(0.011, 0.013, 0.016);
@@ -19,8 +15,8 @@ pub const BORDER: Color = rgb(0.046, 0.052, 0.061);
 pub const BORDER_HI: Color = rgb(0.115, 0.128, 0.14);
 pub const TEXT: Color = rgb(0.96, 0.94, 0.88);
 pub const PANEL_TEXT: Color = rgb(0.74, 0.76, 0.79);
-pub const MUTED: Color = rgb(0.46, 0.49, 0.53);
-pub const DIM: Color = rgb(0.31, 0.34, 0.38);
+pub const MUTED: Color = rgb(0.57, 0.60, 0.65);
+pub const DIM: Color = rgb(0.44, 0.47, 0.51);
 pub const ACCENT: Color = rgb(0.95, 0.65, 0.18);
 pub const ACCENT_DIM: Color = rgb(0.084, 0.063, 0.029);
 pub const ACCENT_INK: Color = rgb(1.0, 0.77, 0.35);
@@ -45,11 +41,17 @@ pub fn alpha(c: Color, a: f32) -> Color {
 }
 
 pub fn hexc(s: &str, fallback: Color) -> Color {
-    rune::hex(s).unwrap_or(fallback)
+    // The clinical catalogue includes inks intended for paper. Lift their
+    // luminance on charcoal while retaining the hue of each domain.
+    let c = rune::hex(s).unwrap_or(fallback);
+    let l = 0.2126*c.r + 0.7152*c.g + 0.0722*c.b;
+    if l >= 0.52 {return c;}
+    let f = (0.52-l)/(1.0-l);
+    rgb(c.r+(1.0-c.r)*f,c.g+(1.0-c.g)*f,c.b+(1.0-c.b)*f)
 }
 
 pub fn glass() -> Color {
-    PANEL.alpha(0.97)
+    PANEL.alpha(0.99)
 }
 
 pub fn glass_border() -> Color {
@@ -344,7 +346,7 @@ pub fn icon_button(
         .on_press(move |s: &mut crate::state::AppState| on_press(s))
 }
 
-/// Drag slider with a compact label/value header and a blue-filled track.
+/// Drag slider with a compact label/value header.
 #[allow(clippy::too_many_arguments)]
 pub fn slider(
     key: &'static str,
@@ -357,15 +359,24 @@ pub fn slider(
     get: fn(&crate::state::AppState) -> f32,
     set: fn(&mut crate::state::AppState, f32),
 ) -> El {
+    stepped_slider(key,label,value,min,max,display,width,(max-min)/100.,get,set)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn stepped_slider(
+    key: &'static str, label: &'static str, value:f32, min:f32, max:f32, display:String,
+    width:f32, step:f32,
+    get: fn(&crate::state::AppState) -> f32,
+    set: fn(&mut crate::state::AppState, f32),
+) -> El {
     const KNOB: f32 = 11.0;
     const BAR: f32 = 3.0;
     const H: f32 = 18.0;
     let width = width.max(48.0);
     let travel = (width - KNOB).max(1.0);
     let u = ((value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
-    let to_value = move |x: f32| (min + ((x - KNOB / 2.0) / travel).clamp(0.0, 1.0) * (max - min));
-    let step = (max - min) / 100.0;
-    let step_f64 = f64::from(step.max(1e-4));
+    let to_value = move |x: f32| min + ((x - KNOB / 2.0) / travel).clamp(0.0, 1.0) * (max - min);
+    let step_f64 = f64::from(step);
     let track = el()
         .key("slider")
         .role("slider")
@@ -385,14 +396,15 @@ pub fn slider(
         .on_drag(move |s: &mut crate::state::AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
             Phase::Down => {
                 d.data = get(s);
-                set(s, to_value(d.x));
+                if !d.press_mods().shift { set(s, to_value(d.x)); }
                 // Live slider: 3D renders a lite (fewer steps, no supersampling) frame while the
                 // knob moves; full quality returns ~150 ms after it stops.
                 s.mark_slider();
                 tx.wake_after(std::time::Duration::from_millis(60));
             }
             Phase::Move => {
-                set(s, to_value(d.x));
+                let v=if d.press_mods().shift { d.data + d.dx*step } else { to_value(d.x) };
+                set(s, v.clamp(min,max));
                 s.mark_slider();
                 tx.instant();
                 tx.wake_after(std::time::Duration::from_millis(60));
@@ -411,7 +423,7 @@ pub fn slider(
                 .size(width, BAR)
                 .absolute(0.0, (H - BAR) / 2.0)
                 .radius(1.5)
-                .fill(lin(0xd3dce4)),
+                .fill(Color::srgb(0x697483)),
         )
         .child(
             el()

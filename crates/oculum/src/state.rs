@@ -13,6 +13,7 @@ use crate::raster::{self, Caches};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Atlas,
+    Simulation,
     Vision,
     Decision,
     Flashes,
@@ -21,8 +22,9 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 6] = [
+    pub const ALL: [Mode; 7] = [
         Mode::Atlas,
+        Mode::Simulation,
         Mode::Vision,
         Mode::Decision,
         Mode::Flashes,
@@ -32,6 +34,7 @@ impl Mode {
     pub const fn id(self) -> &'static str {
         match self {
             Mode::Atlas => "atlas",
+            Mode::Simulation => "simulation",
             Mode::Vision => "vision",
             Mode::Decision => "decision",
             Mode::Flashes => "flashes",
@@ -41,7 +44,8 @@ impl Mode {
     }
     pub const fn label(self) -> &'static str {
         match self {
-            Mode::Atlas => "Atlas",
+            Mode::Atlas => "Eye",
+            Mode::Simulation => "Simulation",
             Mode::Vision => "Vision Lab",
             Mode::Decision => "Differential",
             Mode::Flashes => "Flashes",
@@ -52,6 +56,7 @@ impl Mode {
     pub const fn hotkey(self) -> &'static str {
         match self {
             Mode::Atlas => "1",
+            Mode::Simulation => "7",
             Mode::Vision => "2",
             Mode::Decision => "3",
             Mode::Flashes => "4",
@@ -205,9 +210,9 @@ impl SlicePlane {
     /// Human-readable position of the current slice.
     pub fn describe(self, off: f32) -> String {
         match self {
-            SlicePlane::Axial => format!("{:+.1} mm {}", off, if off >= 0.0 { "superior" } else { "inferior" }),
-            SlicePlane::Sagittal => format!("{:+.1} mm {}", off, if off >= 0.0 { "temporal" } else { "nasal" }),
-            SlicePlane::Coronal => format!("{:+.1} mm {}", off, if off >= 0.0 { "anterior" } else { "posterior" }),
+            SlicePlane::Axial => format!("{:+.2} mm {}", off, if off >= 0.0 { "superior" } else { "inferior" }),
+            SlicePlane::Sagittal => format!("{:+.2} mm {}", off, if off >= 0.0 { "temporal" } else { "nasal" }),
+            SlicePlane::Coronal => format!("{:+.2} mm {}", off, if off >= 0.0 { "anterior" } else { "posterior" }),
         }
     }
 }
@@ -482,6 +487,8 @@ pub const MAX_ACCOMMODATION_D: f64 = 9.5;
 
 pub struct AppState {
     pub body: crate::body::Body,
+    pub simulation: crate::simulation::Player,
+    pub mri: Option<crate::mr_eye::Study>,
     pub mode: Mode,
     // Atlas
     pub selected: Option<&'static str>,
@@ -613,6 +620,8 @@ impl AppState {
     pub fn new() -> Self {
         let mut s = Self {
             body: crate::body::Body::new(),
+            simulation: Default::default(),
+            mri: None,
             mode: Mode::Atlas,
             selected: None,
             hovered: None,
@@ -837,11 +846,17 @@ impl AppState {
             return;
         }
         let leaving_atlas = self.mode == Mode::Atlas && mode != Mode::Atlas;
-        let stop = matches!(mode, Mode::Case | Mode::Optics | Mode::Decision);
+        let stop = matches!(mode, Mode::Case | Mode::Optics | Mode::Decision | Mode::Simulation);
         self.mode = mode;
+        self.mri = None;
         self.quiz = None;
         self.dissect = false;
         self.right_open = mode != Mode::Atlas || self.selected.is_some();
+        if mode == Mode::Simulation {
+            self.exit_tour();
+            self.left_open = true;
+            self.simulation.playing = self.simulation.elapsed < crate::simulation::DURATION;
+        }
         if leaving_atlas {
             self.ray_tracing = false;
         }

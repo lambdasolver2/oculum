@@ -1,4 +1,4 @@
-# OCULUM — Human Anatomy Atlas & Eye Lab
+# OCULUM — Human Anatomy Atlas
 
 > **Educational visualization, not a medical device and not a diagnosis.**
 > The case is a patient narrative used as a design brief and is referred to only as **the patient**.
@@ -24,9 +24,16 @@ rasterizers; a native **Ajika** query cache accelerates scenario/optics iteratio
 The default workspace is a whole-body atlas. Choose a system or open **Layers** to combine
 systems. Type a structure name or FMA identifier to isolate a mesh or anatomical group. Hover
 to identify, click to inspect, drag to rotate, right-drag to pan and scroll to zoom. **Slice view**
-clips geometry in three planes. **Eye lab** opens the procedural ophthalmology workspace.
+clips geometry in three planes. Shift-drag for precision or use 0.1 mm increments.
+Choose **Eye** in the system picker for the 3D and 2D eye, connected orbital anatomy,
+cellular retina, clinical tools and seven narrated patient-case simulations.
+**Eye → Orbital MRI** provides T1 population templates and 3D reconstructions of the
+nine labelled tissues from [MR-Eye](https://doi.org/10.5281/zenodo.13325371).
 
-The whole-body geometry is **BodyParts3D 4.0**, © The Database Center for Life Science,
+The default detail atlas uses [Z-Anatomy via Easy Anat](apps/web/anatomy/detail/DETAIL.md)
+under CC BY-SA 4.0: 2,828 meshes and 841 attachment patches. **Muscles → Movements**
+contains 35 illustrative motions in eight categories. The joint model is approximate.
+The FMA reference geometry is **BodyParts3D 4.0**, © The Database Center for Life Science,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), via the web-optimised human-atlas
 distribution. See [attribution and transformations](apps/web/anatomy/ATTRIBUTION.md).
 The 2,234 meshes are grouped into 15 independently fetched layers, with 3,432 FMA concepts.

@@ -1,0 +1,21 @@
+# Detailed anatomy geometry · CC BY-SA 4.0
+
+These derived mesh files and their catalogue are distributed under the
+[Creative Commons Attribution–ShareAlike 4.0 International licence](https://creativecommons.org/licenses/by-sa/4.0/).
+This licence is separate from the application source licence.
+
+* [Z-Anatomy, the libre 3D atlas of anatomy](https://www.z-anatomy.com/),
+  Gauthier Kervyn and contributors, CC BY-SA 4.0.
+* BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0
+  International, Kousaku Okubo. See also the [original attribution](../ATTRIBUTION.md).
+* Cranial Nerves and Foramina, University of Dundee · CAHID, CC BY 4.0.
+* Mesh corrections, partitioning, colours and optimisations by
+  [Easy Anat](https://easyanat.com/credits), CC BY-SA 4.0. [Source URLs and SHA-256](sources.json).
+
+OCULUM decoded the Draco meshes, applied node transforms, expanded reflected pairs,
+reoriented triangles, packed normals, retained a muscle vertex mask, adapted labels
+and separated selectable regions into GPU layers. Other rendering, movements and
+interpretation are OCULUM's. No endorsement by the source institutions is implied.
+The source atlas includes other components with separate licences. The kidney,
+inner ear and cerebral white matter models are not part of this import.
+To reproduce: `python3 scripts/pack-detail.py /path/to/cache` with numpy and DracoPy.

@@ -126,6 +126,8 @@ mod flashes_ui;
 mod optics_ui;
 mod raster;
 mod state;
+mod simulation;
+mod mr_eye;
 mod theme;
 mod vision_ui;
 mod wgsl_vision;
@@ -156,22 +158,13 @@ fn kbd(label: &'static str) -> El {
         .child(txt(label, 8.0, 650.0, MUTED))
 }
 
-fn brand_mark() -> El {
-    el()
-        .size(19.0, 19.0)
-        .radius(2.0)
-        .fill(ACCENT)
-        .center()
-        .child(el().size(7.0, 7.0).radius(3.5).border(1.6, Color::WHITE))
-}
-
 fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
     let mut tab = el()
         .key(format!("tab-{}", mode.id()))
         .role("tab")
         .focusable(true)
         .h(34.0)
-        .px(10.0)
+        .px(if compact { 7.0 } else { 10.0 })
         .center_y()
         .gap(6.0)
         .radius(17.0)
@@ -197,12 +190,8 @@ fn mode_tab(mode: Mode, active: bool, compact: bool) -> El {
     tab
 }
 
-fn topbar(s: &AppState, w: f32) -> El {
-    let narrow = w < 1080.0;
-    let mut tabs = row().gap(0.0).center_y().h(TOPBAR_H);
-    for mode in Mode::ALL {
-        tabs = tabs.child(mode_tab(mode, s.mode == mode, narrow));
-    }
+fn render_controls(s: &AppState, w: f32) -> El {
+    let narrow = w < 1200.0;
     let ray_on = s.ray_tracing;
     let ray_btn = el()
         .key("ray-toggle")
@@ -249,53 +238,33 @@ fn topbar(s: &AppState, w: f32) -> El {
         .child(q_seg("Fast", Quality::Performance, 40.0))
         .child(q_seg("Balanced", Quality::Balanced, 58.0))
         .child(q_seg(if narrow { "Max" } else { "Cinematic" }, Quality::Cinematic, if narrow { 38.0 } else { 62.0 }));
-    let disclaimer = el()
-        .role("button")
-        .focusable(true)
-        .h(24.0)
-        .px(8.0)
-        .center()
-        .radius(3.0)
-        .fill(GOLD_BG.alpha(0.75))
-        .border(1.0, GOLD.alpha(0.28))
-        .hover_fill(GOLD_BG)
-        .child(txt(
-            if narrow { "Educational only" } else { "Educational · not a diagnosis" },
-            9.2,
-            600.0,
-            GOLD,
-        ))
-        .on_press(|s: &mut AppState| s.help_open = true);
-    let brand = row()
-        .gap(7.0)
-        .center_y()
-        .child(brand_mark())
-        .child(
-            col()
-                .gap(0.0)
-                .child(text("OCULUM".to_string()).font(caption_style(13.0, 700.0)).color(TEXT))
-                .child(
-                    text(if narrow { "EYE ATLAS".to_string() } else { "EYE ATLAS & VISUAL-FIELD LAB".to_string() })
-                        .font(caption_style(7.2, 650.0))
-                        .color(MUTED),
-                ),
-        );
+    row().w_full().gap(6.0).flex_wrap().child(quality_btn).child(ray_btn)
+}
+
+fn topbar(s: &AppState, w: f32) -> El {
+    let mut tabs = row().gap(1.0).center_y().padding(4.0).radius(22.0).fill(glass()).border(1.0,BORDER);
+    for mode in Mode::ALL {
+        tabs = tabs.child(mode_tab(mode, s.mode == mode, w < 1240.0));
+    }
+    let views = if s.mode == Mode::Atlas && s.mri.is_some() {
+        button("Eye anatomy",false,body::open_eye)
+    } else if s.mode == Mode::Atlas {
+        row().gap(6.0).center_y().child(atlas_ui::dim_switch(s)).child(atlas_ui::scale_switch(s))
+    } else {
+        button("Eye anatomy", false, |s| s.set_mode(Mode::Atlas))
+    };
     row()
         .w_full()
         .h(TOPBAR_H)
-        .px(10.0)
+        .px(if w < 1100.0 { 12.0 } else { 28.0 })
         .gap(8.0)
         .center_y()
-        .fill(PANEL)
-        .border_sides([0.0, 0.0, 1.0, 0.0], BORDER)
-        .child(brand.role("button").label("Full body atlas").on_press(|s: &mut AppState| s.body.active = true))
-        .child(button("Body", false, |s| s.body.active = true))
-        .child(el().size(1.0, 20.0).fill(BORDER))
-        .child(tabs)
+        .fill(BG)
+        .child(body::atlas_brand())
         .child(el().grow(1.0))
-        .child(quality_btn)
-        .child(ray_btn)
-        .child(disclaimer)
+        .child(views)
+        .child(el().grow(0.67))
+        .child(tabs)
         .child(
             el()
                 .key("help-btn")
@@ -418,6 +387,13 @@ fn tour_controls(s: &AppState) -> El {
 }
 
 fn footer(s: &AppState, w: f32) -> El {
+    if s.mode == Mode::Simulation { return simulation::transport(s,w); }
+    if s.mri.is_some() {
+        return row().w_full().h(FOOTER_H).px(14.).center_y().gap(10.).fill(PANEL)
+            .child(txt("MR-Eye  ·  1.5 T  ·  population template",11.,600.,TEXT))
+            .child(el().grow(1.))
+            .child(button("Patient case simulation",false,|s|s.set_mode(Mode::Simulation)));
+    }
     let show_scenario = matches!(s.mode, Mode::Atlas | Mode::Vision);
     let mut bar = row()
         .w_full()
@@ -482,7 +458,6 @@ fn footer(s: &AppState, w: f32) -> El {
             .child(tour_controls(s));
     } else {
         bar = bar
-            .child(brand_mark())
             .child(txt("OCULUM", 10.4, 700.0, TEXT))
             .child(el().size(1.0, 16.0).fill(BORDER))
             .child(note("Rust + Rune + WebGPU · illustrative educational model, not a diagnosis", MUTED).grow(1.0))
@@ -692,6 +667,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     let (left, stage, right) = match s.mode {
         Mode::Atlas => atlas_ui::panels(s, cx, &m),
+        Mode::Simulation => simulation::panels(s, cx, &m),
         Mode::Vision => vision_ui::panels(s, cx, &m),
         Mode::Decision => ddx_ui::panels(s, cx, &m),
         Mode::Flashes => flashes_ui::panels(s, cx, &m),
@@ -730,11 +706,12 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     if s.body.active {
-        return body::poll(&mut s.body, tx);
+        return body::poll(&mut s.body, t, tx);
     }
     let dt = (t - s.last_clock).clamp(0.0, 0.25);
     s.last_clock = t;
     s.clock = t;
+    if s.mode == Mode::Simulation { return simulation::poll(s,dt as f32,tx); }
     let mut changed = picking::poll(s, tx);
     let animating = s.auto_rotate || s.scenario_playing || s.tour_playing;
     let new_time = t as f32;
@@ -859,6 +836,13 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if s.body.active { return body::key(&mut s.body, &ev.key); }
+    if s.mode == Mode::Simulation && !s.help_open {
+        match &ev.key {
+            Key::Escape => { s.set_mode(Mode::Atlas); return true; }
+            Key::Text(t) if t == " " => { s.simulation.toggle(); return true; }
+            _ => {}
+        }
+    }
     match &ev.key {
         Key::Delete if s.mode == Mode::Atlas && !s.micro => {
             if let Some(id) = s.selected.take() {
@@ -891,6 +875,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "4" => { s.set_mode(Mode::Flashes); true }
             "5" => { s.set_mode(Mode::Case); true }
             "6" => { s.set_mode(Mode::Optics); true }
+            "7" => { s.set_mode(Mode::Simulation); true }
             " " => {
                 if s.mode == Mode::Atlas && s.micro {
                     if s.cell_stress == 0 {
@@ -943,7 +928,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn start() {
     let spec = AppSpec {
-        title: "OCULUM — Eye Atlas & Visual-Field Lab",
+        title: "OCULUM — Human Anatomy Atlas",
         size: (1280.0, 860.0),
         min_size: Some((940.0, 640.0)),
         init: AppState::new,

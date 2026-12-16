@@ -5,7 +5,20 @@ OCULUM uses the web-optimised 4.0 dataset from
 OCULUM changes: separate compressed system layers, interleaved vertices with picking IDs,
 reindexed FMA relationships, corrected display groupings, new shading and material colours.
 Run `python3 scripts/pack-anatomy.py /path/to/cache` to reproduce the assets. The data
-licence below is separate from the code licence. No Easy Anat assets are included.
+licence below is separate from the code licence. The additional Z-Anatomy geometry
+adapted from Easy Anat is separately licensed [here](detail/DETAIL.md).
+
+## MR-Eye
+
+`mr-male.bin` and `mr-female.bin` are derived from J. Barranco, A. Luyken, H. Kebiri,
+P. Stachs, P. M. Gordaliza, O. Esteban, Y. Aleman, R. Sznitman, O. Stachs, S. Langner,
+B. Franceschiello and M. Bach Cuadra, [MR-Eye atlas v1.0](https://doi.org/10.5281/zenodo.13325371),
+[paper](https://doi.org/10.1101/2024.08.15.608051). © 2024 Medical Image Analysis
+Laboratory, CHUV / UNIL and CIBM, Switzerland. CC BY 4.0. OCULUM normalised the
+T1 intensities and interleaved them with the maximum-probability labels. No individual
+metadata is included. `mr-eye.mesh` contains 18 marching-cubes surfaces of the same
+labels, recentered at each template's globe centroid. These are not registered to
+Z-Anatomy. See `scripts/pack-mr-eye.py` (numpy, nibabel, scikit-image).
 
 BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International.
 
