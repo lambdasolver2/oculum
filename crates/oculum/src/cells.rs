@@ -14,20 +14,40 @@ pub const CELLS_WGSL: &str = include_str!("cells/model.wgsl");
 /// from reversing or teleporting when perfusion or severity changes.
 #[derive(Default)]
 pub struct Circulation {
-    pub time:f64,
-    pub travel:[f64;3],
+    pub time: f64,
+    pub travel: [f64; 3],
+    healthy_seconds: f64,
 }
 impl Circulation {
-    pub fn advance(&mut self,dt:f64,stress:usize,s:f32) {
-        let remaining=|start:f32,end:f32|{
-            let x=f64::from(((s-start)/(end-start)).clamp(0.,1.));
-            1.-x*x*(3.-2.*x)
+    pub fn advance(&mut self, dt: f64, stress: usize, s: f32) {
+        let remaining = |start: f32, end: f32| {
+            let x = f64::from(((s - start) / (end - start)).clamp(0., 1.));
+            1. - x * x * (3. - 2. * x)
         };
-        let choroid=if stress==1{remaining(0.,0.26)}else{1.};
-        let inner=match stress{2=>remaining(0.,0.2),8=>0.4+0.6*remaining(0.3,0.82),_=>1.};
-        let deep=match stress{10=>remaining(0.,0.25),8=>remaining(0.35,0.8),_=>inner};
-        self.time+=dt;
-        for (x,v) in self.travel.iter_mut().zip([23.*choroid,11.*inner,9.*deep]){*x+=v*dt;}
+        let choroid = if stress == 1 { remaining(0., 0.26) } else { 1. };
+        let inner = match stress {
+            2 => remaining(0., 0.2),
+            8 => 0.4 + 0.6 * remaining(0.3, 0.82),
+            _ => 1.,
+        };
+        let deep = match stress {
+            10 => remaining(0., 0.25),
+            8 => remaining(0.35, 0.8),
+            _ => inner,
+        };
+        // Integrate a small cardiac pulse exactly; changing frame rate must not
+        // change the mean transit speed or move cells in an occluded vessel.
+        let omega = std::f64::consts::TAU * 1.15;
+        let pulse = ((omega * self.time).cos() - (omega * (self.time + dt)).cos()) / omega;
+        self.time += dt;
+        if stress == 0 {
+            self.healthy_seconds = (self.healthy_seconds + dt).rem_euclid(24.);
+        } else {
+            self.healthy_seconds = 0.;
+        }
+        self.travel[0] += 23. * choroid * (dt + 0.15 * pulse);
+        self.travel[1] += 11. * inner * (dt + 0.10 * pulse);
+        self.travel[2] += 9. * deep * (dt + 0.06 * pulse);
     }
 }
 
@@ -99,7 +119,7 @@ pub const CELL_TYPES: &[CellType] = &[
         kind: 17,
         name: "Retinal capillary",
         layer: "3 plexuses",
-        anchor: [-45.0, 118.0, 0.4],
+        anchor: [-45.0, 120.6, 0.4],
         color: 0xe06b66,
         role: "Superficial (GCL), intermediate (INL/IPL) and deep (OPL/INL) plexuses feed the inner two-thirds of the retina. Blood-retina barrier: tight-junction endothelium + pericytes.",
         supply: "Central retinal artery (end-artery system, no collaterals).",
@@ -219,7 +239,7 @@ pub const CELL_TYPES: &[CellType] = &[
         kind: 1,
         name: "Choroid (large vessels + melanocytes)",
         layer: "choroid",
-        anchor: [48.0, -35.0, 0.4],
+        anchor: [48.0, -33.0, 0.4],
         color: 0x9e4d42,
         role: "Haller's (large) and Sattler's (medium) vessel layers + melanocytes; also cools the retina and absorbs stray light.",
         supply: "Short and long posterior ciliary arteries; drains via vortex veins.",
@@ -245,17 +265,17 @@ pub const CELL_STRESSES: &[CellStress] = &[
     CellStress {
         name: "Healthy (dark-adapted)",
         short: "Healthy",
-        kills: "—",
-        mechanism: "Oxygen diffuses from the choriocapillaris (~65-70 mmHg) across Bruch's membrane and the RPE; the inner-segment mitochondria burn almost all of it to power the dark current, so pO2 falls close to zero at the ellipsoid zone. The inner retina lives on its own capillary plexuses. Two separate blood supplies → two separate ways to die.",
+        kills: "Follow oxygen from blood to neurons",
+        mechanism: "Light crosses the inner retina to reach rods and cones. Signals return through bipolar cells to ganglion cells. The choriocapillaris supplies the photoreceptors by diffusion across Bruch's membrane and the pigment epithelium (RPE). In darkness, ion pumps work continuously, so oxygen falls to a minimum at the mitochondria. The inner retina has its own capillaries.",
         timescale: "Steady state; outer segments renew ~10% per day.",
-        clue: "Turn on the O₂ / ROS map to see the two supplies and the oxygen trough at the photoreceptor mitochondria.",
+        clue: "Compare the warm choroid with the cooler photoreceptor layer on the oxygen map. Switch to 2D to trace the path of light from left to right.",
         guide_2d: false,
         guide_o2: true,
         stages: [
-            "Choriocapillaris delivers O₂ to the RPE and photoreceptors.",
-            "Inner-segment mitochondria consume it — pO₂ falls toward ~0 at the ellipsoid zone.",
-            "Retinal capillaries feed bipolar, amacrine and ganglion cells separately.",
-            "Two supplies, two ways to fail: watch the killers on the left.",
+            "The choroid supplies oxygen to rods and cones. Blood flow is shown in slow motion.",
+            "In darkness, mitochondria use oxygen to power ion pumps. Oxygen is lowest here.",
+            "The retinal artery supplies the inner retina through three capillary networks.",
+            "Ganglion cells send signals to the brain. Their axons form the optic nerve.",
         ],
     },
     CellStress {
@@ -269,9 +289,9 @@ pub const CELL_STRESSES: &[CellStress] = &[
         guide_o2: true,
         stages: [
             "Choroidal flow falls: red cells slow and stop in the choriocapillaris.",
-            "Outer-retina O₂ collapses; inner-segment mitochondria swell, pumps fail — cells depolarise (photopsia).",
+            "Without oxygen, mitochondria make less ATP and ion pumps fail.",
             "Outer segments shorten; photoreceptors start apoptosis. Inner retina is spared.",
-            "Photoreceptors and RPE lost; inner retina intact (its capillaries still flow).",
+            "The pigment layer and photoreceptors are damaged. Inner capillaries still flow.",
         ],
     },
     CellStress {
@@ -287,7 +307,7 @@ pub const CELL_STRESSES: &[CellStress] = &[
             "An embolus blocks the central retinal artery: capillary flow stops.",
             "Inner-retinal O₂ falls; ganglion and bipolar cells swell (opaque white retina).",
             "Ganglion cells die first (highest energy use), then bipolar / amacrine cells.",
-            "Inner retina lost; photoreceptors survive on choroidal O₂ (cherry-red fovea).",
+            "The nerve fibre layer thins. The choroid still supplies photoreceptors.",
         ],
     },
     CellStress {
@@ -300,7 +320,7 @@ pub const CELL_STRESSES: &[CellStress] = &[
         guide_2d: false,
         guide_o2: true,
         stages: [
-            "Light + high O₂ + DHA-rich discs: reactive oxygen species appear (green sparks).",
+            "Intense light generates reactive oxygen species in the discs (green sparks).",
             "Lipid peroxidation damages outer-segment discs; lipofuscin (A2E) builds up in the RPE.",
             "Antioxidant defences overwhelmed: discs disorganise, outer segments shorten.",
             "Photoreceptor and RPE loss in the most exposed area (e.g. solar maculopathy).",
@@ -350,7 +370,7 @@ pub const CELL_STRESSES: &[CellStress] = &[
         stages: [
             "A rod gene mutation stresses rods (misfolded protein / toxic cGMP).",
             "Rods die across the periphery — night blindness, ring scotoma.",
-            "Fewer rods → outer-retina O₂ rises → oxidative stress on cones; cone outer segments shrink.",
+            "With fewer rods using oxygen, oxidative stress rises and cone segments shrink.",
             "Cones die too; RPE pigment migrates into the retina (bone spicules).",
         ],
     },
@@ -366,8 +386,8 @@ pub const CELL_STRESSES: &[CellStress] = &[
         stages: [
             "Lipid / complement debris (drusen) forms under the RPE on a thickened Bruch's membrane.",
             "Diffusion is impaired; RPE over drusen becomes stressed and accumulates lipofuscin.",
-            "RPE cells die (geographic atrophy) and the photoreceptors above them follow.",
-            "Hypoxic RPE releases VEGF: new choroidal vessels can breach Bruch's (wet AMD).",
+            "Pigment cells can die over drusen. Photoreceptors then lose their support.",
+            "In wet AMD, new vessels can cross Bruch’s membrane and leak under the retina.",
         ],
     },
     CellStress {
@@ -381,9 +401,9 @@ pub const CELL_STRESSES: &[CellStress] = &[
         guide_o2: true,
         stages: [
             "Chronic hyperglycaemia injures pericytes and endothelium.",
-            "Microaneurysms bulge from capillaries; leakage begins.",
-            "Capillaries close (non-perfusion) → inner-retinal hypoxia (O₂ map).",
-            "Neurons degenerate; VEGF drives new vessels and oedema.",
+            "A weak spot in the capillary bulges outward. This microaneurysm may leak.",
+            "Deep capillary flow slows. Oxygen falls in the surrounding retina.",
+            "Ganglion cells can die. Poor oxygen supply can also trigger new vessel growth.",
         ],
     },
     CellStress {
@@ -412,9 +432,9 @@ pub const CELL_STRESSES: &[CellStress] = &[
         guide_2d: true,
         guide_o2: true,
         stages: [
-            "Deep-plexus flow stops at the INL/OPL watershed (O₂ map: middle retina turns blue).",
+            "Flow slows in the deep capillaries. Oxygen falls in the middle retina.",
             "Bipolar and horizontal cells swell — hyper-reflective INL band on OCT.",
-            "Middle-retinal neurons die; ganglion cells (superficial plexus) and photoreceptors (choroid) survive.",
+            "Middle-retinal neurons die. Separate supplies protect ganglion cells and photoreceptors.",
             "Permanent INL thinning — a fixed paracentral 'dead pixel'.",
         ],
     },
@@ -428,9 +448,9 @@ pub const CELL_STRESSES: &[CellStress] = &[
         guide_2d: true,
         guide_o2: false,
         stages: [
-            "Inflammation reaches the photoreceptor–RPE interface near the disc.",
+            "Inflammation disrupts contact between photoreceptors and the pigment layer.",
             "Outer segments / ellipsoid zone break up in the zone (photopsia, enlarging blind spot).",
-            "The zone expands; photoreceptors there start to die (AZOOR) — MEWDS usually recovers here.",
+            "In AZOOR the zone can expand and cells die. MEWDS usually resolves.",
             "Zonal photoreceptor loss with a demarcation line; RPE atrophy may follow.",
         ],
     },
@@ -447,7 +467,7 @@ pub const CELL_STRESSES: &[CellStress] = &[
             "Anti-retinal antibodies reach photoreceptors (often before the cancer is known).",
             "Outer segments shorten; photosensitivity, flickering photopsia, colour loss.",
             "Diffuse photoreceptor apoptosis — ERG amplitudes fall.",
-            "Widespread photoreceptor loss with thinning of the outer retina.",
+            "Widespread loss of rods and cones leaves gaps in the outer segment layer.",
         ],
     },
 ];
@@ -462,65 +482,180 @@ pub fn cell_type(kind: i32) -> Option<&'static CellType> {
 
 /// World point of a cell-type anchor (world x = 85 - d, y = a).
 pub fn anchor_world(c: &CellType, state: &AppState) -> [f32; 3] {
-    let gap = if state.cell_stress == 5 { 28.0 * state.cell_sev } else { 0.0 };
-    let d = if c.anchor[1] > 12.0 { c.anchor[1] + gap } else { c.anchor[1] };
-    if c.kind==3 {
-        let a=(state.circulation.travel[0] as f32+6.5).rem_euclid(13.)-6.5-39.;
-        return [132.-1.25*(a*0.055).sin(),a,-0.7]
+    let [a, mut d, z] = c.anchor;
+    let s = state.cell_sev;
+    let stress = state.cell_stress;
+    if stress == 5 && d > 12. {
+        d += 28. * s;
     }
-    [85.0 - d, c.anchor[0], c.anchor[2]]
+    if stress == 7 && (5..=11).contains(&c.kind) {
+        d += drusen_lift(a, s);
+    }
+    if c.kind == 16 {
+        d += 1.2 * (a * 0.08).sin();
+    }
+    if matches!(c.kind, 6 | 7) {
+        // Track the midpoint as the discs retract toward the connecting cilium.
+        let cone = c.kind == 7;
+        let ramp = |lo: f32, hi: f32| {
+            let t = ((s - lo) / (hi - lo)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let loss = match stress {
+            1 => 0.6 * ramp(0.15, 0.8),
+            3 => 0.45 * ramp(0.3, 1.),
+            5 => 0.75 * s,
+            6 if cone => 0.9 * ramp(0.45, 0.9),
+            6 => s,
+            11 => 0.85 * ramp(0.1, 0.6),
+            12 => 0.6 * ramp(0.2, 0.9),
+            _ => 0.,
+        };
+        d += (40. - c.anchor[1]) * loss;
+    }
+    if c.kind == 3 {
+        let a = (state.circulation.travel[0] as f32).rem_euclid(13.) - 45.5;
+        return [
+            132. - 1.25 * (a * 0.055).sin() - 0.41 * (a * 0.11).sin(),
+            a,
+            -0.7 - 0.34 * (a * 0.19).sin(),
+        ];
+    }
+    [85.0 - d, a, z]
+}
+
+fn drusen_lift(a: f32, s: f32) -> f32 {
+    let mound = |x: f32| (-x * x).exp();
+    11. * s * (mound((a + 28.) / 13.) + 0.8 * mound((a - 22.) / 11.))
+}
+
+fn stage_index(state: &AppState) -> usize {
+    if state.cell_stress == 0 {
+        (state.circulation.healthy_seconds / 6.) as usize
+    } else {
+        ((state.cell_sev * 4.) as usize).min(3)
+    }
 }
 
 /// One anatomical target for each of the four teaching stages per mechanism.
 /// A lost cell's marker denotes its former layer, not a surviving cell.
-pub fn focus(state:&AppState)->(&'static str,[f32;3]){
-    const TARGETS:[[i32;4];13]=[
-        [2,8,17,15],[2,8,6,5],[17,15,13,16],[6,5,7,5],[15,16,15,16],
-        [5,8,6,10],[6,6,7,5],[4,5,5,2],[17,17,17,15],[16,16,15,16],
-        [17,13,12,13],[5,8,6,10],[10,7,10,6],
+pub fn focus(state: &AppState) -> (&'static str, [f32; 3]) {
+    const TARGETS: [[i32; 4]; 13] = [
+        [2, 8, 17, 15],
+        [2, 8, 6, 5],
+        [17, 15, 13, 16],
+        [6, 5, 7, 5],
+        [16, 16, 15, 16],
+        [5, 8, 6, 10],
+        [6, 6, 7, 5],
+        [4, 5, 5, 2],
+        [17, 17, 17, 15],
+        [16, 16, 15, 16],
+        [17, 13, 12, 13],
+        [5, 8, 6, 10],
+        [10, 7, 10, 6],
     ];
-    let stage=((state.cell_sev*4.) as usize).min(3);
-    let kind=TARGETS[state.cell_stress][stage];
-    let c=cell_type(kind).unwrap();
-    let mut at=anchor_world(c,state);
-    let label=match (state.cell_stress,stage){
-        (5,0)=>{at=[73.-14.*state.cell_sev,0.,0.];"Subretinal space"}
-        (7,0)=>{at=[86.,-28.,0.];"Drusen under the RPE"}
-        (7,3)=>{at=[85.,-26.,-2.];"Choroidal vessels"}
-        (8,1)=>{at=[-33.,35.,-5.];"Microaneurysm"}
-        (10,0)|(8,0)|(8,2)=>{at=[-33.,-5.,0.];"Deep capillary plexus"}
-        (2,0)=>{at=[-128.,5.,0.];"Superficial plexus"}
-        (_,_)=>match kind{
-            2=>"Choriocapillaris",5=>"Pigment epithelium",6=>"Rod outer segments",7=>"Cone outer segments",
-            8=>"Inner-segment mitochondria",10=>"Photoreceptor nuclei",12=>"Horizontal cell layer",
-            13=>"Bipolar cell layer",15=>"Ganglion cell layer",16=>"Nerve fibre layer",_=>c.name,
+    let stage = stage_index(state);
+    let kind = TARGETS[state.cell_stress][stage];
+    let c = cell_type(kind).unwrap();
+    let mut at = anchor_world(c, state);
+    let label = match (state.cell_stress, stage) {
+        (5, 0) => {
+            at = [73. - 14. * state.cell_sev, 0., 0.];
+            "Subretinal space"
         }
+        (6, 3) => {
+            at = [-65., 14., -3.];
+            "Migrated pigment"
+        }
+        (7, 0) => {
+            at = [87.5 - 5.5 * state.cell_sev, -28., 0.];
+            "Drusen under the RPE"
+        }
+        (7, 1) | (7, 2) => {
+            at = [80.7 - drusen_lift(-26., state.cell_sev), -26., 0.4];
+            "RPE over drusen"
+        }
+        (7, 3) => {
+            at = [82.5, -26., 0.];
+            "New choroidal vessel"
+        }
+        (8, 1) => {
+            at = [-33., 35., -1.5];
+            "Microaneurysm"
+        }
+        (10, 0) | (8, 0) | (8, 2) => {
+            at = [-33., -5., 0.];
+            "Deep capillary plexus"
+        }
+        (2, 0) => {
+            at = [-128., 5., 0.];
+            "Superficial plexus"
+        }
+        (11, 0) => {
+            at = [74., 5., 0.];
+            "Rod–RPE interface"
+        }
+        (12, 3) => "Outer segment layer",
+        (_, _) => match kind {
+            2 => "Choriocapillaris",
+            5 => "Pigment epithelium",
+            6 => "Rod outer segments",
+            7 => "Cone outer segments",
+            8 => "Inner-segment mitochondria",
+            10 => "Photoreceptor nuclei",
+            12 => "Horizontal cell layer",
+            13 => "Bipolar cell layer",
+            15 => "Ganglion cell layer",
+            16 => "Nerve fibre layer",
+            _ => c.name,
+        },
     };
-    (label,at)
+    (label, at)
 }
 
 pub fn two_d(state: &AppState) -> bool {
     state.cell_2d
 }
 
+// Like eye::stage_fit, retain the layout for asynchronous picking as well as drawing.
+thread_local! {
+    static VERTICAL_FIT: std::cell::Cell<(f32,f32)> = const { std::cell::Cell::new((0.,1.)) };
+}
+
+fn set_vertical_fit(top: f32, bottom: f32, h: f32) {
+    VERTICAL_FIT.set((1. - (top + bottom) / h, ((bottom - top) / h).clamp(0.15, 1.)));
+}
+
+fn vertical_offset(state: &AppState) -> f32 {
+    VERTICAL_FIT.get().0 + state.pan[1]
+}
+
 /// 3D camera of the cellular diorama.
 pub fn cell_cfg(state: &AppState) -> CamCfg {
     let mut c = cell_cfg_base(state);
     // The cell renderer is not mirrored: flip the horizontal pan to match the mirrored basis.
-    crate::eye::apply_pan(&mut c, [-state.pan[0], state.pan[1]]);
+    let up = VERTICAL_FIT.get().0 * c.dist * 17_f32.to_radians().tan();
+    crate::eye::apply_pan(&mut c, [-state.pan[0], state.pan[1] - up]);
     c
 }
 
 fn cell_cfg_base(state: &AppState) -> CamCfg {
-    let [aspect,centre,span]=crate::eye::stage_fit();
-    let frame=(aspect*span).clamp(0.25,1.9);
-    let dist=(660./frame).max(410.)/state.zoom.clamp(0.45,4.);
-    let yaw=0.28+state.orbit_yaw;
-    let pitch=(0.12+state.orbit_pitch).clamp(-1.2,1.2);
-    let shift=(centre*2.-1.)*aspect*dist*17_f32.to_radians().tan();
+    let [aspect, centre, span] = crate::eye::stage_fit();
+    let frame = (aspect * span).clamp(0.25, 1.9);
+    let dist = (635. / frame).max(286. / VERTICAL_FIT.get().1) / state.zoom.clamp(0.45, 4.);
+    let yaw = 0.28 + state.orbit_yaw;
+    let pitch = (0.12 + state.orbit_pitch).clamp(-1.2, 1.2);
+    let shift = (centre * 2. - 1.) * aspect * dist * 17_f32.to_radians().tan();
     CamCfg {
-        yaw,pitch,dist,
-        target: [-shift*yaw.cos(),0.,-6.+shift*yaw.sin()],
+        yaw,
+        pitch,
+        dist,
+        target: [
+            -shift * yaw.cos() - if state.cell_stress == 5 { 14. * state.cell_sev } else { 0. },
+            0.,
+            -6. + shift * yaw.sin(),
+        ],
         view_mode: 0.0,
         fov_deg: 34.0,
     }
@@ -529,9 +664,14 @@ fn cell_cfg_base(state: &AppState) -> CamCfg {
 /// 2D histology framing: (half-height µm, x offset in q units).
 pub fn histo_fit(state: &AppState) -> (f32, f32) {
     let [aspect, cfrac, wfrac] = crate::eye::stage_fit();
-    let usable = (wfrac * if state.labels{0.62}else{0.87}).clamp(0.12, 1.0);
-    let half = (355.0 / (2.0 * aspect.max(0.2) * usable)).clamp(118.0, 760.0) / state.zoom.clamp(0.45, 4.0);
-    (half, (cfrac * 2.0 - 1.0) * aspect + state.pan[0])
+    let usable = (wfrac * if state.labels { 0.68 } else { 0.94 }).clamp(0.12, 1.0);
+    let half = (170. / (aspect.max(0.2) * usable)).max(72. / VERTICAL_FIT.get().1) / state.zoom.clamp(0.45, 4.0);
+    let offset = if state.cell_stress == 5 {
+        14. * state.cell_sev / half
+    } else {
+        0.
+    };
+    (half, (cfrac * 2.0 - 1.0) * aspect + state.pan[0] + offset)
 }
 
 /// Screen position of a world point in the current cellular view.
@@ -539,7 +679,7 @@ pub fn project(state: &AppState, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Op
     if two_d(state) {
         let (half, qoff) = histo_fit(state);
         let qx = p[0] / half + qoff;
-        let qy = p[1] / half + state.pan[1];
+        let qy = p[1] / half + vertical_offset(state);
         let u = (qx / aspect + 1.0) * 0.5;
         let v = (1.0 - qy) * 0.5;
         if !(-0.02..=1.02).contains(&u) || !(-0.02..=1.02).contains(&v) {
@@ -563,7 +703,7 @@ pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 22] {
     let cfg = cell_cfg(state);
     let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
     let (half, qoff) = histo_fit(state);
-    let [choroid,retinal,deep]=state.circulation.travel.map(|x|x as f32);
+    let [choroid, retinal, deep] = state.circulation.travel.map(|x| x as f32);
     let floats = [
         aspect.max(0.2),
         state.circulation.time as f32,
@@ -582,10 +722,12 @@ pub fn params(state: &AppState, aspect: f32, draft: bool) -> [f32; 22] {
         state.cell_selected.map_or(-1.0, |k| k as f32),
         state.cell_hovered.map_or(-1.0, |k| k as f32),
         qoff,
-        state.pan[1],
+        vertical_offset(state),
         // 18: 2D style (0 cell illustration, 1 H&E histology).
         if state.cell_histo { 1.0 } else { 0.0 },
-        choroid,retinal,deep,
+        choroid,
+        retinal,
+        deep,
     ];
     floats
 }

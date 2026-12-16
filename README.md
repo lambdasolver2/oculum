@@ -23,15 +23,28 @@ rasterizers; a native **Ajika** query cache accelerates scenario/optics iteratio
 
 The default workspace is a whole-body atlas. Choose a system or open **Layers** to combine
 systems. Type a structure name or FMA identifier to isolate a mesh or anatomical group. Hover
-to identify, click to inspect, drag to rotate, right-drag to pan and scroll to zoom. **Slice view**
+to identify, click to inspect, drag to rotate, Shift-drag to pan and scroll to zoom. **Slice view**
 clips geometry in three planes. Shift-drag for precision or use 0.1 mm increments.
 Choose **Eye** in the system picker for the 3D and 2D eye, connected orbital anatomy,
 cellular retina, clinical tools and seven narrated patient-case simulations.
 **Eye → Orbital MRI** provides T1 population templates and 3D reconstructions of the
 nine labelled tissues from [MR-Eye](https://doi.org/10.5281/zenodo.13325371).
 
+| Navigation | What to try |
+|---|---|
+| Skeleton → Bones by region → Spine | Explore 26 bones against translucent context. Change Layers scope, inspect L3, reveal landmarks or isolate a bone. |
+| Compare | Select two structures in the scene or search by name. Distances are between the centres of model bounds. |
+| Imaging | [Abdominal and pelvic CT](apps/web/anatomy/volumes/README.md), [chest radiograph](apps/web/anatomy/radiograph/README.md), multiplanar orbital MRI and recognition practice. These studies come from independent sources. |
+| Library | Search meshes and FMA concepts, follow their relationships and open the model. |
+| Other → Quiz / Plates | Follow anatomy lessons, practise identification and review errors, or explore 17 numbered plates. |
+| Other → Voxel anatomy | Explore, slice and excavate six [labelled voxel models](apps/web/anatomy/voxels/README.md) generated from atlas geometry. |
+| Other → Dissection | Study seven [historical illustrations](apps/web/anatomy/archive/README.md) from Gray’s Anatomy. |
+| Offline | On the HTTPS deployment, save the current bundle and all 36 mesh files in the browser. The service worker must control the page. External collections require a connection. |
+
 The default detail atlas uses [Z-Anatomy via Easy Anat](apps/web/anatomy/detail/DETAIL.md)
-under CC BY-SA 4.0: 2,828 meshes and 841 attachment patches. **Muscles → Movements**
+under CC BY-SA 4.0: 2,828 meshes and 841 attachment patches plus
+[231 supplemental meshes](apps/web/anatomy/extras/README.md) for dermatomes, peripheral
+sensory territories, female pelvic anatomy, hearing and renal pelves. **Muscles → Movements**
 contains 35 illustrative motions in eight categories. The joint model is approximate.
 The FMA reference geometry is **BodyParts3D 4.0**, © The Database Center for Life Science,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), via the web-optimised human-atlas
@@ -72,13 +85,9 @@ educational reasoning, not a diagnosis.
 
 ## Design language
 
-The UI follows a professional flat CAD/simulation workspace style: white flat panels with docked header strips
-and a thin 1 px frame, cool-grey rules, square 2–3 px corners, compact Inter typography, a single
-engineering blue accent (`#0696d7`), dense tabular readouts, and floating left/right panels over a
-dark technical viewport with collapsible headers. The responsive layout is computed from the real
-root size every frame: panel widths adapt at 1200 px and 1000 px breakpoints, panels collapse to
-rails, and the Atlas toolbar, sliders, scene cards, snapshot grids and hypothesis filters reflow
-instead of clipping. See [docs/01-research/refs](docs/01-research/refs) for the public anatomy
+The dark viewport uses floating panels, gold selection accents and compact Inter typography.
+Below 860 px, mobile navigation and sheets replace the desktop sidebars.
+See [docs/01-research/refs](docs/01-research/refs) for the public anatomy
 reference images (16 photos/diagrams/histology images including eye, iris macro, fundus, orbit/muscles, optic pathway, stomach wall, intestinal villi, GI layout and nerve structure) and the [material recipe notes](docs/01-research/refs/MATERIALS.md) that map them to procedural albedo/roughness/specular choices (documentation only, not shipped at runtime).
 
 ### Loading and updates
@@ -117,8 +126,9 @@ vendor/                  Rune's vendored patched wgpu, wgpu-hal, naga, parley_en
   so they compile and are tested natively and to wasm unchanged.
 - **State** is a single `AppState` in `crates/oculum/src/state.rs`; views are pure functions of it;
   handlers mutate it; `poll` advances playback, the flash simulation, auto-rotate, tour and derived
-  caches; `on_key` handles shortcuts (keys 1–6 switch modes).
-- **Rendering**: Atlas uses one `ElementShader` (WGSL) for SDF raymarching, analytic wet-cornea
+  caches; `on_key` handles shortcuts (keys 1–7 switch eye modes).
+- **Rendering**: the body uses indexed mesh passes with depth and picking. The eye uses
+  adaptive WebGPU compute tiles with cached colour and tissue IDs for SDF raymarching, analytic wet-cornea
   refraction/reflection, limbal transition, iris stroma/collarette/crypts, scleral vessel network,
   curved extraocular muscles and fundus shading. Vision's first-person scene is a small WGSL
   compositor sampling procedural scene textures through a CPU-sampled field texture; perimetry maps,

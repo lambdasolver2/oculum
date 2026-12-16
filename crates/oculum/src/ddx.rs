@@ -21,7 +21,7 @@ fn tri_btn(label: &'static str, active: bool, on_press: impl Fn(&mut AppState) +
         .focusable(true)
         .grow(1.0)
         .min_w(0.0)
-        .h(22.0)
+        .min_h(36.0)
         .px(2.0)
         .center()
         .radius(2.0)
@@ -31,10 +31,10 @@ fn tri_btn(label: &'static str, active: bool, on_press: impl Fn(&mut AppState) +
         .press_fill(INSET)
         .child(txt(
             label,
-            8.4,
+            10.5,
             600.0,
             if active { BG } else { PANEL_TEXT },
-        ))
+        ).shrink().wrap())
         .on_press(move |s: &mut AppState| on_press(s))
 }
 
@@ -99,7 +99,7 @@ fn ddx_left(s: &AppState, m: &Metrics) -> El {
                     .child(txt(q, 9.4, 600.0, TEXT).grow(1.0).min_w(0.0).wrap()),
             )
             .child(choices)
-            .child(txt(format!("Now: {current}"), 8.5, 500.0, MUTED))
+            .child(txt(format!("Now: {current}"), 10.5, 500.0, MUTED).w_full().wrap())
     };
     let body = col()
         .w_full()
@@ -167,8 +167,8 @@ fn ddx_left(s: &AppState, m: &Metrics) -> El {
                             .radius(2.0)
                             .fill(hexc(l.color, ACCENT).alpha(0.10))
                             .border(1.0, hexc(l.color, ACCENT).alpha(0.45))
-                            .child(txt(format!("{}  {}", l.step, l.title), 9.4, 650.0, hexc(l.color, ACCENT)))
-                            .child(para(l.summary, 9.0, PANEL_TEXT))
+                            .child(txt(format!("{}  {}", l.step, l.title), 11.0, 650.0, hexc(l.color, ACCENT)).w_full().wrap())
+                            .child(para(l.summary, 11.0, PANEL_TEXT))
                     }
                     None => note("Pick the eye pattern that fits the episode — or compare all three lanes in the tree.", MUTED),
                 }),
@@ -181,7 +181,7 @@ fn ddx_left(s: &AppState, m: &Metrics) -> El {
                 .radius(2.0)
                 .fill(GOLD_BG.alpha(0.65))
                 .border(1.0, GOLD.alpha(0.25))
-                .child(block_title("THREE THREADS IN THIS PATIENT"))
+                .child(block_title("THREE THREADS IN THIS PATIENT").w_full().wrap())
                 .child(para("1 · Daily 5–10 min monocular shimmer (episodic, one eye, positive).", 9.0, PANEL_TEXT))
                 .child(para("2 · Ten years of fixed monocular 'dead pixels', worse in the right eye (stepwise, persistent).", 9.0, PANEL_TEXT))
                 .child(para("3 · Woke with a homonymous half-field loss (both eyes, same side, negative); duration and recovery unknown; hospital records unavailable.", 9.0, PANEL_TEXT))
@@ -191,8 +191,8 @@ fn ddx_left(s: &AppState, m: &Metrics) -> El {
             col()
                 .w_full()
                 .gap(3.0)
-                .child(block_title("ASK / TEST SAMPLES IN THIS EXCERPT"))
-                .child(para("Full questions, examples and tests appear in the matching cards and in the right-hand detail panel.", 8.8, MUTED)),
+                .child(block_title("ASK / TEST SAMPLES IN THIS EXCERPT").w_full().wrap())
+                .child(para("Select a matching card for the full questions, examples and tests.", 10.5, MUTED)),
         );
     flat_panel(
         m.left_x(),
@@ -210,12 +210,18 @@ fn ddx_left(s: &AppState, m: &Metrics) -> El {
 /* Centre workspace                                                           */
 /* -------------------------------------------------------------------------- */
 
+fn open_domain(s: &mut AppState, domain: DdxDomain) {
+    s.set_ddx_domain(domain);
+    s.right_open = true;
+    s.phone_sheet = 2;
+}
+
 fn category_chip(domain: DdxDomain, active: bool) -> El {
     let c = dom_color(domain);
     el()
         .role("button")
         .focusable(true)
-        .h(21.0)
+        .h(36.0)
         .px(6.0)
         .center_y()
         .gap(4.0)
@@ -224,18 +230,18 @@ fn category_chip(domain: DdxDomain, active: bool) -> El {
         .border(1.0, if active { c.alpha(0.6) } else { BORDER })
         .hover_fill(CARD_HI)
         .child(el().size(5.0, 5.0).radius(1.0).fill(c))
-        .child(txt(domain.label(), 8.6, 600.0, if active { c } else { PANEL_TEXT }))
-        .on_press(move |s: &mut AppState| s.set_ddx_domain(domain))
+        .child(txt(domain.label(), 10.5, 600.0, if active { c } else { PANEL_TEXT }))
+        .on_press(move |s: &mut AppState| open_domain(s, domain))
 }
 
-fn lane_card(lane_idx: usize, s: &AppState, active: bool, width: Option<f32>) -> El {
+fn lane_card(lane_idx: usize, s: &AppState, active: bool) -> El {
     let l = &DDX_LANES[lane_idx];
     let c = hexc(l.color, ACCENT);
     let mut chips = row().w_full().gap(4.0).flex_wrap();
     for d in l.categories {
         chips = chips.child(category_chip(*d, s.ddx_domain == *d));
     }
-    let mut card = col()
+    col()
         .w_full()
         .min_w(0.0)
         .gap(6.0)
@@ -259,21 +265,17 @@ fn lane_card(lane_idx: usize, s: &AppState, active: bool, width: Option<f32>) ->
                 .child(txt(l.title, 10.8, 650.0, TEXT).grow(1.0).min_w(0.0).wrap())
                 .child(badge(if active { "matches" } else { "branch" }, c)),
         )
-        .child(para(l.question, 9.3, PANEL_TEXT))
-        .child(para(l.summary, 9.0, MUTED))
+        .child(para(l.question, 11.5, PANEL_TEXT))
+        .child(para(l.summary, 11.0, MUTED))
         .child(
             row()
                 .w_full()
                 .gap(5.0)
                 .center_y()
                 .child(txt("→", 11.0, 700.0, c))
-                .child(txt("mechanistic areas to consider", 8.4, 650.0, MUTED)),
+                .child(txt("mechanistic areas to consider", 10.5, 650.0, MUTED).grow(1.0).min_w(0.0).wrap()),
         )
-        .child(chips);
-    if let Some(w) = width {
-        card = card.w(w);
-    }
-    card
+        .child(chips)
 }
 
 fn category_card(cat: &'static DdxCategory, active: bool) -> El {
@@ -291,7 +293,7 @@ fn category_card(cat: &'static DdxCategory, active: bool) -> El {
         .border(if active { 1.6 } else { 1.0 }, if active { c.alpha(0.75) } else { BORDER })
         .hover_fill(CARD_HI.alpha(0.55))
         .shadow(1.0, 4.0, Color::srgb(0x1e2a34).alpha(0.06))
-        .on_press(move |s: &mut AppState| s.set_ddx_domain(cat.domain))
+        .on_press(move |s: &mut AppState| open_domain(s, cat.domain))
         .child(
             row()
                 .w_full()
@@ -307,14 +309,14 @@ fn category_card(cat: &'static DdxCategory, active: bool) -> El {
                 .child(txt(if active { "selected" } else { "open →" }, 8.4, 600.0, if active { c } else { MUTED })),
         )
         .child(txt(cat.title, 12.0, 650.0, TEXT).w_full().wrap())
-        .child(para(cat.tagline, 9.2, PANEL_TEXT))
+        .child(para(cat.tagline, 11.0, PANEL_TEXT))
         .child(
             row()
                 .w_full()
                 .gap(4.0)
                 .items_start()
                 .child(txt("Ask", 8.2, 700.0, c))
-                .child(flex_para(cat.ask[0], 8.8, MUTED)),
+                .child(flex_para(cat.ask[0], 10.5, MUTED)),
         )
         .child(
             row()
@@ -322,7 +324,7 @@ fn category_card(cat: &'static DdxCategory, active: bool) -> El {
                 .gap(4.0)
                 .items_start()
                 .child(txt("Test", 8.2, 700.0, c))
-                .child(flex_para(cat.tests[0], 8.8, MUTED)),
+                .child(flex_para(cat.tests[0], 10.5, MUTED)),
         )
 }
 
@@ -330,40 +332,43 @@ fn ddx_stage(s: &AppState, m: &Metrics) -> El {
     let cw = m.center_w;
     let lane = current_lane(s.ddx_eye, s.ddx_time, s.ddx_sign);
     let wide = cw >= 620.0;
-    let root = col()
+    let mut root = col()
         .w_full()
         .gap(4.0)
         .padding(9.0)
         .radius(3.0)
         .fill(CARD)
         .border(1.0, BORDER_HI)
-        .child(eyebrow("START · CHARACTERISE THE VISUAL SYMPTOM"))
+        .child(eyebrow("START · CHARACTERISE THE VISUAL SYMPTOM").w_full().wrap())
         .child(txt("Simple questions narrow the anatomy before any test is ordered.", 11.4, 650.0, TEXT).w_full().wrap())
         .child(para(
-            "Use the triage panel on the left. The tree deliberately asks about ONE eye vs BOTH eyes on the same side, timing, and whether the phenomenon is positive (lights/shimmer) or negative (dark/blank). That separates pre-chiasmal retinal/optic-nerve disease from retro-chiasmal (homonymous) disease.",
-            9.3,
+            "The tree asks about ONE eye vs BOTH eyes on the same side, timing, and whether the phenomenon is positive (lights/shimmer) or negative (dark/blank). That separates pre-chiasmal retinal/optic-nerve disease from retro-chiasmal (homonymous) disease.",
+            11.0,
             MUTED,
         ));
+    if m.w < 860.0 {
+        root = root.child(button("Answer triage questions", true, |s| s.phone_sheet = 1).min_h(38.0));
+    }
     let lanes_block = if wide {
         row()
             .w_full()
             .gap(8.0)
             .items_start()
-            .child(lane_card(0, s, lane == Some(0), None))
-            .child(lane_card(1, s, lane == Some(1), None))
-            .child(lane_card(2, s, lane == Some(2), None))
+            .child(lane_card(0, s, lane == Some(0)).grow(1.0))
+            .child(lane_card(1, s, lane == Some(1)).grow(1.0))
+            .child(lane_card(2, s, lane == Some(2)).grow(1.0))
     } else {
         col()
             .w_full()
             .gap(8.0)
-            .child(lane_card(0, s, lane == Some(0), None))
+            .child(lane_card(0, s, lane == Some(0)))
             .child(row().w_full().justify_center().child(txt("↓", 13.0, 700.0, BORDER_HI)))
-            .child(lane_card(1, s, lane == Some(1), None))
+            .child(lane_card(1, s, lane == Some(1)))
             .child(row().w_full().justify_center().child(txt("↓", 13.0, 700.0, BORDER_HI)))
-            .child(lane_card(2, s, lane == Some(2), None))
+            .child(lane_card(2, s, lane == Some(2)))
     };
     let tree_card = section_card(
-        "VISUAL DECISION TREE · PATTERN → MECHANISM",
+        if cw < 520.0 { "DECISION TREE" } else { "VISUAL DECISION TREE · PATTERN → MECHANISM" },
         Some(badge(
             match lane {
                 Some(0) => "lane A · episodic monocular",
@@ -381,7 +386,7 @@ fn ddx_stage(s: &AppState, m: &Metrics) -> El {
         grid = grid.child(category_card(cat, s.ddx_domain == cat.domain));
     }
     let areas_card = section_card(
-        "MECHANISTIC DOMAIN AREAS · VISUAL SUMMARY",
+        if cw < 420.0 { "MECHANISMS" } else { "MECHANISTIC DOMAIN AREAS · VISUAL SUMMARY" },
         Some(badge("7 areas", MUTED)),
         col()
             .w_full()

@@ -17,7 +17,7 @@ fn preset_btn(label: &'static str, active: bool, preset: &'static str) -> El {
         .focusable(true)
         .grow(1.0)
         .min_w(0.0)
-        .h(23.0)
+        .min_h(36.0)
         .px(3.0)
         .center()
         .radius(2.0)
@@ -26,40 +26,25 @@ fn preset_btn(label: &'static str, active: bool, preset: &'static str) -> El {
         .hover_fill(if active { ACCENT } else { CARD_HI })
         .child(txt(
             label,
-            8.6,
+            10.5,
             600.0,
             if active { BG } else { PANEL_TEXT },
-        ))
+        ).shrink().wrap())
         .on_press(move |s: &mut AppState| s.apply_optics_preset(preset))
 }
 
-fn optics_left(s: &AppState, m: &Metrics) -> El {
-    if !m.left_open {
-        return panel_rail(m.left_rail_x(), 8.0, "Open optics controls", true);
-    }
+fn focus_controls(s: &AppState, sw: f32) -> El {
     let preset_active = |p: &str| match p {
         "emmetrope" => (s.axial_length_mm - 24.0).abs() < 0.3,
         "myope" => s.axial_length_mm > 24.6,
         _ => s.axial_length_mm < 23.4,
     };
-    let sw = (m.left_w - 20.0).clamp(110.0, 196.0);
     let axial = slider("opt-axial", "Axial length", s.axial_length_mm as f32, 21.0, 27.0, format!("{:.2} mm", s.axial_length_mm), sw, |s| s.axial_length_mm as f32, |s, v| s.set_axial_length(f64::from(v)));
     let acc = slider("opt-acc", "Accommodation", s.accommodation, 0.0, 1.0, format!("{:.2} · {:.1} D", s.accommodation, f64::from(s.accommodation) * MAX_ACCOMMODATION_D), sw, |s| s.accommodation, |s, v| s.set_accommodation(v));
     let light = slider("opt-light", "Pupil light", s.light, 0.0, 1.0, format!("{:.0}%", s.light * 100.0), sw, |s| s.light, |s, v| s.set_light(v));
-    let body = col()
+    col()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .padding(8.0)
         .gap(9.0)
-        .child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .child(eyebrow("OPTICS LAB"))
-                .child(section_title("Focus the eye")),
-        )
         .child(
             col()
                 .w_full()
@@ -75,6 +60,21 @@ fn optics_left(s: &AppState, m: &Metrics) -> El {
                 ),
         )
         .child(col().w_full().gap(7.0).child(axial).child(acc).child(light))
+}
+
+fn optics_left(s: &AppState, m: &Metrics) -> El {
+    if !m.left_open {
+        return panel_rail(m.left_rail_x(), 8.0, "Open optics controls", true);
+    }
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .padding(8.0)
+        .gap(9.0)
+        .child(panel_head("OPTICS LAB", "Focus the eye"))
+        .child(focus_controls(s, m.left_w - 22.0))
         .child(rule_line())
         .child(
             col()
@@ -128,7 +128,7 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
         fmt_signed(relaxed.refraction_d, 2)
     );
     let cw = m.center_w;
-    let inner_w = (cw - 18.0).max(120.0);
+    let inner_w = cw - 20.0;
     // Exact aspect ratios (no stretching): clamp height, derive width, centre.
     let diag_aspect = crate::raster::DIAG_W as f32 / crate::raster::DIAG_H as f32;
     let blur_aspect = crate::raster::BLUR_W as f32 / crate::raster::BLUR_H as f32;
@@ -138,13 +138,10 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
     let blur_h = (inner_w / blur_aspect).clamp(170.0, 340.0);
     let blur_w = (blur_h * blur_aspect).min(inner_w);
     let blur_h = blur_w / blur_aspect;
-    let card1 = section_card(
-        "EXACT 2D MERIDIONAL RAY TRACE",
-        Some(badge(cls, cls_color)),
-        col()
+    let mut trace_body = col()
             .w_full()
             .gap(7.0)
-            .child(txt("How the eye focuses light", 16.0, 650.0, TEXT))
+            .child(txt("How the eye focuses light", 16.0, 650.0, TEXT).w_full().wrap())
             .child(
                 row().w_full().justify_center().child(
                     el()
@@ -157,11 +154,18 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
                         .border(1.0, BORDER)
                         .pixels(&s.caches.optics_diagram),
                 ),
-            )
-            .child(para(trace_caption, 10.2, PANEL_TEXT)),
+            );
+    // On a phone the controls sheet covers the ray trace during adjustment.
+    if m.w < 860.0 {
+        trace_body = trace_body.child(focus_controls(s, inner_w - 4.0).key("inline-focus"));
+    }
+    let card1 = section_card(
+        if cw < 400.0 { "EXACT 2D RAY TRACE" } else { "EXACT 2D MERIDIONAL RAY TRACE" },
+        Some(badge(cls, cls_color)),
+        trace_body.child(para(trace_caption, 11.5, PANEL_TEXT)),
     );
     let card2 = section_card(
-        "RETINAL BLUR ESTIMATE · SIMULATED ACUITY",
+        if cw < 440.0 { "RETINAL BLUR ESTIMATE" } else { "RETINAL BLUR ESTIMATE · SIMULATED ACUITY" },
         Some(badge(format!("pupil {:.1} mm", pupil_diameter(s)), MUTED)),
         col()
             .w_full()
@@ -179,7 +183,7 @@ fn optics_stage(s: &AppState, m: &Metrics) -> El {
                         .pixels(&s.caches.optics_blur),
                 ),
             )
-            .child(para(blur_caption, 10.2, PANEL_TEXT)),
+            .child(para(blur_caption, 11.5, PANEL_TEXT)),
     );
     let content = col()
         .w_full()

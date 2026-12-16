@@ -9,9 +9,9 @@ fn sphere(o:vec3f,d:vec3f,r:f32)->f32{
 fn strand(a:f32)->f32{
     return sin(a*93.+sin(31.*a))*0.45+sin(a*147.+0.7)*0.33+sin(a*43.)*0.22;
 }
-@fragment
-fn fs_main(in:RuneShaderIn)->@location(0) vec4f {
-    let q=vec2f((2.*in.uv.x-1.)*u(0u),1.-2.*in.uv.y);
+struct PreviewHit { color:vec3f, id:i32 }
+fn preview_hit(uv:vec2f)->PreviewHit {
+    let q=vec2f((2.*uv.x-1.)*u(0u),1.-2.*uv.y);
     let dir=vec3f(sin(u(2u))*cos(u(3u)),sin(u(3u)),cos(u(2u))*cos(u(3u)));
     let ro=vec3f(u(5u),u(6u),u(7u))+u(4u)*dir;
     let right=normalize(cross(dir,vec3f(0,1,0)));
@@ -54,10 +54,16 @@ fn fs_main(in:RuneShaderIn)->@location(0) vec4f {
         let refl=reflect(rd,n);
         col+=vec3f(1.,0.97,0.91)*pow(max(0.,dot(refl,key)),130.)*0.86;
         col+=vec3f(0.36,0.46,0.56)*pow(1.-clamp(dot(n,-rd),0.,1.),3.);
+        // The full model sees the lens through the pupil, and assigns the
+        // grazing part of the clear dome to the cornea (oc_render).
         id=select(5,7,r<u(12u));
-        if(length(cp.xy)>5.75){id=1;}
+        if(smoothstep(4.4,6.10,length(cp.xy))>0.55 || r>5.74){id=1;}
     }
     if(id>=0 && id==i32(u(16u))){col=mix(col,vec3f(1.,0.79,0.26),0.32);}
     if(id>=0 && id==i32(u(15u))){col=mix(col,vec3f(0.14,0.74,0.70),0.30);}
-    return rune_from_srgb(vec4f(clamp(col,vec3f(0.),vec3f(1.)),1.));
+    return PreviewHit(clamp(col,vec3f(0.),vec3f(1.)),id);
+}
+@fragment
+fn fs_main(in:RuneShaderIn)->@location(0) vec4f {
+    return rune_from_srgb(vec4f(preview_hit(in.uv).color,1.));
 }

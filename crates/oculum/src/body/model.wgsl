@@ -8,6 +8,11 @@ struct View {
 }
 @group(0) @binding(0) var<uniform> camera: View;
 @group(0) @binding(1) var<storage, read> parts: array<u32>;
+const GHOST = 0x80000000u;
+// Separate depth ranges keep all opaque anatomy in front of regional
+// context, while retaining nearest-surface depth testing within each range.
+const DEPTH_CENTRE = 0.25;
+const DEPTH_SCALE = 0.11;
 struct FascicleFrame { origin: vec4f, axis: vec4f }
 @group(0) @binding(5) var<storage, read> frames: array<FascicleFrame>;
 struct Vertex {
@@ -16,7 +21,10 @@ struct Vertex {
     @location(1) world: vec3f,
     @location(2) @interpolate(flat) id: u32,
     @location(3) tendon: f32,
-    @location(4) fibre: vec3f,
+    @location(4) fibre: vec4f, // transverse pair, longitudinal, fan radius
+}
+fn fibrous(paint: u32) -> bool {
+    return paint==0xd56855u || paint==0xe7d8c5u || paint==0xf7a337u;
 }
 fn rotate(v: vec3f) -> vec3f {
     let c = cos(camera.angles.x);
@@ -105,7 +113,11 @@ fn pose(src:vec3f,segment:u32)->vec3f{
         if(k<=19){p=joint(p,wrist,X,hand*select(a,-a,k==18));}
         else{p=joint(p,wrist,Z,hand*side*select(-a,a,k==20));}
     }else if(k<=27){
-        if(k<=23){p=joint(p,hip,X,leg*select(a,-a,k==22));}
+        if(k<=23){
+            // Flex the knee in the local limb frame before rotating about the hip.
+            if(k==22){p=joint(p,knee,X,shin*min(1.57,a*0.8));}
+            p=joint(p,hip,X,leg*select(a,-a,k==22));
+        }
         else if(k<=25){p=joint(p,hip,Z,leg*side*select(-a,a,k==24));}
         else{p=joint(p,hip,Y,leg*side*select(-a,a,k==26));}
     }else if(k<=31){
@@ -119,7 +131,8 @@ fn pose(src:vec3f,segment:u32)->vec3f{
     return p;
 }
 @vertex fn model(@location(0) point: vec3f, @location(1) normal: vec4f, @location(2) id: u32) -> Vertex {
-    let segment=parts[id]>>24u;
+    let segment=(parts[id]>>24u)&0x7fu;
+    let ghost=(parts[id]&GHOST)!=0u;
     let posed=pose(point,segment);
     let v = rotate(posed-camera.centre.xyz);
     var n=normal.xyz;
@@ -128,52 +141,86 @@ fn pose(src:vec3f,segment:u32)->vec3f{
     if (parts[id] == 0u) { xy = vec2f(3.0); }
     // Interpolate rest coordinates, not the posed world position: the texture
     // stretches with the muscle and doesn't slide across the surface in motion.
-    var fibre=vec3f(0.0);
+    var fibre=vec4f(0.0);
     let paint=parts[id]&0xffffffu;
-    if (paint==0xd56855u || paint==0xe7d8c5u || paint==0xf7a337u) {
+    if (!ghost && fibrous(paint) && camera.options.w==0.0) {
         let frame=frames[id];
         let axis=select(vec3f(0,1,0),frame.axis.xyz,frame.axis.w>0.0);
         let across=normalize(cross(axis,select(vec3f(0,0,1),vec3f(0,1,0),abs(axis.z)>0.88)));
         let local=point-frame.origin.xyz;
-        let along=dot(local,axis);
-        let span=select(1.0,0.118/max(length(local),0.042),frame.origin.w>0.5);
-        fibre=vec3f(span*vec2f(dot(local,across),dot(local,cross(axis,across))),along)
-             * (1000.0/max(frame.axis.w,0.4));
+        let spacing=select(1.0,max(frame.axis.w,0.4),frame.axis.w>0.0);
+        fibre=vec4f(dot(local,across),dot(local,cross(axis,across)),dot(local,axis),
+                    0.118*frame.origin.w)*(1000.0/spacing);
     }
-    return Vertex(vec4f(xy,0.5-v.z*0.22,1.0),rotate(n),point,id,normal.w,fibre);
+    let depth=DEPTH_CENTRE-v.z*DEPTH_SCALE+select(0.0,0.5,ghost);
+    return Vertex(vec4f(xy,depth,1.0),rotate(n),point,id,normal.w,fibre);
 }
 // Bundles, finer strands and sparse pale connective septa; suppress detail
 // progressively as it falls below two pixels, including on grazing surfaces.
-fn strands(p:vec3f,footprint:f32)->f32{
-    let bend=0.58*sin(p.z*0.032+p.x*0.045)+0.23*sin(p.z*0.082+p.y*0.12);
-    let a=p.x+0.29*p.y+bend;
-    let b=p.y-0.18*p.x+0.35*bend;
-    let coarse=sin(a*0.78+0.6*sin(b*0.5))+0.60*sin(b*1.16+0.5*sin(a*0.65));
-    let medium=sin(a*2.83+0.78*coarse)+0.63*sin(b*3.6+coarse);
-    let thin=sin(a*8.14+medium)+0.68*sin(b*9.54+0.5*medium);
-    let fascia=pow(0.5+0.5*cos(1.52*a+1.3*sin(0.42*b)+0.34*coarse),7.0);
-    return clamp(0.48+0.095*coarse*(1.0-smoothstep(1.8,4.0,footprint))
-        +(0.115*medium+0.19*fascia)*(1.0-smoothstep(0.42,1.3,footprint))
-        +0.105*thin*(1.0-smoothstep(0.16,0.44,footprint)),0.0,1.0);
+fn strands(p:vec3f,footprint:vec2f)->f32{
+    let bend=1.15*sin(p.z*0.019+p.x*0.038)+0.32*sin(p.z*0.054+p.y*0.085);
+    let uv=p.xy+vec2f(bend,0.6*bend+0.68*sin(p.x*0.09-p.z*0.026));
+    let bundle=sin(uv*vec2f(0.67,0.81)+0.85*sin(uv.yx*0.34));
+    let coarse=bundle*(1.0-smoothstep(vec2f(1.5),vec2f(3.9),footprint));
+    var signal=0.48+dot(coarse,vec2f(0.104,0.082));
+    if(min(footprint.x,footprint.y)<1.25){
+        let phase=uv*vec2f(2.62,3.04)+1.15*bundle+0.62*bundle.yx;
+        let strand=sin(phase);
+        let ridge=0.5+0.5*cos(phase*0.5+bundle.yx);
+        let r4=ridge*ridge*ridge*ridge;
+        let medium=(0.105*strand+0.18*(r4*r4-0.20))
+            *(1.0-smoothstep(vec2f(0.35),vec2f(1.25),footprint));
+        let fine=sin(phase*2.8+strand.yx)
+            *(1.0-smoothstep(vec2f(0.12),vec2f(0.42),footprint));
+        signal+=dot(medium+0.084*fine,vec2f(1.0,0.8));
+    }
+    return saturate(signal);
 }
 struct GBuffer {
     @location(0) normal: vec4f,
     @location(1) id: u32,
 }
 @fragment fn geometry(v: Vertex) -> GBuffer {
-    let footprint=length(fwidth(v.fibre.xy))*0.6;
+    // Project after interpolation so a broad muscle fans continuously across
+    // triangles. Soften convergence near the virtual attachment.
+    let radius2=dot(v.fibre.xyz,v.fibre.xyz);
+    let span=select(1.0,v.fibre.w*inverseSqrt(radius2+900.0),v.fibre.w>0.0);
+    let p=vec3f(v.fibre.xy*span,v.fibre.z);
+    let dx=dpdx(p.xy);
+    let dy=dpdy(p.xy);
+    let footprint=sqrt(dx*dx+dy*dy);
     let plane = i32(camera.options.x);
     if (plane != 0 && v.world[abs(plane)-1] * sign(camera.options.x) > camera.angles.w * sign(camera.options.x)) { discard; }
     var n = normalize(v.normal);
     if (n.z < 0.0) { n = -n; }
-    if ((parts[v.id]&0xffffffu) == 0xf4deb5u && camera.pan.w < 1.0) {
-        let screen = fract(52.982 * fract(dot(floor(v.pos.xy), vec2f(0.06711,0.005838))));
-        if (screen >= camera.pan.w) {discard;}
-    }
     let paint=parts[v.id]&0xffffffu;
+    let ghost=(parts[v.id]&GHOST)!=0u;
+    if (ghost != (v.pos.z>=0.5)) { discard; }
+    if (ghost) {
+        // ID zero makes context transparent to picking. Reuse its unused
+        // material channels for shaded straight-alpha colour.
+        let tint=vec3f(f32(paint>>16u),f32((paint>>8u)&255u),f32(paint&255u))/255.0;
+        let key=max(0.0,dot(n,vec3f(-0.48,0.68,0.56)));
+        let light=0.46+0.42*key+0.12*n.z;
+        let edge=1.0-n.z;
+        let alpha=(0.16+0.17*edge*edge)*select(1.0,camera.pan.w,paint==0xf4deb5u);
+        return GBuffer(vec4f(mix(tint,vec3f(0.79,0.82,0.85),0.50)*light,alpha),0u);
+    }
+    let opacity=bitcast<f32>(parts[arrayLength(&parts)/2u+v.id]);
+    if (opacity < 1.0) {
+        let screen = fract(52.982 * fract(dot(floor(v.pos.xy), vec2f(0.06711,0.005838))));
+        if (screen >= opacity) {discard;}
+    }
     var fibre=0.5;
-    if (paint==0xd56855u || paint==0xe7d8c5u || paint==0xf7a337u) {
-        fibre=strands(v.fibre,footprint);
+    if (camera.options.w==0.0 && fibrous(paint)) {
+        fibre=strands(p,footprint);
+        // The transverse gradients span the projected bundle width. Catch
+        // light across the strands, fading the sheen on end-on views.
+        let across=-0.58*dx-0.815*dy;
+        let sheen=dot(across,across)/max(dot(footprint,footprint),0.0001);
+        fibre=saturate(fibre+0.16*(sheen-0.5));
+    } else if (camera.options.w==0.0 && camera.motion.x>0.5) {
+        fibre=marble(v.world*84.0);
     }
     // Signed octahedral encoding of front-facing normals leaves two channels
     // for the original tendon mask and the filtered fascicle signal.
@@ -205,67 +252,120 @@ fn marble(p: vec3f) -> f32 {
     let size = vec2f(textureDimensions(ids));
     let uv = (pos.xy/size-0.5)*2.0;
     let id = textureLoad(ids,px,0).x;
+    let tissue = textureLoad(normals,px,0);
     let bg = vec3f(0.043,0.050,0.058)+vec3f(0.092,0.098,0.101)*exp(-1.32*dot(uv,uv));
     if (id == 0u) {
         let floor_y = camera.centre.y / camera.centre.w - camera.pan.y;
         let shadow_uv = vec2f((uv.x-camera.pan.x)*camera.angles.z*camera.centre.w/0.32,
             (uv.y-floor_y)*camera.centre.w/0.048);
         let contact = exp(-dot(shadow_uv, shadow_uv))*max(0.0,cos(camera.angles.y));
-        return vec4f(bg*(1.0-0.60*contact),1.0);
+        return vec4f(mix(bg*(1.0-0.60*contact),tissue.rgb,tissue.a),1.0);
     }
-    let tissue = textureLoad(normals,px,0);
     let enc=tissue.xy*2.0-1.0;
     let n=normalize(vec3f(enc,max(0.0,1.0-abs(enc.x)-abs(enc.y))));
     let depth = textureLoad(depths,px,0);
     let scale = 2.0*camera.centre.w/size.y;
     // Contact shadows: sample the visible hemisphere in an expanding spiral.
-    var ao = 0.0;
+    var occlusion = 0.0;
+    var key_block = 0.0;
     let jitter = grain(vec3f(pos.xy,1.0));
     let count = select(12, 24, camera.pan.z > 0.5);
+    let radius = min(42.0,0.045/scale);
+    var ray = vec2f(cos(jitter*6.283),sin(jitter*6.283));
+    // Rotate by the golden angle without evaluating trig per depth sample.
+    let spiral = mat2x2f(vec2f(-0.73737,0.67549),vec2f(-0.67549,-0.73737));
     for (var i = 0; i < count; i++) {
         let t = (f32(i)+jitter)/f32(count);
-        let angle = f32(i)*2.39996 + jitter*6.28;
-        let delta = vec2i(round(vec2f(cos(angle),sin(angle))*(1.0+t*t*min(42.0,0.045/scale))));
+        let delta = vec2i(round(ray*(1.0+t*t*radius)));
+        ray = spiral*ray;
         let tap = clamp(px+delta,vec2i(0),vec2i(size)-1);
-        let dz = (depth-textureLoad(depths,tap,0))/0.22;
-        let dv = vec3f(vec2f(delta)*vec2f(scale,-scale),dz);
+        let sample_depth = textureLoad(depths,tap,0);
+        if (sample_depth >= 0.5) { continue; }
+        let dz = (depth-sample_depth)/DEPTH_SCALE;
+        let dv = vec3f(vec2f(tap-px)*vec2f(scale,-scale),dz);
         let dist = max(length(dv),0.000001);
-        ao += max(0.0,dot(n,dv)/dist-0.06)*(1.0-smoothstep(0.0,0.07,dist));
+        let dir = dv/dist;
+        let block = max(0.0,dot(n,dir)-0.085)*(1.0-smoothstep(0.0,0.07,dist));
+        occlusion += block;
+        key_block += block*max(0.0,dot(dir,vec3f(-0.48,0.68,0.56)));
     }
-    ao = clamp(1.0-ao*2.5/f32(count),0.26,1.0);
+    let ao = max(0.29,1.0-occlusion*2.25/f32(count));
+    let visibility = max(0.32,1.0-key_block*3.0/f32(count));
     let packed = parts[id]&0xffffffu;
     var base = vec3f(f32(packed>>16u),f32((packed>>8u)&255u),f32(packed&255u))/255.0;
-    // Reconstruct model coordinates so pores and fibres remain attached during rotation.
-    let projected = vec3f((uv*vec2f(1,-1)-camera.pan.xy)*camera.centre.w*vec2f(camera.angles.z,1.0),(0.5-depth)/0.22);
-    let basis = mat3x3f(rotate(vec3f(1,0,0)),rotate(vec3f(0,1,0)),rotate(vec3f(0,0,1)));
-    let world = camera.centre.xyz + projected*basis;
+    let edge = (1.0-n.z)*(1.0-n.z);
+    var color = base*(0.74+0.26*n.z)*ao;
     if (camera.options.w == 0.0) {
-        let detail = 1.0-smoothstep(0.0004,0.002,scale);
-        if (packed == 0xf4deb5u) {
-            let pores = smoothstep(0.69,0.92,marble(world*830.0))*detail;
-            let mineral = marble(world*75.0)-0.5;
-            base *= 0.98+0.12*mineral-0.18*pores;
-            base.b -= 0.043*marble(world*180.0);
-        } else if (packed == 0xd56855u || packed == 0xe7d8c5u || packed==0xf7a337u) {
-            let insertion=select(smoothstep(0.04,0.96,tissue.b),1.0,packed==0xe7d8c5u);
-            let belly=select(vec3f(0.77,0.30,0.235),base,packed==0xf7a337u);
-            let fibres=(tissue.a-0.48)*(1.0-insertion*0.62);
-            base=mix(belly,vec3f(0.96,0.89,0.77),insertion)
-                 +vec3f(0.30,0.31,0.26)*fibres;
+        // Moist organ capsule by default. Keep the catalogue's colour cues.
+        var gloss=0.155;
+        var exponent=48.0;
+        var wrap=0.23;
+        if (fibrous(packed)) {
+            let fibres=tissue.a-0.48;
+            let insertion=select(smoothstep(0.05,0.94,tissue.b+0.13*fibres),1.0,packed==0xe7d8c5u);
+            let belly=select(vec3f(0.765,0.278,0.217),base,packed==0xf7a337u);
+            base=mix(belly,vec3f(0.935,0.876,0.784),insertion)
+                 +vec3f(0.36,0.34,0.305)*fibres*(1.0-insertion*0.52);
+            gloss=0.115+0.06*insertion+0.14*fibres;
+            exponent=24.0+18.0*insertion;
+            wrap=0.16;
         } else {
-            base *= 0.965 + 0.07*marble(world*126.0);
+            let bone=packed==0xf4deb5u;
+            let lung=packed==0xd98b86u;
+            var mottling=tissue.a-0.5;
+            var pores=0.0;
+            // In motion the geometry pass supplies rest-space variation.
+            // Otherwise evaluate it only once per visible pixel.
+            if(camera.motion.x<0.5){
+                let projected=vec3f((uv*vec2f(1,-1)-camera.pan.xy)*camera.centre.w*vec2f(camera.angles.z,1.0),(DEPTH_CENTRE-depth)/DEPTH_SCALE);
+                let basis=mat3x3f(rotate(vec3f(1,0,0)),rotate(vec3f(0,1,0)),rotate(vec3f(0,0,1)));
+                let world=camera.centre.xyz+projected*basis;
+                mottling=marble(world*84.0)-0.5;
+                let detail=1.0-smoothstep(0.00025,0.0012,scale/max(n.z,0.15));
+                if((bone || lung) && detail>0.0){
+                    pores=smoothstep(0.63,0.90,marble(world*760.0))*detail;
+                }
+            }
+            if(bone){
+                base=vec3f(0.935,0.86,0.734)+vec3f(0.09,0.128,0.168)*mottling
+                     -vec3f(0.060,0.072,0.084)*pores;
+                gloss=0.064*(1.0-pores);
+                exponent=16.0;
+                wrap=0.08;
+            } else if(packed==0xe54940u || packed==0x659ee0u){
+                base=select(vec3f(0.29,0.49,0.742),vec3f(0.856,0.197,0.173),packed==0xe54940u);
+                base*=1.0+0.07*mottling;
+                gloss=0.215;
+                exponent=62.0;
+                wrap=0.28;
+            } else if(packed==0xf2c85bu || packed==0xf5cd67u){
+                base=vec3f(0.977,0.818,0.457)+0.085*mottling;
+                gloss=0.096;
+                exponent=28.0;
+                wrap=0.32;
+            } else if(lung){
+                base+=vec3f(0.17,0.225,0.22)*mottling-0.14*pores;
+                gloss=0.082;
+                exponent=19.0;
+            } else {
+                base*=1.0+0.115*mottling;
+                gloss+=0.07*mottling;
+                if(packed==0xc6a893u || packed==0xe6d6c3u){gloss=0.062;}
+            }
         }
+        let key=normalize(vec3f(-0.55,0.78,0.65));
+        let fill=normalize(vec3f(0.65,0.12,0.42));
+        let rim=normalize(vec3f(0.65,0.55,-0.48));
+        let diffuse=saturate((dot(n,key)+wrap)/(1.0+wrap));
+        let ambient=vec3f(0.308,0.293,0.293)+vec3f(0.055,0.065,0.08)*n.y;
+        let light=ambient+vec3f(0.696,0.66,0.612)*diffuse*visibility
+            +vec3f(0.18,0.218,0.282)*max(0.0,dot(n,fill));
+        let spec=pow(saturate(dot(n,normalize(key+vec3f(0,0,1)))),exponent);
+        let back=max(0.0,dot(n,rim))*(0.22+0.78*edge);
+        let scatter=vec3f(0.18,0.074,0.044)*wrap*(1.0-diffuse);
+        color=base*(light+scatter)*ao+gloss*spec*visibility*ao
+            +vec3f(0.30,0.35,0.42)*back*sqrt(ao);
     }
-    let key = normalize(vec3f(-0.55,0.78,0.65));
-    let fill = normalize(vec3f(0.65,0.12,0.42));
-    let rim = normalize(vec3f(0.65,0.55,-0.48));
-    let light = vec3f(0.38,0.37,0.36) + vec3f(0.68,0.66,0.61)*max(0.0,dot(n,key))
-        + vec3f(0.16,0.20,0.26)*max(0.0,dot(n,fill));
-    let edge = pow(1.0-abs(n.z),2.0);
-    let spec = pow(max(0.0,dot(n,normalize(key+vec3f(0,0,1)))),26.0);
-    var color = (base*light*(0.992+0.016*jitter) + 0.074*spec)*ao
-        + vec3f(0.30,0.35,0.42)*max(0.0,dot(n,rim))*edge;
-    if (camera.options.w == 1.0) { color = base*(0.74+0.26*n.z)*ao; }
     if (camera.options.w == 2.0) { color = vec3f(0.98,0.94,0.84)*mix(0.16,1.0,smoothstep(0.0,0.72,n.z)*ao); }
     if (id == u32(camera.options.z)) { color = mix(color,vec3f(1.0,0.71,0.21),0.48+0.3*edge); }
     if (id == u32(camera.options.y)) { color += vec3f(0.21,0.17,0.09)+0.12*edge; }

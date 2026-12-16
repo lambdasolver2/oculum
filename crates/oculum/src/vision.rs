@@ -19,7 +19,8 @@ fn seg_button(label: &'static str, active: bool, f: impl Fn(&mut AppState) + 'st
         .focusable(true)
         .grow(1.0)
         .min_w(0.0)
-        .h(22.0)
+        .min_h(36.0)
+        .px(3.0)
         .center()
         .radius(2.0)
         .fill(if active { ACCENT } else { CARD })
@@ -28,10 +29,10 @@ fn seg_button(label: &'static str, active: bool, f: impl Fn(&mut AppState) + 'st
         .press_fill(INSET)
         .child(txt(
             label,
-            8.8,
+            10.5,
             600.0,
             if active { BG } else { PANEL_TEXT },
-        ))
+        ).shrink().wrap())
         .on_press(move |s: &mut AppState| f(s))
 }
 
@@ -58,7 +59,7 @@ fn guide_item(swatch_hex: &str, title: &'static str, body: &'static str) -> El {
                 .min_w(0.0)
                 .gap(1.0)
                 .child(txt(title, 9.8, 650.0, TEXT))
-                .child(para(body, 9.1, MUTED)),
+                .child(para(body, 11.0, MUTED)),
         )
 }
 
@@ -134,7 +135,7 @@ fn vision_left(s: &AppState, m: &Metrics) -> El {
 /* Centre workspace cards                                                     */
 /* -------------------------------------------------------------------------- */
 
-fn scene_card(s: &AppState, cw: f32, w: f32, h: f32) -> El {
+fn scene_card(s: &AppState, w: f32, phone: bool) -> El {
     let idx = s.vision_scene.idx();
     let shader = ElementShader::new(VISION_WGSL)
         .texture(&s.caches.scene_base[idx])
@@ -177,9 +178,8 @@ fn scene_card(s: &AppState, cw: f32, w: f32, h: f32) -> El {
         Eye::OD => "Right eye · physiological blind spot at right ~15° temporal.",
         Eye::OS => "Left eye · physiological blind spot at left ~15° temporal.",
     };
-    let _ = cw;
     let right = badge(match s.eye { Eye::OD => "OD", Eye::OS => "OS", Eye::OU => "OU" }, ACCENT);
-    let body = col()
+    let mut body = col()
         .w_full()
         .gap(7.0)
         .child(
@@ -190,15 +190,31 @@ fn scene_card(s: &AppState, cw: f32, w: f32, h: f32) -> El {
                     el()
                         .key("scene-canvas")
                         .w(w)
-                        .h(h)
+                        .h(w * SCENE_H as f32 / SCENE_W as f32)
                         .radius(2.0)
                         .clip_rounded(2.0)
                         .fill(Color::BLACK)
                         .border(1.0, BORDER)
                         .shader(shader),
                 ),
-        )
-        .child(
+        );
+    if phone {
+        let label = format!("Scenario: {} ▾", s.scenario().short_title);
+        body = body.child(button(label, false, |s| s.phone_sheet = 1).min_h(36.0));
+        if s.scenario().time.play_speed > 0.0 {
+            let play = button(if s.scenario_playing { "Pause" } else { "Play" }, true, |s| s.toggle_play());
+            let speed = button(format!("{}×", s.play_mult), false, |s| {
+                s.play_mult = if s.play_mult >= 4.0 { 0.5 } else { s.play_mult * 2.0 };
+            });
+            body = body
+                .child(row().w_full().gap(6.0).center_y()
+                    .child(play.min_h(36.0).min_w(72.0))
+                    .child(txt(s.time_label(), 11.0, 600.0, TEXT).grow(1.0).min_w(0.0).wrap())
+                    .child(speed.min_h(36.0).min_w(56.0)))
+                .child(crate::time_slider(s, w - 4.0));
+        }
+    }
+    let body = body.child(
             col()
                 .w_full()
                 .gap(4.0)
@@ -209,9 +225,9 @@ fn scene_card(s: &AppState, cw: f32, w: f32, h: f32) -> El {
                 .child(eye_row)
                 .child(block_title("FIELD VIEW · HALF-FOV"))
                 .child(fov_row)
-                .child(para(caption, 9.1, MUTED)),
+                .child(para(caption, 11.0, MUTED)),
         );
-    section_card("WHAT PATIENT SEES · FIRST-PERSON SCENE", Some(right), body)
+    section_card("FIRST-PERSON SCENE", Some(right), body)
 }
 
 fn controls_card(s: &AppState) -> El {
@@ -236,7 +252,7 @@ fn controls_card(s: &AppState) -> El {
             col()
                 .w_full()
                 .gap(3.0)
-                .child(block_title("AFFECTED HEMIFIELD · HOMONYMOUS"))
+                .child(block_title("AFFECTED HEMIFIELD · HOMONYMOUS").w_full().wrap())
                 .child(
                     row()
                         .w_full()
@@ -249,7 +265,7 @@ fn controls_card(s: &AppState) -> El {
                         Side::Right => "Contralateral left occipital V1 is modulated in the 3D Pathway view.",
                         Side::Left => "Contralateral right occipital V1 is modulated in the 3D Pathway view.",
                     },
-                    8.8,
+                    10.5,
                     MUTED,
                 )),
         );
@@ -276,7 +292,7 @@ fn controls_card(s: &AppState) -> El {
                 .gap(5.0)
                 .center_y()
                 .child(el().size(6.0, 6.0).radius(1.0).fill(hexc(item.color, MUTED)))
-                .child(flex_para(item.label, 9.0, PANEL_TEXT)),
+                .child(flex_para(item.label, 10.5, PANEL_TEXT)),
         );
     }
     let frame_caption = s.frame.as_ref().map(|f| f.caption.clone()).unwrap_or_default();
@@ -303,8 +319,8 @@ fn controls_card(s: &AppState) -> El {
                 .radius(2.0)
                 .fill(GOLD_BG.alpha(0.65))
                 .border(1.0, GOLD.alpha(0.22))
-                .child(txt(format!("EPISODE CAPTION · {}", s.time_label()), 8.4, 700.0, GOLD))
-                .child(para(frame_caption, 9.8, TEXT)),
+                .child(txt(format!("EPISODE CAPTION · {}", s.time_label()), 10.5, 700.0, GOLD).w_full().wrap())
+                .child(para(frame_caption, 11.5, TEXT)),
         );
     section_card("ACTIVE PATHOPHYSIOLOGY", Some(badge("field engine", MUTED)), body)
 }
@@ -318,9 +334,9 @@ fn metric_tile(label: &'static str, value: String, sub: &'static str, color: Col
         .radius(2.0)
         .fill(INSET)
         .border(1.0, BORDER)
-        .child(txt(label, 8.0, 600.0, MUTED))
-        .child(txt(value, 13.0, 650.0, color))
-        .child(txt(sub, 7.8, 500.0, DIM))
+        .child(txt(label, 10.0, 600.0, MUTED).w_full().wrap())
+        .child(txt(value, 13.0, 650.0, color).w_full().wrap())
+        .child(txt(sub, 10.0, 500.0, DIM).w_full().wrap())
 }
 
 fn metrics_card(s: &AppState) -> El {
@@ -343,10 +359,11 @@ fn metrics_card(s: &AppState) -> El {
             "Deterministic output of the Rust field engine; calibrated near the patient's subjective ~7% right-eye loss (2026 model OD ≈ 7.66%). Not clinical perimetry.",
             MUTED,
         ));
-    section_card("MODEL OUTPUT · CENTRAL 30° LOSS", Some(badge("deterministic", MUTED)), body)
+    section_card("MODEL OUTPUT", Some(badge("deterministic", MUTED)), body)
 }
 
-fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMetrics>, img_h: f32) -> El {
+fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMetrics>, width: f32) -> El {
+    let img_w = (width - 18.0).min(PERIM_W as f32);
     let is_od = eye == MonocularEye::OD;
     let active = match s.eye {
         Eye::OU => true,
@@ -368,7 +385,7 @@ fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMe
         })
         .unwrap_or_default();
     let img = if is_od { &s.caches.perim_od } else { &s.caches.perim_os };
-    let right = txt(metric, 9.0, 650.0, TEXT);
+    let right = txt(metric, 10.5, 650.0, accent);
     let body = col()
         .w_full()
         .gap(5.0)
@@ -378,8 +395,7 @@ fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMe
                 .justify_center()
                 .child(
                     el()
-                        .h(img_h)
-                        .aspect_ratio(PERIM_W as f32 / PERIM_H as f32)
+                        .size(img_w, img_w * PERIM_H as f32 / PERIM_W as f32)
                         .radius(2.0)
                         .clip_rounded(2.0)
                         .fill(STAGE)
@@ -387,11 +403,10 @@ fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMe
                         .pixels(img),
                 ),
         )
-        .child(para(foot, 9.0, MUTED));
-    let _ = active;
+        .child(para(foot, 11.0, MUTED));
     col()
         .key(if is_od { "perim-card-od" } else { "perim-card-os" })
-        .grow(1.0)
+        .w(width)
         .min_w(0.0)
         .radius(3.0)
         .fill(CARD)
@@ -399,8 +414,8 @@ fn perimetry_card(s: &AppState, eye: MonocularEye, model_metrics: Option<FieldMe
         .shadow(1.0, 4.0, Color::srgb(0x1e2a34).alpha(0.07))
         .clip_rounded(3.0)
         .child(panel_strip(
-            if is_od { "OD · RIGHT EYE PERIMETRY MAP" } else { "OS · LEFT EYE PERIMETRY MAP" },
-            Some(row().gap(6.0).center_y().child(right).child(badge(if is_od { "OD" } else { "OS" }, accent))),
+            if is_od { "OD · RIGHT EYE" } else { "OS · LEFT EYE" },
+            Some(right),
         ))
         .child(col().w_full().min_w(0.0).padding(8.0).gap(4.0).child(body))
 }
@@ -413,43 +428,29 @@ fn vision_stage(s: &AppState, m: &Metrics) -> El {
     } else {
         (cw - 20.0).max(200.0)
     };
-    let scene_h = if two_col {
-        220.0
-    } else {
-        (scene_w * 0.56).clamp(160.0, 250.0)
-    };
     let (m_od, m_os) = match s.caches.metrics {
         Some((od, os, _)) => (Some(od), Some(os)),
         None => (None, None),
     };
     let top = if two_col {
-        let scene_col = col().w(scene_w).min_w(0.0).gap(8.0).child(scene_card(s, cw, scene_w - 20.0, scene_h));
+        let scene_col = col().w(scene_w).min_w(0.0).gap(8.0).child(scene_card(s, scene_w - 20.0, m.w < 860.0));
         let side_col = col().grow(1.0).min_w(0.0).gap(8.0).child(controls_card(s)).child(metrics_card(s));
         row().w_full().gap(8.0).items_start().child(scene_col).child(side_col)
     } else {
         col()
             .w_full()
             .gap(8.0)
-            .child(scene_card(s, cw, scene_w, scene_h))
+            .child(scene_card(s, scene_w.min(SCENE_W as f32), m.w < 860.0))
             .child(controls_card(s))
             .child(metrics_card(s))
     };
     let side_by_side_perim = cw >= 660.0;
-    let perim_h = if side_by_side_perim { 220.0 } else { 236.0 };
-    let perim = if side_by_side_perim {
-        row()
-            .w_full()
-            .gap(8.0)
-            .items_start()
-            .child(perimetry_card(s, MonocularEye::OD, m_od, perim_h))
-            .child(perimetry_card(s, MonocularEye::OS, m_os, perim_h))
-    } else {
-        col()
-            .w_full()
-            .gap(8.0)
-            .child(perimetry_card(s, MonocularEye::OD, m_od, perim_h))
-            .child(perimetry_card(s, MonocularEye::OS, m_os, perim_h))
-    };
+    let map_w = if side_by_side_perim { (cw - 8.0) / 2.0 } else { cw };
+    let perim = if side_by_side_perim { row().items_start() } else { col() }
+        .w_full()
+        .gap(8.0)
+        .child(perimetry_card(s, MonocularEye::OD, m_od, map_w))
+        .child(perimetry_card(s, MonocularEye::OS, m_os, map_w));
     let content = col()
         .w_full()
         .padding(0.0)
@@ -540,7 +541,7 @@ fn vision_right(s: &AppState, m: &Metrics) -> El {
         }))
         .child(rule_line())
         .child(block_title("PLAYBACK & MODEL"))
-        .child(para("Use the footer play button (or Space) to run the episode clock; speed cycles 0.5× / 1× / 2× / 4×. Scrub time with the footer slider. Switching to Case or Optics pauses playback.", 10.0, MUTED))
+        .child(para("For timed episodes, use Play to run the clock and the slider to scrub time. Speed cycles 0.5× / 1× / 2× / 4×. Switching to Case or Optics pauses playback.", 11.0, MUTED))
         .child(para("The field engine runs natively in Rust and is shared by the scene compositor, perimetry maps, metrics and the 3D V1 overlay in Atlas.", 10.0, MUTED));
     let _ = scenario_by_id;
     let body = col()

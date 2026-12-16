@@ -9,6 +9,12 @@ Z-Anatomy and BodyParts3D meshes, photography, scans and other resources.
 
 ## Navigation and screenshots
 
+For implemented coverage see the [mesh audit](coverage.md), [system presets](organ-system-coverage.md)
+and [initial desktop comparison](comparison.md). Menu counts below describe the reference.
+OCULUM's lessons, quizzes and notes are original. The imaging collection covers a
+CT study, PA chest radiograph, two orbital MRI templates, numbered model plates,
+voxel models and historical drawings. This is a subset of the reference collection.
+
 - [Explore and 3D anatomy](3d-atlas.md) — 9 top-level systems, 34 expandable menus,
   323 paths. This is a count of navigable entries; not every destination was tested.
 - [Imaging and dissection](imaging.md) — 17 reference captures.

@@ -52,12 +52,10 @@ pub fn stage_fit() -> [f32; 3] {
     STAGE_FIT.with(|f| f.get())
 }
 
-/// Fit the section (anterior cornea to ~8 mm of orbital optic nerve, ~36 mm) into the centre
-/// column, leaving room for the label columns on both sides.
+/// Fit cornea through proximal optic nerve (~36 mm), with a margin on both axes.
 pub fn set_section_fit(aspect: f32, col_center_frac: f32, col_width_frac: f32) {
     STAGE_FIT.with(|f| f.set([aspect, col_center_frac, col_width_frac]));
-    let usable = (col_width_frac * 0.60).clamp(0.12, 1.0);
-    let half = (36.0 / (2.0 * aspect.max(0.2) * usable)).clamp(14.0, 60.0);
+    let half = (20.0 / (aspect * col_width_frac).max(0.2)).max(SECTION_HALF_MM);
     let qoff = (col_center_frac * 2.0 - 1.0) * aspect;
     SECTION_FIT.with(|f| f.set([half, qoff]));
 }
@@ -87,7 +85,8 @@ pub fn camera_cfg(
         CameraPreset::Lateral => (1.42, 0.06, 56.0, [0.0, 0.0, -1.0], 0.0, 36.0),
         CameraPreset::Cutaway => (0.78, 0.22, 50.0, [0.0, 0.0, 0.0], 0.0, 36.0),
         CameraPreset::Fundus => (0.0, 0.0, 0.0, [0.0, 0.0, 0.0], 1.0, 55.0),
-        CameraPreset::OpticNerve => (2.52, 0.14, 62.0, [0.0, 0.0, -7.0], 0.0, 36.0),
+        // Centre the intraorbital nerve, leaving the globe and optic canal in frame.
+        CameraPreset::OpticNerve => (2.52, 0.14, 90.0, [-8.0, 1.0, -17.0], 0.0, 36.0),
         // Looking down into the roof-less orbit (like a dissection plate seen from above).
         CameraPreset::Orbit => (0.42, 0.98, 118.0, [-4.0, -1.0, -11.0], 0.0, 37.0),
         // Both eyes and the whole pathway to the occipital poles (~16 cm), seen from above and
@@ -146,7 +145,13 @@ pub fn camera_cfg_for(state: &AppState) -> CamCfg {
         c
     } else {
         let mut c = camera_cfg(state.camera, state.orbit_yaw, state.orbit_pitch, state.explode, state.zoom);
-        if (c.view_mode - 1.0).abs() > 0.5 {
+        // Presets are composed at a square aspect. On portrait stages preserve the
+        // horizontal field of view as well as the zoom and pan interaction scale.
+        let fit = stage_fit()[0].clamp(0.35, 1.0);
+        if fit < 1.0 {
+            c.fov_deg = (2.0 * ((c.fov_deg.to_radians() * 0.5).tan() / fit).atan()).to_degrees();
+        }
+        if state.camera != CameraPreset::Fundus {
             apply_pan(&mut c, state.pan);
         }
         c
@@ -381,14 +386,15 @@ pub fn project_point_m(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32, m
         let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
         let fwd = norm([cfg.yaw.sin() * cfg.pitch.cos(), cfg.pitch.sin(), -cfg.yaw.cos() * cfg.pitch.cos()]);
         let right = scale(norm(cross(fwd, [0.0, 1.0, 0.0])), -1.0);
-        let up = [0.0, 1.0, 0.0];
         let d = norm(sub(p, [0.0, 0.0, 3.0]));
-        let z = dot(d, fwd);
+        // The shader adds world Y, not a pitched camera up vector. Recover
+        // forward depth in the horizontal plane, then remove its Y component.
+        let z = (d[0] * fwd[0] + d[2] * fwd[2]) / (1.0 - fwd[1] * fwd[1]).max(1e-6);
         if z <= 0.05 {
             return None;
         }
         let qx = fovs * dot(d, right) / z;
-        let qy = fovs * dot(d, up) / z;
+        let qy = fovs * (d[1] / z - fwd[1]);
         let u = (qx / aspect + 1.0) * 0.5;
         let vv = (1.0 - qy) * 0.5;
         if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&vv) {

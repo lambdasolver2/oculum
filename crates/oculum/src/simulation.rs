@@ -17,6 +17,7 @@ pub const DURATION: f32 = 4.0 * CHAPTER;
 const DETAIL: &str = include_str!("simulation.wgsl");
 
 #[derive(Clone, Copy, PartialEq)]
+#[repr(u8)] // Shader mechanism IDs in simulation.wgsl.
 enum Mechanism {
     Embolus,
     Spasm,
@@ -42,7 +43,7 @@ const FILMS: &[Film] = &[
         mechanism: Embolus,
         captions: [
             "Follow the central retinal artery from the disc. A small embolus from an upstream artery or the heart can lodge in a retinal branch.",
-            "The embolus moves with the blood and wedges in the narrowing lumen. Red cells stop reaching the downstream retina.",
+            "The pale embolus lodges in a retinal branch. Watch the red cells downstream slow and stop as the blockage cuts off flow.",
             "Less oxygen means less ATP for ion pumps. Inner retinal signalling can fail before the cells die. Prompt reperfusion may restore function.",
             "One possible outcome: a dark patch in one eye clears as flow returns. Persistent blockage can cause retinal infarction. Shimmer alone does not establish this mechanism.",
         ],
@@ -78,7 +79,7 @@ const FILMS: &[Film] = &[
         mechanism: Pamm,
         captions: [
             "A small paracentral defect can arise from middle retinal ischaemia. PAMM describes an OCT pattern, not a single underlying disease.",
-            "Flow falls in the deep retinal circulation. Nearby bipolar and horizontal cells receive less oxygen than they need.",
+            "Watch flow slow in the deep capillary plexus. Nearby bipolar and horizontal cells receive less oxygen. The cause of low flow is unknown.",
             "The middle retinal layer is injured. Acute inner nuclear layer hyperreflectivity on OCT may later give way to focal thinning.",
             "A small paracentral spot may remain. Normal scans through the symptomatic sites would weigh against repeated infarcts.",
         ],
@@ -90,9 +91,9 @@ const FILMS: &[Film] = &[
         mechanism: Occipital,
         captions: [
             "Both eyes send the right half of the visual field to the left hemisphere. The side shown is an example, not a known detail of the case.",
-            "Interruption of an artery supplying the left occipital cortex deprives the visual map of oxygen. The eyes themselves may be normal.",
+            "An embolus is one way blood supply to the left visual cortex could stop. Both eyes may still receive and transmit light normally.",
             "Darkening represents loss of cortical response. The defect respects the vertical midline because one hemisphere processes the opposite half-field.",
-            "The same half is missing with either eye covered. The patient woke with homonymous loss; duration and recovery are unknown. This cannot distinguish TIA from stroke.",
+            "The same side is missing through either eye. Loss was noticed on waking; duration and recovery are unknown. Treat as possible stroke, even if it clears.",
         ],
     },
     Film {
@@ -127,6 +128,8 @@ pub struct Player {
     pub elapsed: f32,
     pub playing: bool,
     ready: Cell<bool>,
+    covered: Cell<bool>,
+    failed: Cell<bool>,
     fast: bool,
 }
 impl Player {
@@ -152,7 +155,7 @@ impl Player {
 }
 pub fn poll(s: &mut AppState, dt: f32, tx: &mut Tx) -> bool {
     let p = &mut s.simulation;
-    if s.help_open || (!p.playing && p.ready.get()) {
+    if s.help_open || p.covered.get() || p.failed.get() || (!p.playing && p.ready.get()) {
         return false;
     }
     if p.playing && p.ready.get() {
@@ -164,14 +167,17 @@ pub fn poll(s: &mut AppState, dt: f32, tx: &mut Tx) -> bool {
 
 pub fn transport(s: &AppState, w: f32) -> El {
     let p = &s.simulation;
-    row()
+    // On phones the app footer already provides Play/Pause and navigation.
+    let mobile = w < 860.;
+    let mut bar = row()
         .h(FOOTER_H)
-        .w_full()
-        .px(14.0)
+        .w(w)
+        .px(if mobile { 6. } else { 14. })
         .center_y()
-        .gap(9.0)
-        .fill(PANEL)
-        .child(
+        .gap(if mobile { 6. } else { 9. })
+        .fill(PANEL);
+    if !mobile {
+        bar = bar.child(
             button(
                 if p.elapsed >= DURATION {
                     "Replay"
@@ -184,36 +190,52 @@ pub fn transport(s: &AppState, w: f32) -> El {
                 |s| s.simulation.toggle(),
             )
             .w(74.0),
+        );
+    }
+    bar = bar
+        .child(
+            button("Restart", false, |s| {
+                s.simulation.seek(0.0);
+                s.simulation.playing = true;
+            })
+            .w(60.)
+            .h(34.),
         )
-        .child(button("Restart", false, |s| {
-            s.simulation.seek(0.0);
-            s.simulation.playing = true;
-        }))
         .child(slider(
             "case-film",
-            "Teaching timeline",
+            if mobile { "Seek" } else { "Teaching timeline" },
             p.elapsed,
             0.0,
             DURATION,
             format!("{:.1} / {DURATION:.0} s", p.elapsed),
-            (w - 350.0).max(80.0),
+            w - if mobile { 128. } else { 330. },
             |s| s.simulation.elapsed,
             |s, t| {
                 s.simulation.playing = false;
                 s.simulation.seek(t);
             },
         ))
-        .child(button(if p.fast { "2×" } else { "1×" }, false, |s| {
-            s.simulation.fast = !s.simulation.fast
-        }))
-        .child(button("Patient case", false, |s| s.set_mode(Mode::Case)))
+        .child(
+            button(if p.fast { "2×" } else { "1×" }, false, |s| {
+                s.simulation.fast = !s.simulation.fast
+            })
+            .w(44.)
+            .h(34.)
+            .label("Toggle playback speed"),
+        );
+    if mobile {
+        bar
+    } else {
+        bar.child(button("Patient case", false, |s| s.set_mode(Mode::Case)))
+    }
 }
 
 fn choose(s: &AppState, m: &Metrics) -> El {
     let mut list=col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec{stick_bottom:false})
         .padding(12.0).gap(8.0)
         .child(eyebrow("THE PATIENT · MECHANISM UNKNOWN"))
-        .child(para("Choose a possibility to watch it unfold. The first three are co-equal candidates. The reported one-eye pattern is unconfirmed.",10.2,PANEL_TEXT));
+        .child(note("Exclude vascular causes first. Sudden loss needs emergency assessment even if it clears.", RED))
+        .child(para("These are hypotheses. The reported one-eye pattern is unconfirmed.",10.2,PANEL_TEXT));
     for (i, f) in FILMS.iter().enumerate() {
         if i == 0 || i == 4 {
             list = list.child(block_title(if i == 0 {
@@ -233,7 +255,7 @@ fn choose(s: &AppState, m: &Metrics) -> El {
             s.simulation.film == i,
             move |s| {
                 s.simulation.film = i;
-                s.phone_sheet=0;
+                s.phone_sheet = 0;
                 s.simulation.seek(0.0);
                 s.simulation.playing = true;
                 if s.sound {
@@ -293,7 +315,38 @@ fn uniforms(values: &[f32]) -> ShaderUniforms {
     values.iter().fold(ShaderUniforms::new(), |u, &x| u.f32(x))
 }
 
-// Each shot has one moving annotation. Its anchor uses the same camera as the GPU.
+// The field views compare the same scene through each eye, in patient coordinates.
+fn field_note(kind: Mechanism, t: f32) -> &'static str {
+    match kind {
+        Aura if t > 0.94 => "Both fields · arc has passed",
+        Aura => "Both fields · spreading arc",
+        _ if t < 0.05 => "Fixate the centre of each view",
+        Occipital | Zoster => "Both eyes · right half missing",
+        Embolus | Spasm if t > 0.95 => "Right eye · patch has cleared",
+        Embolus | Spasm if t > 0.62 => "Right eye · patch fading",
+        Embolus | Spasm => "Right eye · upper field dims",
+        Outer => "Right eye · enlarged blind spot",
+        Pamm => "Right eye · paracentral spot",
+    }
+}
+
+// Read the overlays without implying a measured oxygen value or a known side.
+fn legend(kind: Mechanism, step: usize) -> &'static str {
+    match (step, kind) {
+        (0, Occipital | Zoster | Aura) => "Left cortex maps the right visual field",
+        (0, _) => "Right retina · example eye",
+        (1, Aura) => "Gold: wave front · dark: suppression",
+        (1, Outer) => "Light enters from the vitreous side",
+        (1, _) => "Blood flows from left to right",
+        (2, Aura) => "Central to peripheral visual map",
+        (2, Occipital | Zoster) => "Dark cortex: reduced response",
+        (2, Outer) => "Section · shortened outer segments",
+        (2, _) => "Oxygen · violet: lower · green: higher",
+        _ => "",
+    }
+}
+
+// Each anatomical shot has one moving annotation, projected with the render camera.
 struct Shot {
     source: &'static str,
     shader: ElementShader,
@@ -323,10 +376,20 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             } else {
                 CameraPreset::Fundus
             },
-            if brain { 0.24 * ease } else { -0.14 * ease },
-            if brain { 0.0 } else { -0.09 * ease },
+            if brain {
+                0.24 * ease
+            } else if kind == Outer {
+                -0.12 - 0.16 * ease
+            } else {
+                -0.14 * ease
+            },
+            if brain || kind == Outer {
+                0.0
+            } else {
+                -0.09 * ease
+            },
             0.,
-            zoom,
+            zoom * aspect.clamp(0.65, 1.),
         );
         if phase == 2 {
             cfg.target = [-31., 20., -126.];
@@ -357,8 +420,23 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             u[27] = if kind == Aura { 0. } else { 1. };
             u[28] = 1.;
         }
-        let (point, label) = if brain {
+        let (point, label) = if phase == 2 && kind == Aura {
+            // Same unfolded map and propagation rate as oc_v1_sd / V1 shading.
+            let front = (27.8 + 66. * t).min(83.);
+            (
+                [-35., 22., -149. + 34. * front / 83.],
+                if front < 83. {
+                    "Advancing wave"
+                } else {
+                    "Peripheral map"
+                },
+            )
+        } else if phase == 2 {
+            ([-38., 22., -134.], "Reduced response")
+        } else if brain {
             ([-38., 22., -134.], "Left visual cortex")
+        } else if kind == Pamm {
+            ([-1.2, -0.8, -10.8], "Near the fovea")
         } else if kind == Outer {
             ([-4.07, 0.5, -10.14], "Optic disc")
         } else {
@@ -373,6 +451,7 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
     } else if phase == 2 || (kind == Outer && phase == 1) {
         let section = phase == 2 && matches!(kind, Outer | Pamm);
         let (stress, cell, label) = match kind {
+            Outer if section => (11., 6, "Outer segment layer"),
             Outer => (11., 6, "Rod outer segments"),
             Pamm => (10., 13, "Bipolar cell layer"),
             _ => (2., 15, "Ganglion cells"),
@@ -388,13 +467,19 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             Pamm => ease,
             _ => 0.39 * (std::f32::consts::PI * t).sin().max(0.),
         };
-        let anchor = cells::anchor_world(cells::cell_type(cell).unwrap(), s);
+        // Film tissue has no atlas detachment gap, irrespective of atlas settings.
+        let [a, d, z] = cells::cell_type(cell).unwrap().anchor;
+        let anchor = [85. - d, a, z];
         // Integrate over the chapter so seeking and playback have identical flow.
-        let mut blood=cells::Circulation::default();
-        for n in 0..48{
-            let x=(n as f32+0.5)*t/48.;
-            let sev=if kind==Pamm{x*x*(3.-2.*x)}else{0.39*(std::f32::consts::PI*x).sin()};
-            blood.advance(f64::from(t*CHAPTER/48.),stress as usize,sev);
+        let mut blood = cells::Circulation::default();
+        for n in 0..48 {
+            let x = (n as f32 + 0.5) * t / 48.;
+            let sev = if kind == Pamm {
+                x * x * (3. - 2. * x)
+            } else {
+                0.39 * (std::f32::consts::PI * x).sin()
+            };
+            blood.advance(f64::from(t * CHAPTER / 48.), stress as usize, sev);
         }
         let half = (176. / aspect).max(75.);
         let cfg = eye::CamCfg {
@@ -425,7 +510,9 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             0.,
             0.,
             0.,
-            blood.travel[0] as f32,blood.travel[1] as f32,blood.travel[2] as f32,
+            blood.travel[0] as f32,
+            blood.travel[1] as f32,
+            blood.travel[2] as f32,
         ];
         let point = if section {
             Some((
@@ -442,15 +529,27 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             point,
         }
     } else {
+        let lodged = (t / 0.43).min(1.);
+        let x = match kind {
+            Aura => 0.12 + 0.76 * t,
+            Embolus | Occipital => 0.06 + 0.44 * lodged,
+            _ => 0.5,
+        };
         let shader = ElementShader::new(DETAIL)
             .texture(&s.caches.scene_base[VisionScene::Night.idx()])
-            .uniforms(uniforms(&[aspect, t, kind as u8 as f32, phase as f32]));
-        let (label, x) = match kind {
-            Spasm => ("Vessel wall", 0.5),
-            Zoster => ("Inflamed wall", 0.5),
-            Aura => ("Wave front", 0.12 + 0.76 * t),
-            Pamm => ("Reduced flow", 0.5),
-            _ => ("Embolus", 0.06 + 0.44 * (t / 0.43).min(1.)),
+            .uniforms(uniforms(&[aspect, t, kind as u8 as f32, phase as f32, x]));
+        let label = match kind {
+            _ if phase == 3 => field_note(kind, t),
+            Spasm if t < 0.10 => "Arterial wall",
+            Spasm if t < 0.68 => "Wall contracts",
+            Spasm => "Wall relaxes",
+            Zoster if t < 0.25 => "Arterial wall",
+            Zoster => "Inflamed wall",
+            Aura => "Wave front",
+            Pamm if t < 0.25 => "Deep capillary",
+            Pamm => "Slowing flow",
+            _ if lodged < 1. => "Moving embolus",
+            _ => "Lodged embolus",
         };
         Shot {
             source: DETAIL,
@@ -459,7 +558,7 @@ fn shot(s: &AppState, w: f32, h: f32) -> Shot {
             point: (phase == 1).then_some((
                 w * x,
                 h * if matches!(kind, Spasm | Zoster) {
-                    0.38
+                    0.29
                 } else {
                     0.5
                 },
@@ -473,18 +572,36 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
     let f = &FILMS[p.film];
     let step = p.chapter();
     let w = m.center_w;
-    let h = (m.main_h - if w < 530. { 254. } else { 212. }).max(120.);
+    let mobile = m.w < 860.;
+    let compact = w < 480.;
+    let chrome = if compact { 253. } else { 208. } + if mobile { 52. } else { 0. };
+    let h = (m.main_h - chrome).clamp(150., w * 1.35);
     let scene = shot(s, w, h);
     let status = cx.shader_status(&ShaderSpec::new(scene.source));
+    p.covered.set(mobile && s.phone_sheet != 0);
+    p.failed.set(status == ShaderStatus::Failed);
     p.ready.set(status == ShaderStatus::Ready);
     let mut image = el()
         .size(w, h)
+        .min_h(h)
         .fill(STAGE)
         .radius(15.)
         .clip_rounded(15.)
-        .child(eye::raster_layer(scene.shader,w,h,
-            if !p.playing || scene.source==DETAIL {f32::INFINITY}
-            else if scene.source==cells::CELLS_WGSL {200_000.}else{360_000.}).key("case-shot"));
+        .child(
+            eye::raster_layer(
+                scene.shader,
+                w,
+                h,
+                if !p.playing || scene.source == DETAIL {
+                    f32::INFINITY
+                } else if scene.source == cells::CELLS_WGSL {
+                    200_000.
+                } else {
+                    360_000.
+                },
+            )
+            .key("case-shot"),
+        );
     if !p.ready.get() {
         image = image.child(
             row()
@@ -502,62 +619,138 @@ pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) 
                     GOLD,
                 )),
         );
+    } else if step == 3 {
+        for (x, name) in [(0.25, "Left eye"), (0.75, "Right eye")] {
+            image = image.child(
+                el().absolute(w * x - 37., 6.)
+                    .size(74., 22.)
+                    .center()
+                    .radius(8.)
+                    .fill(BG.alpha(0.9))
+                    .child(txt(name, 10.5, 650., TEXT)),
+            );
+        }
     } else if let Some((x, y)) = scene.point {
         let r = 9. + 3. * (p.elapsed * 4.).sin();
-        let end = if x > w * 0.5 { 16. } else { w - 174. };
+        let end = if x > w * 0.5 { 10. } else { w - 148. };
+        let top = if y < 62. { h - 64. } else { 10. };
+        let edge = if y < 62. { top } else { top + 28. };
         let line = Shape::new()
-            .line([x, y], [end + 76., 44.], 1.6, LineCap::Round, GOLD)
+            .line(
+                [x, y],
+                [end + 69., edge],
+                3.5,
+                LineCap::Round,
+                BG.alpha(0.85),
+            )
+            .line([x, y], [end + 69., edge], 1.5, LineCap::Round, GOLD)
             .rounded_rect([x - r, y - r, 2. * r, 2. * r], r, GOLD.alpha(0.34))
             .rounded_rect([x - 3., y - 3., 6., 6.], 3., GOLD);
         image = image.child(canvas(line).absolute(0., 0.).size(w, h)).child(
-            el().absolute(end, 16.)
-                .w(158.)
-                .h(30.)
+            el().absolute(end, top)
+                .w(138.)
+                .h(28.)
                 .center()
                 .fill(BG.alpha(0.93))
                 .radius(9.)
                 .child(txt(scene.label, 10.5, 650., GOLD)),
         );
     }
-    let mut chapters = row().gap(5.).w_full().flex_wrap();
-    for (i, title) in [
-        "1 · Site",
-        "2 · Trigger",
-        "3 · Injury / signal",
-        "4 · Perception",
-    ]
-    .iter()
-    .enumerate()
-    {
-        chapters = chapters.child(button(*title, i == step, move |s| {
-            s.simulation.seek(i as f32 * CHAPTER)
-        }));
+    if p.ready.get() {
+        let key = if step == 3 {
+            scene.label
+        } else {
+            legend(f.mechanism, step)
+        };
+        image = image.child(
+            el().absolute(0., h - 28.)
+                .size(w, 28.)
+                .center()
+                .fill(BG.alpha(0.93))
+                .child(txt(key, 10.5, 600., TEXT)),
+        );
     }
-    let stage = el().w_full().h_full().fill(BG).child(
-        col()
-            .absolute(m.center_x, 12.)
-            .w(w)
-            .gap(9.)
-            .child(eyebrow(
-                "PATIENT CASE  /  ILLUSTRATIVE MODEL · TIME COMPRESSED",
-            ))
-            .child(section_title(f.title))
-            .child(chapters)
-            .child(image)
-            .child(
-                col()
-                    .w_full()
-                    .gap(6.)
-                    .padding(12.)
-                    .radius(12.)
-                    .fill(PANEL)
-                    .child(eyebrow(if step == 3 {
-                        "POSSIBLE EXPERIENCE · NOT A RECORDED FIELD"
-                    } else {
-                        f.tier
-                    }))
-                    .child(para(f.captions[step], 11.6, TEXT)),
-            ),
-    );
+    let mut chapters = row().gap(4.).w_full();
+    let names = if compact {
+        ["1 Site", "2 Cause", "3 Signal", "4 Field"]
+    } else {
+        [
+            "1 · Site",
+            "2 · Mechanism",
+            "3 · Tissue response",
+            "4 · Visual field",
+        ]
+    };
+    for (i, title) in names.iter().enumerate() {
+        chapters = chapters.child(
+            button(*title, i == step, move |s| {
+                s.simulation.seek(i as f32 * CHAPTER)
+            })
+            .w((w - 12.) / 4.)
+            .h(if mobile { 36. } else { 30. }),
+        );
+    }
+    let mut content = col()
+        .absolute(m.center_x, 6.)
+        .w(w)
+        .h(m.main_h - 12.)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .gap(6.)
+        .child(eyebrow("HYPOTHESIS · TIME COMPRESSED"))
+        .child(section_title(f.title))
+        .child(chapters)
+        .child(image);
+    if mobile {
+        content = content.child(transport(s, w));
+    }
+    let stage = el().w_full().h_full().fill(BG).child(scrollable(
+        "simulation-chapter".into(),content.child(
+            col()
+                .w_full()
+                .gap(6.)
+                .padding(9.)
+                .radius(12.)
+                .fill(PANEL)
+                .child(eyebrow(if step == 3 {
+                    "EXAMPLE ONLY · SIDE ILLUSTRATIVE"
+                } else {
+                    f.tier
+                }))
+                .child(para(f.captions[step], 11.6, TEXT))
+                .child(para(
+                    if compact {"Sudden vision loss? Seek emergency care now."}
+                    else {"Sudden loss, even if brief: emergency stroke and eye assessment."},
+                    10.5,
+                    RED,
+                )),
+        ),
+    ));
     (choose(s, m), stage, reasoning(f, m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anatomical_markers_stay_in_frame_when_seeking() {
+        let mut state = AppState::new();
+        for (i, film) in FILMS.iter().enumerate() {
+            state.simulation.film = i;
+            for (w, h) in [(308., 415.), (820., 150.), (650., 520.)] {
+                for tick in (0..96).rev() {
+                    let time = tick as f32 * 0.25;
+                    state.simulation.seek(time);
+                    let point = shot(&state, w, h).point;
+                    assert!(
+                        point.is_some_and(|(x, y)| (0.0..w).contains(&x) && (0.0..h).contains(&y)),
+                        "{} at {time}s, {w}×{h}: {point:?}",
+                        film.id
+                    );
+                }
+            }
+        }
+    }
 }

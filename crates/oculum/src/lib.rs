@@ -863,7 +863,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() {
         return false;
     }
-    if s.body.active { return body::key(&mut s.body, &ev.key); }
+    if s.body.active { return body::key(&mut s.body, &ev.key, tx); }
     if s.mode == Mode::Simulation && !s.help_open {
         match &ev.key {
             Key::Escape => { s.set_mode(Mode::Atlas); return true; }

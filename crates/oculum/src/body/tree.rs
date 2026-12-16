@@ -6,8 +6,10 @@ pub(super) struct Tree {
     pub scene: Option<&'static str>,
     pub branch: Option<&'static str>,
     pub original: Vec<usize>,
-    open: Option<usize>,
-    scope: [usize; 16],
+    open: [bool; LAYER_COUNT],
+    scope: [usize; LAYER_COUNT],
+    suspended: [Vec<usize>; LAYER_COUNT],
+    muted: [Vec<usize>; LAYER_COUNT],
 }
 const REGIONAL: &[&str] = &[
     "Skull",
@@ -31,22 +33,35 @@ const LOWER: &[&str] = &[
     "Foot",
 ];
 const JOINTS: &[&str] = &[
-    "Jaw",
-    "Shoulder",
-    "Elbow",
-    "Wrist",
-    "Hip",
-    "Knee",
-    "Ankle",
-    "Spinal joints",
+    "Joints overview",
+    "Upper limb",
+    "Lower limb",
+    "Spine and trunk",
+    "Head and neck",
 ];
+fn children(section: usize, name: &str) -> &'static [&'static str] {
+    match (section, name) {
+        (1, "Upper limb") => UPPER,
+        (1, "Lower limb") => LOWER,
+        (2, "Upper limb") => &["Upper limb joints", "Shoulder", "Elbow", "Wrist and hand"],
+        (2, "Lower limb") => &["Lower limb joints", "Hip", "Knee", "Ankle and foot"],
+        (2, "Spine and trunk") => &[
+            "Spine and trunk joints",
+            "Spinal joints",
+            "Ribs",
+            "Pelvic joints",
+        ],
+        (2, "Head and neck") => &["Head and neck joints", "TMJ"],
+        _ => &[],
+    }
+}
 const DENTAL: &[&str] = &[
-    "Upper teeth",
-    "Lower teeth",
-    "Incisors",
-    "Canines",
-    "Premolars",
-    "Molars",
+    "Section view",
+    "Whole tooth",
+    "Enamel, dentine, cementum",
+    "Pulp and canals",
+    "Vessels and nerves",
+    "Periodontium",
 ];
 const AREAS: &[&str] = &[
     "Head and neck",
@@ -55,59 +70,166 @@ const AREAS: &[&str] = &[
     "Upper limb",
     "Lower limb",
 ];
-const ORDER: [usize; 16] = [0, 1, 5, 3, 4, 15, 6, 12, 7, 8, 9, 13, 10, 11, 2, 14];
+const ORDER: [usize; LAYER_COUNT] = [
+    0, 1, 5, 3, 4, 15, 6, 12, 16, 17, 7, 8, 9, 13, 18, 10, 11, 2, 14,
+];
 
+fn any(n: &str, terms: &str) -> bool {
+    terms.split('|').any(|term| n.contains(term))
+}
+
+// Named attachments and territories take precedence over a mesh's midpoint:
+// shoulders lie inside the thoracic envelope and hands overlap the pelvis.
 fn area(p: &Part) -> usize {
+    let n = p.name.to_ascii_lowercase();
+    let has = |terms| any(&n, terms);
+    match p.layer {
+        5 => return 1,
+        9 | 13 => return 2,
+        12 => return 0,
+        15 if has("pudendal|ilio-|iliohypo|cauda") => return 2,
+        15 => {
+            return match nerve_group(&n) {
+                "Cranial nerves" => 0,
+                "Brachial plexus and upper limb" => 3,
+                "Lumbosacral plexus and lower limb" => 4,
+                _ => 1,
+            };
+        }
+        // Keep the cervical slips of the erector spinae with the back,
+        // and all three heads of pectoralis major with the thoracic wall.
+        1 if has(
+            "iliocostalis colli|longissimus colli| spinalis colli|levator scapulae|pectoralis|diaphragm",
+        ) =>
+        {
+            return 1;
+        }
+        _ => {}
+    }
+    if has(
+        "vertebra c|atlas (c1)|axis (c2)|disc c|pulposus c|nuchal|hyoid|capitis|colli muscle|scalenus|sternocleidomastoid|carotid|jugular|thyroid|pharynx|cervical|nasal|laryn",
+    ) {
+        return 0;
+    }
+    if has(
+        "hip bone|sacrum|coccyx|sacro|pubic|obturator membrane|vertebra l|disc l|pulposus l|lumbar|lumborum|iliac |abdom|coccygeus|levator ani|anal sphincter|pubo-analis|psoas|iliacus|diaphragm|inguinal|epigastric|pudendal|suprarenal",
+    ) {
+        return 2;
+    }
+    if has(
+        "clavicl|clavicular|scapula|humer|glenoid|coraco|conoid|trapezoid ligament|deltoid|spinatus|teres major|teres minor|brachial|axillary|ulna|radius|radial|wrist|carpal|hand|palmar|pollicis|forearm|elbow|cephalic vein|basilic|cubital",
+    ) && !has("levator scapulae|pectoralis|brachiocephalic")
+    {
+        return 3;
+    }
+    if has(
+        "femur|femor|acetabul|hip joint|frenula capsulae|triradiate|glute|piriformis|gemellus|obturator externus|obturator internus|fasciae latae|patella|tibi|fibul|plantar|ankle|foot|toe|knee|saphenous|popliteal",
+    ) {
+        return 4;
+    }
+    if has(
+        "vertebra t|disc t|pulposus t| rib|sternum|xiphoid|intercostal|thorac|pectoralis|trapezius|serratus|rhomboid|pulmonary|lung|bronch|pleura|trachea",
+    ) {
+        return 1;
+    }
     let mid = |k: usize| (p.bounds[0][k] + p.bounds[1][k]) * 0.5;
     let (x, y) = (mid(0).abs(), mid(1));
-    if y > 1.435 {
+    if y > 1.425 {
         0
     } else if x > 0.155 && y > 0.55 {
         3
     } else if y > 1.135 {
         1
-    } else if y < 0.815 {
+    } else if y < 0.79 {
         4
     } else {
         2
     }
 }
+fn nerve_group(n: &str) -> &'static str {
+    if any(
+        n,
+        "brachial|radial|ulnar|median nerve|forearm|axillary|scapular|pectoral|musculocutaneous|subclavian|long thoracic|thoracodorsal",
+    ) {
+        "Brachial plexus and upper limb"
+    } else if any(
+        n,
+        "femor|obturator|sciatic|tibial|sural|fibular|plantar|foot|saphenous|piriformis|gluteal|pudendal|ilio-|iliohypo|cauda",
+    ) {
+        "Lumbosacral plexus and lower limb"
+    } else if any(n, "sympathetic|spinal|intercostal") {
+        "Trunk nerves"
+    } else {
+        "Cranial nerves"
+    }
+}
+fn joint_scene(name: &str) -> bool {
+    name == "Joints overview"
+        || JOINTS
+            .iter()
+            .any(|group| children(2, group).contains(&name))
+}
 fn belongs(p: &Part, name: &str) -> bool {
-    if !p.detailed() || !matches!(p.layer, 0 | 2) {
+    if !p.detailed() {
         return false;
     }
     let n = p.name.to_lowercase();
-    let has = |words: &str| words.split('|').any(|word| n.contains(word));
+    let has = |words| any(&n, words);
+    if DENTAL.contains(&name) {
+        let molar = n == "right lower first molar tooth";
+        return match name {
+            "Whole tooth" | "Section view" => molar,
+            "Vessels and nerves" => molar || n.starts_with("right inferior alveolar"),
+            "Periodontium" => molar || has("gingiva|mandible"),
+            _ => false,
+        };
+    }
+    if !matches!(p.layer, 0 | 2) {
+        return false;
+    }
     let tooth = has("molar|canine|incisor");
     let spine = has("atlas (c1)|axis (c2)|vertebra |sacrum|coccyx");
-    if JOINTS.contains(&name) {
-        if n.starts_with("left ") {
-            return false;
-        }
+    if joint_scene(name) {
+        let a = area(p);
+        let y = (p.bounds[0][1] + p.bounds[1][1]) * 0.5;
         return match name {
-            "Jaw" => has("mandible|temporal bone|temporomandibular"),
-            "Shoulder" => {
-                has("scapula|humerus|clavicle|glenoid|glenohumeral|acromioclavicular|coracohumeral")
+            "Joints overview" => !tooth,
+            "Upper limb joints" => a == 3,
+            "Lower limb joints" => a == 4 || has("hip bone"),
+            "Spine and trunk joints" => {
+                spine || matches!(a, 1 | 2) || has("disc c|pulposus c|nuchal")
             }
-            "Elbow" => {
-                has("humerus|right ulna|right radius|elbow joint|annular ligament of radius")
-            }
-            "Wrist" => {
-                has("right radius|right ulna|wrist|carpal|scaphoid|lunate bone|triquetrum|pisiform")
-            }
-            "Hip" => has("hip bone|femur|hip joint|acetabul|iliofemoral|ischiofemoral|pubofemoral"),
-            "Knee" => has(
-                "right femur|right patella|right tibia|right fibula|knee|menisc|cruciate|fibular collateral",
-            ),
-            "Ankle" => has(
-                "right tibia|right fibula|talus|calcaneus|ankle|talofibular|tibiotalar|calcaneofibular",
-            ),
-            _ => {
+            "Head and neck joints" => a == 0 && !tooth,
+            "Spinal joints" => {
                 spine
                     || has(
-                        "intervertebral disc|nucleus pulposus|longitudinal ligament|spinous ligament|ligamenta flava",
+                        "intervertebral disc|nucleus pulposus|longitudinal ligament|interspinous|supraspinous|ligamenta flava|nuchal",
                     )
             }
+            "Ribs" => a == 1 && (p.layer == 0 || has("costal|costotransverse| rib")),
+            "Pelvic joints" => {
+                has("hip bone|sacrum|coccyx|vertebra l5")
+                    || (a == 2 && p.layer == 2 && !has("disc l|pulposus l"))
+            }
+            _ if n.starts_with("left ") => false,
+            "TMJ" => has("mandible|temporal bone|mandibular"),
+            "Shoulder" => a == 3 && (y > 1.2 || n.ends_with("humerus")),
+            "Elbow" => {
+                a == 3
+                    && (if p.layer == 0 {
+                        has("humerus|ulna|radius")
+                    } else {
+                        (0.92..1.2).contains(&y)
+                    })
+            }
+            "Wrist and hand" => a == 3 && (y < 0.92 || has("right radius|right ulna")),
+            "Hip" => has("hip bone|femur") || (p.layer == 2 && a == 4 && y > 0.7),
+            "Knee" => {
+                has("right femur|right patella|right tibia|right fibula")
+                    || (p.layer == 2 && a == 4 && (0.15..0.7).contains(&y))
+            }
+            "Ankle and foot" => a == 4 && (y < 0.15 || has("right tibia|right fibula")),
+            _ => false,
         };
     }
     if p.layer != 0 {
@@ -115,20 +237,14 @@ fn belongs(p: &Part, name: &str) -> bool {
     }
     match name {
         "Spine" => spine,
-        "Skull" => p.bounds[0][1] > 1.48 && !tooth && !spine,
+        "Skull" => area(p) == 0 && !tooth && !spine,
         "Teeth" => tooth,
-        "Upper teeth" => tooth && has("upper"),
-        "Lower teeth" => tooth && has("lower"),
-        "Incisors" => has("incisor"),
-        "Canines" => has("canine"),
-        "Molars" => has(" molar"),
-        "Premolars" => has("premolar"),
         "Bony thorax" => has(" rib|sternum|manubrium|xiphoid|vertebra t"),
         "Pelvis" => has("hip bone|sacrum|coccyx"),
-        "Upper limb overview" => area(p) == 3 || has("clavicle|scapula"),
+        "Upper limb overview" => area(p) == 3,
         "Shoulder girdle and arm" => has("humerus|clavicle|scapula"),
         "Elbow and forearm" => has("radius|ulna|humerus"),
-        "Hand" => area(p) == 3 && p.bounds[1][1] < 0.91,
+        "Hand" => area(p) == 3 && !has("humerus|clavicle|scapula|radius|ulna"),
         "Lower limb overview" => area(p) == 4 || has("hip bone"),
         "Hip and thigh" => has("hip bone|femur"),
         "Knee and leg" => has("patella|tibia|fibula"),
@@ -150,22 +266,32 @@ fn choose(b: &mut Body, name: &'static str) {
     b.listing = false;
     b.resources = false;
     b.landmarks = false;
-    b.plane = 0;
-    b.isolate(ids.clone());
-    b.tree.original = ids;
-    b.tree.scene = Some(name);
-    b.tree.scope = [0; 16];
+    b.plane = if name == "Section view" { 3 } else { 0 };
+    b.bone_opacity = 1.;
+    b.isolate(ids);
+    b.tree = Tree {
+        scene: Some(name),
+        original: std::mem::take(&mut b.tree.original),
+        branch: b
+            .tree
+            .branch
+            .filter(|group| children(b.subsection, group).contains(&name)),
+        open: b.tree.open,
+        ..Default::default()
+    };
     b.angles = match name {
         "Spine" | "Spinal joints" => [-1.57, 0.],
-        "Upper teeth" => [0., -1.42],
-        "Lower teeth" | "Foot" => [0., 1.42],
-        "Jaw" => [-1.2, 0.],
+        "Foot" => [0., 1.42],
+        "TMJ" => [-1.2, 0.],
         _ => [0.; 2],
     };
     if name == "Spine" {
-        b.half = 0.45;
+        b.half = 0.395;
     }
-    if JOINTS.contains(&name) && name != "Spinal joints" {
+    if matches!(
+        name,
+        "TMJ" | "Shoulder" | "Elbow" | "Wrist and hand" | "Hip" | "Knee" | "Ankle and foot"
+    ) {
         let soft: Vec<_> = b
             .tree
             .original
@@ -178,49 +304,43 @@ fn choose(b: &mut Body, name: &'static str) {
             b.half = b.half.max(0.085);
         }
     }
-    if UPPER.contains(&name) || matches!(name, "Hand" | "Elbow and forearm") {
+    if UPPER.contains(&name) || children(2, "Upper limb").contains(&name) {
         b.region = 6;
-    } else if LOWER.contains(&name) {
+    } else if LOWER.contains(&name) || children(2, "Lower limb").contains(&name) {
         b.region = 7;
     } else {
         b.region = match name {
-            "Spine" | "Spinal joints" | "Bony thorax" => 3,
-            "Pelvis" | "Hip" => 5,
-            "Elbow" | "Wrist" | "Shoulder" => 6,
-            "Ankle" | "Knee" => 7,
+            "Joints overview" => 0,
+            "Spine" | "Spinal joints" | "Bony thorax" | "Ribs" | "Spine and trunk joints" => 3,
+            "Pelvis" | "Pelvic joints" => 5,
             _ => 1,
         };
     }
 }
-fn region(b: &Body) -> usize {
-    match b.region {
-        1 | 2 => 0,
-        3 => 1,
-        4 | 5 => 2,
-        6 => 3,
-        7 => 4,
-        _ => match b.system {
-            3 => 0,
-            5 => 1,
-            6..=8 => 2,
-            _ => 1,
-        },
-    }
-}
 fn scoped(b: &Body, layer: usize, scope: usize) -> Vec<usize> {
-    if scope == 0 && !b.tree.original.is_empty() {
-        let group: Vec<_> = b
-            .tree
-            .original
-            .iter()
-            .copied()
-            .filter(|&i| catalog().parts[i].layer == layer)
-            .collect();
-        if !group.is_empty() {
-            return group;
-        }
+    let parts = &catalog().parts;
+    let original = &b.tree.original;
+    let mut group: Vec<_> = original
+        .iter()
+        .copied()
+        .filter(|&i| parts[i].layer == layer)
+        .collect();
+    if scope == 0 && !group.is_empty() {
+        return group;
     }
-    catalog()
+    // Regions follow the source structures, including multi-region presets.
+    // For spine the context is the ribs and pelvic girdle, not the entire
+    // head and abdomen containing the cervical and lumbar vertebrae.
+    let spine = matches!(b.tree.scene, Some("Spine" | "Spinal joints"));
+    let mut areas = [false; 5];
+    for &i in original {
+        areas[area(&parts[i])] = true;
+    }
+    if b.region != 0 && !spine && b.tree.scene != Some("Spine and trunk joints") {
+        areas.fill(false);
+        areas[[0, 0, 0, 1, 2, 2, 3, 4][b.region]] = true;
+    }
+    let mut result: Vec<_> = catalog()
         .parts
         .iter()
         .enumerate()
@@ -229,38 +349,117 @@ fn scoped(b: &Body, layer: usize, scope: usize) -> Vec<usize> {
                 return None;
             }
             let show = match scope {
-                1 => area(p) == region(b),
-                0 if !b.tree.original.is_empty() => (0..3).all(|k| {
-                    p.bounds[1][k] >= b.pivot[k] - b.half && p.bounds[0][k] <= b.pivot[k] + b.half
+                1 if spine && layer == 0 => {
+                    belongs(p, "Spine")
+                        || p.name.ends_with("hip bone")
+                        || (p.name.ends_with(" rib") && !p.name.contains("cartilage"))
+                }
+                1 => {
+                    !areas.contains(&true)
+                        || areas[area(p)]
+                        || (areas[4] && p.name.ends_with("hip bone"))
+                }
+                0 if spine && layer == 2 => belongs(p, "Spinal joints"),
+                0 if !original.is_empty() => original.iter().any(|&id| {
+                    let q = &parts[id];
+                    (0..3).all(|k| {
+                        p.bounds[1][k] >= q.bounds[0][k] - 0.015
+                            && p.bounds[0][k] <= q.bounds[1][k] + 0.015
+                    })
                 }),
                 _ => true,
             };
             show.then_some(i)
         })
-        .collect()
+        .collect();
+    // Non-primary meshes (search, isolation) must also survive widening.
+    result.append(&mut group);
+    result.sort_unstable();
+    result.dedup();
+    result
 }
-fn replace(b: &mut Body, layer: usize, scope: usize, show: bool) {
-    let mut group = b.visible();
-    group.retain(|&i| catalog().parts[i].layer != layer);
-    if show {
-        group.extend(scoped(b, layer, scope));
+fn current(b: &mut Body) -> Vec<usize> {
+    let ids = b.visible();
+    if b.tree.original.is_empty() && b.only.is_some() && b.region != 0 {
+        b.tree.original = ids.clone();
+        b.tree.original.extend_from_slice(&b.hidden);
     }
-    b.only = Some(group);
-    b.tree.scope[layer] = scope;
-    b.selected = None;
+    ids
+}
+fn apply(b: &mut Body, mut ids: Vec<usize>) {
+    ids.retain(|i| !b.hidden.contains(i));
+    ids.sort_unstable();
+    ids.dedup();
+    b.selected = b.selected.filter(|i| ids.binary_search(i).is_ok());
     b.hover = None;
-    b.hidden.retain(|&id| catalog().parts[id].layer != layer);
+    b.only = Some(ids);
+}
+fn replace(b: &mut Body, layer: usize, scope: usize) {
+    let mut ids = current(b);
+    let add = scoped(b, layer, scope);
+    if add.is_empty() {
+        return;
+    }
+    ids.retain(|&i| catalog().parts[i].layer != layer);
+    ids.extend(add);
+    b.tree.scope[layer] = scope;
+    b.tree.suspended[layer].clear();
+    b.tree.muted[layer].clear();
+    apply(b, ids);
 }
 pub fn toggle(b: &mut Body, layer: usize) {
-    let show = b.mask() & (1 << layer) == 0;
-    replace(b, layer, b.tree.scope[layer], show);
+    let mut ids = current(b);
+    let mut saved = std::mem::take(&mut b.tree.suspended[layer]);
+    let active = ids.iter().any(|&i| catalog().parts[i].layer == layer);
+    if active {
+        ids.retain(|&i| {
+            if catalog().parts[i].layer != layer {
+                return true;
+            }
+            saved.push(i);
+            false
+        });
+        b.tree.suspended[layer] = saved;
+    } else if !saved.is_empty() {
+        ids.extend(saved);
+    } else {
+        let mut scope = b.tree.scope[layer];
+        let mut add = scoped(b, layer, scope);
+        // A remote layer (e.g. Heart from Hand) has no local intersections.
+        // Enable the actual layer and show the scope that supplied it.
+        while add.is_empty() && scope < 2 {
+            scope += 1;
+            add = scoped(b, layer, scope);
+        }
+        ids.extend(add);
+        b.tree.scope[layer] = scope;
+        b.tree.muted[layer].clear();
+    }
+    apply(b, ids);
+}
+fn disclose(b: &mut Body, layer: usize) {
+    b.tree.open[layer] = !b.tree.open[layer];
+    if b.tree.open[layer] && b.mask() & (1 << layer) == 0 {
+        if b.tree.suspended[layer].is_empty()
+            && !b.tree.original.is_empty()
+            && !b
+                .tree
+                .original
+                .iter()
+                .any(|&i| catalog().parts[i].layer == layer)
+        {
+            b.tree.scope[layer] = 1;
+        }
+        toggle(b, layer);
+    }
 }
 fn node(
-    label: &'static str,
+    label: impl Into<String>,
     selected: bool,
     leaf: bool,
     action: impl Fn(&mut AppState) + 'static,
 ) -> El {
+    let label = label.into();
     let bg = match (selected, leaf) {
         (true, true) => GOLD,
         (true, false) => ACCENT_DIM,
@@ -268,7 +467,7 @@ fn node(
     };
     el().role("button")
         .focusable(true)
-        .label(label)
+        .label(label.clone())
         .px(if leaf { 7. } else { 9. })
         .h(if leaf { 26. } else { 28. })
         .radius(7.)
@@ -321,36 +520,58 @@ fn level(depth: usize, title: &str, items: El) -> El {
 fn leaves(b: &Body, names: &[&'static str]) -> El {
     let mut row = row().w_full().flex_wrap().gap(4.);
     for &name in names {
-        let group = matches!(name, "Upper limb" | "Lower limb");
+        let group = children(b.subsection, name);
         let open = b.tree.branch == Some(name);
-        let title = match name {
-            "Upper limb" => "Upper limb  4  ›",
-            "Lower limb" => "Lower limb  4  ›",
+        let label = match name {
+            "Upper limb overview"
+            | "Lower limb overview"
+            | "Joints overview"
+            | "Upper limb joints"
+            | "Lower limb joints"
+            | "Spine and trunk joints"
+            | "Head and neck joints" => "Overview",
+            "Spinal joints" => "Spine",
+            "Pelvic joints" => "Pelvis",
             _ => name,
         };
+        if matches!(name, "Enamel, dentine, cementum" | "Pulp and canals") {
+            row = row.child(txt(name, 9.8, 500., MUTED).px(7.).py(6.));
+            continue;
+        }
+        let title = if group.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{name}  {}  {}", group.len(), if open { "⌃" } else { "⌄" })
+        };
         row = row.child(
-            node(title, b.tree.scene == Some(name) || open, true, move |s| {
-                if group {
-                    s.body.tree.branch = (!open).then_some(name);
-                } else {
-                    choose(&mut s.body, name);
-                    s.dissect = false;
-                }
-            })
-            .label(name),
+            node(
+                title,
+                b.tree.scene == Some(name) || open,
+                group.is_empty(),
+                move |s| {
+                    if !group.is_empty() {
+                        s.body.tree.branch = (!open).then_some(name);
+                    } else {
+                        choose(&mut s.body, name);
+                        s.dissect = false;
+                    }
+                },
+            )
+            .label(label),
         );
     }
     row
 }
 pub fn skeleton(b: &Body) -> El {
-    let mut choices =
-        row()
-            .w_full()
-            .gap(5.)
-            .flex_wrap()
-            .child(node("Overview", b.subsection == 0, false, |s| {
-                s.body.load_system(0)
-            }));
+    let mut choices = row().w_full().gap(5.).flex_wrap().child(node(
+        "Overview",
+        b.tree.scene.is_none(),
+        false,
+        |s| {
+            s.body.load_system(0);
+            s.dissect = false;
+        },
+    ));
     let menus = ["Bones by region", "Joints", "Tooth structure"];
     for (i, name) in menus.into_iter().enumerate() {
         let expanded = b.subsection == i + 1;
@@ -374,19 +595,30 @@ pub fn skeleton(b: &Body) -> El {
             _ => DENTAL,
         };
         let mut section = col().w_full().gap(8.).child(leaves(b, names));
-        if let Some(title) = b.tree.scene {
-            section = section.child(txt(title, 10.2, 550., MUTED));
+        if b.subsection == 3 {
+            section = section.child(
+                txt(
+                    "Tooth tissues and pulp are not separate meshes in this atlas.",
+                    10.,
+                    500.,
+                    MUTED,
+                )
+                .wrap(),
+            );
         }
+        let title = b.tree.scene.filter(|name| {
+            names.contains(name)
+                || names
+                    .iter()
+                    .any(|g| children(b.subsection, g).contains(name))
+        });
+        section = section.child(txt(title.unwrap_or("Choose a scene"), 10.2, 550., MUTED));
         tree = tree.child(level(3, menus[b.subsection - 1], section));
         if let Some(group) = b.tree.branch {
-            tree = tree.child(level(
-                4,
-                group,
-                leaves(b, if group == "Upper limb" { UPPER } else { LOWER }),
-            ));
+            tree = tree.child(level(4, group, leaves(b, children(b.subsection, group))));
         }
     }
-    if b.tree.scene.is_some() {
+    if b.mask() & 1 != 0 && (b.tree.scene.is_some() || b.mask() != 1) {
         let value = b.bone_opacity;
         tree = tree.child(
             row()
@@ -438,19 +670,220 @@ pub fn skeleton(b: &Body) -> El {
             .on_press(|s: &mut AppState| s.body.layers = !s.body.layers),
     )
 }
+// The two atlas packs don't have identical coverage to the reference.
+// Build badges and actions from exactly the same non-overlapping mesh sets.
+struct Group {
+    name: &'static str,
+    ids: Vec<usize>,
+}
+fn category(p: &Part) -> &'static str {
+    if p.pack() == 35 {
+        return "Ear";
+    }
+    if p.pack() == 36 {
+        return "Renal pelvis";
+    }
+    let n = p.name.to_ascii_lowercase();
+    let has = |words| any(&n, words);
+    match p.layer {
+        3 if has("coronary|interventricular|of heart") => "Coronary arteries",
+        3 if has("pulmonary|lung") => "Pulmonary arteries",
+        3 if has(
+            "communicating artery|meningeal|basilar|cerebral artery (m1|anterior cerebral artery|posterior cerebral artery",
+        ) =>
+        {
+            "Cerebral arterial circle and meningeal arteries"
+        }
+        3 if has(
+            "cerebr|cerebell|sulcus|gyrus|striate|callos|frontobasal|parietal|prefrontal|postcentral|temporal branch|temporo-occipital",
+        ) =>
+        {
+            "Cerebral and meningeal arteries"
+        }
+        4 if has("coronary|cardiac|ventricle") => "Veins of the heart",
+        4 if has("pulmonary|lung") => "Pulmonary veins",
+        4 if has("sinus|basilar venous") => "Venous sinuses and veins of the brain",
+        5 if has("papillary") => "Papillary muscles",
+        5 if has("leaflet|valve") => "Valves",
+        5 => "Cavities",
+        6 if has("dura|falx|tentorium") => "Meninges",
+        6 if has("ventric|aqueduct|choroid plexus") => "Ventricles and CSF",
+        6 if has(
+            "spinal cord|horn of|intermediolateral|intermediomedial|intermediate substance|nucleus proprius|central canal|spinal reticular|fasciculus proprius",
+        ) =>
+        {
+            "Spinal cord"
+        }
+        6 if has("tract|fasciculus|commissure|fornix|stria medullaris") => "White matter",
+        6 if has(
+            "cerebell|vermis|flocculus|quadrangular lobule|semilunar lobule|culmen|declive|central lobule|gracile lobule|biventral lobule",
+        ) =>
+        {
+            "Cerebellum"
+        }
+        6 if has(
+            "medulla oblongata|midbrain|pons|olive|colliculus|peduncle|nerve|ambiguus|salivatory|vestibular nuclei",
+        ) =>
+        {
+            "Brainstem"
+        }
+        6 if has(
+            "nucleus|putamen|pallidus|thalamus|geniculate|habenula|amygdaloid|septal nuclei|mamillary",
+        ) =>
+        {
+            "Grey nuclei"
+        }
+        6 if has("insula") => "Insula",
+        6 if has("cingulate|hippocamp") => "Limbic lobe",
+        6 if has(
+            "frontal|precentral|orbital|straight gyrus|olfactory|frontopolar|paracentral| central sulcus|lat_fis-ant",
+        ) =>
+        {
+            "Frontal lobe"
+        }
+        6 if has("parietal|postcentral|precuneus|angular gyrus|supramarginal|jensen") => {
+            "Parietal lobe"
+        }
+        6 if has("temporal|lat_fis-post|collateral sulcus") => "Temporal lobe",
+        6 if has("occipital|cuneus|calcarine|lingual|lunate") => "Occipital lobe",
+        6 => "Corpus callosum and other",
+        7 if has("nasal septal|alar cartilage") => "Nasal cartilages",
+        7 if has("segmental bronch") => "Segmental bronchi",
+        7 if has("bronch") => "Main and lobar bronchi",
+        7 if has("pleura") => "Pleura",
+        7 if has("lung") => "Lobes and segments",
+        7 => "Larynx, pharynx, trachea",
+        8 if has("parotid|submandibular|sublingual") => "Salivary glands",
+        8 if has("gingiva|palate|pharynx|tongue") => "Mouth and pharynx",
+        8 if has("oesophagus|stomach") => "Oesophagus and stomach",
+        8 if has("liver") => "Liver and segments",
+        8 if has("bile|pancrea|gallbladder") => "Biliary tract and pancreas",
+        8 if has("omentum|meso-appendix|mesocolon") => "Peritoneum",
+        8 => "Intestines",
+        9 if has("kidney") => "Kidney",
+        9 if has("ureter") => "Ureter",
+        9 if has("urethra") => "Urethra",
+        9 => "Bladder",
+        10 if has("inferior parathyroid") => "Inferior parathyroid gland",
+        10 if has("superior parathyroid") => "Superior parathyroid gland",
+        10 if has("suprarenal") => "Adrenal gland",
+        10 if has("adeno") => "Adenohypophysis",
+        10 if has("neuro") => "Neurohypophysis",
+        10 if has("pineal") => "Pineal gland",
+        10 => "Thyroid gland",
+        11 if has("spleen|thymus|tonsil") => "Spleen, thymus, tonsils",
+        12 if has("lacrimal") => "Lacrimal apparatus",
+        12 => "Eye",
+        13 if has("cavernosum") => "Corpus cavernosum of penis",
+        13 if has("spongiosum") => "Corpus spongiosum of penis",
+        13 if has("deferens") => "Vas deferens",
+        13 if has("ejaculatory") => "Ejaculatory duct",
+        13 if has("epididymis") => "Epididymis",
+        13 if has("glans") => "Glans penis",
+        13 if has("prostate") => "Prostate",
+        13 if has("seminal") => "Seminal vesicle",
+        13 => "Testis",
+        14 if has("skin") => "Skin",
+        14 if has("hair|eyebrow") => "Hair",
+        14 => "Lip",
+        15 => nerve_group(&n),
+        _ => AREAS[area(p)],
+    }
+}
+fn groups(layer: usize) -> &'static [Group] {
+    static GROUPS: OnceLock<[Vec<Group>; LAYER_COUNT]> = OnceLock::new();
+    &GROUPS.get_or_init(|| {
+        let mut groups: [Vec<Group>; LAYER_COUNT] = Default::default();
+        for (i, p) in catalog().parts.iter().enumerate() {
+            if !p.primary() || p.layer == 0 {
+                continue;
+            }
+            let name = category(p);
+            let row = &mut groups[p.layer];
+            if let Some(g) = row.iter_mut().find(|g| g.name == name) {
+                g.ids.push(i);
+            } else {
+                row.push(Group { name, ids: vec![i] });
+            }
+        }
+        for row in &mut groups {
+            row.sort_by_key(|g| AREAS.iter().position(|&a| a == g.name).map_or(0, |i| i + 1));
+        }
+        groups
+    })[layer]
+}
+fn toggle_group(b: &mut Body, layer: usize, group: &Group) {
+    let mut ids = current(b);
+    let contains = |i: &usize| group.ids.binary_search(i).is_ok();
+    let saved = &mut b.tree.muted[layer];
+    if ids.iter().any(contains) {
+        ids.retain(|i| {
+            if !contains(i) {
+                return true;
+            }
+            saved.push(*i);
+            false
+        });
+    } else {
+        let before = ids.len();
+        for cache in [saved, &mut b.tree.suspended[layer]] {
+            cache.retain(|i| {
+                if !contains(i) {
+                    return true;
+                }
+                ids.push(*i);
+                false
+            });
+        }
+        if ids.len() == before {
+            ids.extend_from_slice(&group.ids);
+        }
+    }
+    apply(b, ids);
+}
+fn eye(enabled: bool, partial: bool) -> El {
+    let ink = if !enabled {
+        MUTED
+    } else if partial {
+        GOLD
+    } else {
+        PANEL_TEXT
+    };
+    let mut shape = rune::Shape::new().rounded_rect([6., 4., 4., 4.], 2., ink);
+    for sign in [-1., 1.] {
+        let mut prev = [1., 6.];
+        for i in 1..=12 {
+            let t = i as f32 / 12.;
+            let next = [
+                1. + 14. * t,
+                6. + sign * 4.6 * (std::f32::consts::PI * t).sin(),
+            ];
+            shape = shape.line(prev, next, 1.2, rune::LineCap::Round, ink);
+            prev = next;
+        }
+    }
+    if !enabled {
+        shape = shape.line([1., 0.5], [15., 11.5], 1.5, rune::LineCap::Round, ink);
+    }
+    rune::canvas(shape).size(16., 12.)
+}
 pub fn layers(b: &Body) -> El {
     let mut layers = col().w_full().gap(3.);
-    let visible = b.visible();
+    let mut visible = b.visible();
+    visible.sort_unstable();
+    let mask = b.mask();
     for layer in ORDER {
         let title = match layer {
             0 => "Skeleton",
             6 => "Brain and spinal cord",
+            12 => "Eye and ear",
+            13 => "Genital",
             15 => "Nerves",
             2 => "Joints",
             _ => LAYERS[layer].1,
         };
-        let active = b.mask() & (1 << layer) != 0;
-        let open = b.tree.open == Some(layer);
+        let active = mask & (1 << layer) != 0;
+        let open = b.tree.open[layer];
         let toggle = el()
             .size(34., 20.)
             .radius(10.)
@@ -494,24 +927,56 @@ pub fn layers(b: &Body) -> El {
                         .child(toggle)
                         .on_press(move |s: &mut AppState| self::toggle(&mut s.body, layer)),
                 )
-                .child(
+                .child(if active {
+                    let value=if layer==0{b.bone_opacity}else{b.opacity[layer]};
+                    el().size(28.,30.).center().radius(7.).role("button")
+                        .label(format!("{title} opacity")).focusable(true).hover_fill(CARD_HI)
+                        .child(txt(if value>=0.999 {"◐".to_string()}else{format!("{:.0}%",value*100.)},
+                            if value>=0.999{15.}else{9.},600.,if b.opacity_editor==Some(layer){GOLD}else{PANEL_TEXT}))
+                        .on_press(move|s:&mut AppState|s.body.opacity_editor=(s.body.opacity_editor!=Some(layer)).then_some(layer))
+                }else{el().w(28.)})
+                .child(if layer == 0 {
+                    el().size(26., 30.)
+                } else {
                     el().size(26., 30.)
                         .center()
                         .role("button")
                         .label(format!("{title} regions"))
                         .focusable(true)
                         .child(txt(if open { "⌄" } else { "›" }, 14., 600., PANEL_TEXT))
-                        .on_press(move |s: &mut AppState| {
-                            s.body.tree.open = (!open).then_some(layer)
-                        }),
-                ),
+                        .on_press(move |s: &mut AppState| disclose(&mut s.body, layer))
+                }),
         );
-        if active || open {
+        if active && b.opacity_editor==Some(layer) {
+            let value=if layer==0{b.bone_opacity}else{b.opacity[layer]};
+            let set=move|b:&mut Body,x:f32|{
+                let value=(x.clamp(0.,1.)*100.).round()*0.01;
+                if layer==0 {b.bone_opacity=value;} else {b.opacity[layer]=value;}
+            };
+            layers=layers.child(row().w_full().h(32.).gap(6.).center_y()
+                .child(txt("Opacity",10.,550.,TEXT))
+                .child(el().grow(1.).h(30.).center_y().role("slider").focusable(true)
+                    .label(format!("{title} transparency control")).range_value(value as f64,0.,1.).range_step(0.01)
+                    .on_step(move|s:&mut AppState,n,_|set(&mut s.body,value+n as f32*0.01))
+                    .on_drag(move|s:&mut AppState,d:&mut Drag,tx:&mut Tx|{
+                        set(&mut s.body,(d.x-7.)/(d.w-14.).max(1.));
+                        s.body.dragging=!matches!(d.phase,Phase::Up);tx.instant();
+                    })
+                    .child(el().grow(value).h(4.).radius(2.).fill(GOLD))
+                    .child(el().size(14.,14.).radius(7.).fill(GOLD))
+                    .child(el().grow(1.-value).h(4.).radius(2.).fill(BORDER_HI)))
+                .child(txt(format!("{:.0}%",value*100.),10.,600.,TEXT).w(34.)));
+        }
+        if active
+            && !open
+            && !b.tree.original.is_empty()
+            && (b.tree.scene.is_some() || b.region != 0)
+        {
             let mut scopes = row().w_full().gap(2.).padding(3.).radius(10.).fill(CARD);
             for (i, name) in ["Scene", "Region", "Whole body"].into_iter().enumerate() {
                 let selected = b.tree.scope[layer] == i;
                 scopes = scopes.child(
-                    el().grow(1.)
+                    el().grow([0.8, 1., 1.35][i])
                         .h(24.)
                         .px(4.)
                         .radius(7.)
@@ -526,7 +991,7 @@ pub fn layers(b: &Body) -> El {
                         })
                         .hover_fill(if selected { ACCENT } else { CARD_HI })
                         .child(txt(name, 9.3, 600., if selected { BG } else { TEXT }))
-                        .on_press(move |s: &mut AppState| replace(&mut s.body, layer, i, true)),
+                        .on_press(move |s: &mut AppState| replace(&mut s.body, layer, i)),
                 );
             }
             layers = layers.child(scopes);
@@ -536,49 +1001,138 @@ pub fn layers(b: &Body) -> El {
                 .w_full()
                 .pl(12.)
                 .border_sides([0., 0., 0., 1.], BORDER_HI);
-            for (a, name) in AREAS.iter().enumerate() {
-                let ids: Vec<_> = catalog()
-                    .parts
+            for group in groups(layer) {
+                let count = group
+                    .ids
                     .iter()
-                    .enumerate()
-                    .filter_map(|(i, p)| {
-                        (p.primary() && p.layer == layer && area(p) == a).then_some(i)
-                    })
-                    .collect();
-                if ids.is_empty() {
-                    continue;
-                }
-                let enabled = ids.iter().any(|id| visible.contains(id));
+                    .filter(|id| visible.binary_search(id).is_ok())
+                    .count();
+                let enabled = count > 0;
                 sub = sub.child(
                     row()
                         .w_full()
-                        .h(30.)
+                        .min_h(30.)
                         .center_y()
-                        .gap(7.)
-                        .role("button")
-                        .focusable(true)
-                        .child(txt(
-                            if enabled { "◉" } else { "○" },
-                            10.,
-                            500.,
-                            if enabled { GOLD } else { MUTED },
-                        ))
-                        .child(txt(*name, 10., 550., TEXT).grow(1.))
-                        .child(txt(ids.len().to_string(), 9.2, 550., MUTED))
-                        .on_press(move |s: &mut AppState| {
-                            let b = &mut s.body;
-                            let mut list = b.visible();
-                            list.retain(|id| !ids.contains(id));
-                            if !enabled {
-                                list.extend(&ids);
-                            }
-                            b.only = Some(list);
-                            b.selected = None;
-                        }),
+                        .gap(4.)
+                        .child(
+                            el().size(24., 28.)
+                                .center()
+                                .role("button")
+                                .focusable(true)
+                                .label(format!(
+                                    "{} {}",
+                                    if enabled { "Hide" } else { "Show" },
+                                    group.name
+                                ))
+                                .child(eye(enabled, count != group.ids.len()))
+                                .on_press(move |s: &mut AppState| {
+                                    toggle_group(&mut s.body, layer, group)
+                                }),
+                        )
+                        .child(
+                            row()
+                                .grow(1.)
+                                .min_w(0.)
+                                .center_y()
+                                .gap(4.)
+                                .role("button")
+                                .focusable(true)
+                                .label(group.name)
+                                .child(txt(group.name, 10., 550., TEXT).grow(1.).min_w(0.).wrap())
+                                .child(txt(group.ids.len().to_string(), 9.2, 550., MUTED))
+                                .on_press(move |s: &mut AppState| {
+                                    let b = &mut s.body;
+                                    if !enabled {
+                                        toggle_group(b, layer, group);
+                                    }
+                                    let focus: Vec<_> = b
+                                        .visible()
+                                        .into_iter()
+                                        .filter(|id| group.ids.binary_search(id).is_ok())
+                                        .collect();
+                                    if !focus.is_empty() {
+                                        b.focus(&focus);
+                                    }
+                                }),
+                        ),
                 );
             }
             layers = layers.child(sub);
         }
     }
     layers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spine_scopes_survive_zoom_and_dissection() {
+        let mut b = Body::new();
+        choose(&mut b, "Spine");
+        let spine = b.visible();
+        assert_eq!(spine.len(), 26);
+        let joints = scoped(&b, 2, 0);
+        b.focus(&spine[..1]);
+        assert_eq!(scoped(&b, 2, 0), joints);
+        replace(&mut b, 0, 1);
+        let region = b.visible();
+        assert_eq!(region.len(), 52);
+        assert!(spine.iter().all(|i| region.contains(i)));
+        replace(&mut b, 0, 2);
+        assert_eq!(b.visible().len(), 250);
+        replace(&mut b, 0, 0);
+        assert_eq!(b.visible(), spine);
+        b.hide(spine[0]);
+        toggle(&mut b, 0);
+        toggle(&mut b, 0);
+        assert_eq!(b.visible(), spine[1..]);
+        assert_eq!(b.hidden, [spine[0]]);
+    }
+
+    #[test]
+    fn disclosure_activates_and_restores_exact_groups() {
+        let mut b = Body::new();
+        choose(&mut b, "Spine");
+        disclose(&mut b, 1);
+        let mixed = b.visible();
+        assert!(b.tree.open[1] && mixed.len() > 26);
+        let head = &groups(1)[0];
+        toggle_group(&mut b, 1, head);
+        let partial = b.visible();
+        assert_eq!(mixed.len() - partial.len(), head.ids.len());
+        toggle(&mut b, 1);
+        assert!(b.tree.open[1]);
+        assert_eq!(b.visible(), b.tree.original);
+        toggle(&mut b, 1);
+        assert_eq!(b.visible(), partial);
+        toggle_group(&mut b, 1, head);
+        assert_eq!(b.visible(), mixed);
+    }
+
+    #[test]
+    fn regional_badges_partition_the_catalog() {
+        let b = Body::new();
+        for layer in ORDER.into_iter().skip(1) {
+            let mut ids: Vec<_> = groups(layer)
+                .iter()
+                .flat_map(|g| g.ids.iter().copied())
+                .collect();
+            ids.sort_unstable();
+            assert_eq!(ids, scoped(&b, layer, 2), "{}", LAYERS[layer].1);
+        }
+        for (name, count) in [
+            ("Hand", 54),
+            ("Foot", 54),
+            ("Upper limb overview", 64),
+            ("Lower limb overview", 64),
+        ] {
+            assert_eq!(
+                catalog().parts.iter().filter(|p| belongs(p, name)).count(),
+                count,
+                "{name}"
+            );
+        }
+    }
 }

@@ -51,7 +51,11 @@ fn case_section(num: &'static str, title: &'static str, body: El) -> El {
         .border(1.0, BORDER)
         .shadow(1.0, 4.0, rune::Color::srgb(0x1e2a34).alpha(0.07))
         .clip_rounded(3.0)
-        .child(panel_strip(format!("{num}  ·  {title}"), Some(txt(num, 8.8, 700.0, ACCENT))))
+        .child(
+            row().w_full().gap(8.0).px(10.0).py(9.0).center_y().fill(PANEL_HEAD)
+                .child(txt(num, 10.5, 700.0, ACCENT))
+                .child(flex_strong(title, 12.0, TEXT)),
+        )
         .child(col().w_full().min_w(0.0).padding(10.0).gap(7.0).child(body))
 }
 
@@ -82,8 +86,8 @@ fn case_left(_s: &AppState, m: &Metrics) -> El {
             .w_full()
             .gap(6.0)
             .items_start()
-            .child(el().w(68.0).child(badge(name, color)))
-            .child(flex_para(desc, 9.0, MUTED))
+            .child(el().w(86.0).child(badge(name, color)))
+            .child(flex_para(desc, 10.5, MUTED))
     };
     let body = col()
         .w_full()
@@ -133,7 +137,7 @@ fn case_left(_s: &AppState, m: &Metrics) -> El {
 /* -------------------------------------------------------------------------- */
 
 fn hypo_filter_btn(label: String, active: bool, filter: Option<EvidenceTier>) -> El {
-    button(label, active, move |s: &mut AppState| s.set_hypothesis_filter(filter))
+    button(label, active, move |s: &mut AppState| s.set_hypothesis_filter(filter)).min_h(36.0)
 }
 
 fn hypothesis_card(h: &oculum_core::Hypothesis) -> El {
@@ -212,7 +216,7 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                 .radius(2.0)
                 .fill(INSET)
                 .border(1.0, BORDER)
-                .child(block_title(chip.label))
+                .child(block_title(chip.label).w_full().wrap())
                 .child(
                     rune::text(chip.value.to_string())
                         .font(body_style(10.3, 600.0))
@@ -223,12 +227,12 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
         );
     }
     let hero = section_card(
-        "CASE DOSSIER · PATIENT IDENTIFIER \"PATIENT\"",
+        "CASE DOSSIER",
         Some(badge("narrative · not a diagnosis", GOLD)),
         col()
             .w_full()
             .gap(8.0)
-            .child(eyebrow("TEN-YEAR NARRATIVE · EVIDENCE-TIERED"))
+            .child(eyebrow("PATIENT IDENTIFIER \"PATIENT\" · EVIDENCE-TIERED").w_full().wrap())
             .child(
                 rune::text("Ten years of dead pixels, shimmer, and a half-vision morning".to_string())
                     .font(body_style(19.0, 650.0))
@@ -264,10 +268,10 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                     .gap(3.0)
                     .child(txt(
                         "ARE AGE, SEX, ETHNICITY, SMOKING AND FAMILY HISTORY CLINICALLY RELEVANT?",
-                        8.6,
+                        10.5,
                         700.0,
                         ACCENT_INK,
-                    ))
+                    ).w_full().wrap())
                     .child(para(d.patient.demographics_note, 10.6, PANEL_TEXT)),
             )),
     );
@@ -307,7 +311,7 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                                 .justify_between()
                                 .gap(6.0)
                                 .center_y()
-                                .child(txt(e.date_label, 9.4, 650.0, GOLD))
+                                .child(flex_strong(e.date_label, 10.5, GOLD))
                                 .child(badge(e.evidence.label(), ev_col)),
                         )
                         .child(txt(e.title, 11.4, 650.0, TEXT).w_full().wrap())
@@ -476,7 +480,7 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                     .radius(2.0)
                     .fill(RED.alpha(0.10))
                     .border(1.0, RED.alpha(0.30))
-                    .child(txt("WHY \"JUST ANOTHER AURA\" IS NOT ENOUGH", 8.6, 700.0, RED))
+                    .child(txt("WHY \"JUST ANOTHER AURA\" IS NOT ENOUGH", 10.5, 700.0, RED).w_full().wrap())
                     .child(cons),
             ),
     );
@@ -505,7 +509,7 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
             col()
                 .w_full()
                 .gap(3.0)
-                .child(row().w_full().gap(6.0).child(txt(q.id, 9.4, 700.0, ACCENT_INK)).child(txt(q.category, 8.6, 600.0, MUTED)))
+                .child(row().w_full().gap(6.0).child(txt(q.id, 10.5, 700.0, ACCENT_INK)).child(flex_strong(q.category, 10.5, MUTED)))
                 .child(txt(q.question, 10.8, 650.0, TEXT).w_full().wrap())
                 .child(para(q.why, 9.9, MUTED)),
         ));
@@ -525,7 +529,6 @@ fn case_stage(s: &AppState, m: &Metrics) -> El {
                 .min_w(160.0),
         )
         .child(button("Next: Optics Lab →", false, |s: &mut AppState| s.set_mode(Mode::Optics)));
-    let _ = cw;
 
     let content = col()
         .w_full()
@@ -575,8 +578,8 @@ fn case_right(_s: &AppState, m: &Metrics) -> El {
             .w_full()
             .gap(6.0)
             .items_start()
-            .child(el().w(68.0).child(badge(name, color)))
-            .child(flex_para(desc, 9.5, PANEL_TEXT))
+            .child(el().w(86.0).child(badge(name, color)))
+            .child(flex_para(desc, 10.5, PANEL_TEXT))
     };
     let content = col()
         .w_full()

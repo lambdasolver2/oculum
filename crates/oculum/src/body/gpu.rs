@@ -1,6 +1,6 @@
 //! Mesh rendering is offscreen. Rune owns presentation, overlays and input; colour and
 //! structure IDs are delivered together so a pointer always picks the displayed frame.
-use crate::body::{LAYERS, catalog};
+use crate::body::{LAYERS, PACK_COUNT, catalog};
 use std::{
     cell::{Cell, RefCell},
     io::Read,
@@ -20,7 +20,7 @@ struct Studio {
     geometry: RenderPipeline,
     lighting: RenderPipeline,
     fibres: Buffer,
-    layers: [Option<Layer>; 32],
+    layers: [Option<Layer>; PACK_COUNT],
 }
 pub struct Frame {
     pub width: u32,
@@ -34,8 +34,10 @@ pub struct Job {
     pub width: u32,
     pub height: u32,
     pub view: [f32; 20],
+    // Per part: 0 hidden, bit 31 non-pickable regional context, bits 24..30
+    // pose segment, low 24 bits RGB. Context shares the ordinary mesh draw.
     pub colors: Vec<u32>,
-    pub mask: u32,
+    pub mask: u64,
 }
 thread_local! {
     static GPU: RefCell<Option<Studio>> = const { RefCell::new(None) };
@@ -76,8 +78,13 @@ async fn prepare(job: &Job) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         GPU.set(Some(Studio::new(dev, queue)));
     }
-    for i in 0..32 {
-        let layer = LAYERS[i % 16];
+    for i in 0..PACK_COUNT {
+        let layer = LAYERS[match i {
+            35 => 12,
+            36 => 9,
+            16.. => i - 16,
+            _ => i,
+        }];
         if job.mask & (1 << i) == 0 || GPU.with_borrow(|g| g.as_ref().unwrap().layers[i].is_some())
         {
             continue;
@@ -96,8 +103,16 @@ async fn prepare(job: &Job) -> Result<(), String> {
                 (v + p.vertex_count * 24, n + p.index_count)
             });
         let load = |attempt| async move {
-            let folder = if i >= 16 && i != 25 { "detail/" } else { "" };
+            let folder = if i >= 32 {
+                "extras/"
+            } else if i >= 16 && i != 25 {
+                "detail/"
+            } else {
+                ""
+            };
             let file = match i {
+                35 => "ear",
+                36 => "pelvis",
                 30 => "attachments",
                 25 => "mr-eye",
                 _ => layer.0,
@@ -281,8 +296,12 @@ impl Studio {
         ];
         let mut encoder = self.dev.create_command_encoder(&Default::default());
         let mesh_bindings = [
-            bindings[0].clone(), bindings[1].clone(),
-            BindGroupEntry { binding: 5, resource: self.fibres.as_entire_binding() },
+            bindings[0].clone(),
+            bindings[1].clone(),
+            BindGroupEntry {
+                binding: 5,
+                resource: self.fibres.as_entire_binding(),
+            },
         ];
         for mesh in [true, false] {
             let pipe = if mesh { &self.geometry } else { &self.lighting };

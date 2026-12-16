@@ -14,7 +14,10 @@ mod web {
     struct Picker {
         device: Device,
         queue: Queue,
-        pipelines: [Option<ComputePipeline>; 2],
+        pipelines: [Option<(ComputePipeline, BindGroup)>; 2],
+        input: Buffer,
+        output: Buffer,
+        read: Buffer,
     }
 
     #[derive(Clone, Copy)]
@@ -32,6 +35,7 @@ mod web {
         static PENDING: Cell<Option<Request>> = const { Cell::new(None) };
         static DONE: Cell<Option<(Request,i32)>> = const { Cell::new(None) };
         static SERIAL: Cell<u64> = const { Cell::new(0) };
+        static LAST_CLICK: Cell<u64> = const { Cell::new(0) };
         static AUDIO: Option<web_sys::AudioContext> = web_sys::AudioContext::new().ok();
     }
 
@@ -69,7 +73,18 @@ mod web {
                 .request_device(&DeviceDescriptor::default())
                 .await
                 .ok()?;
+            let buffer = |size, usage| {
+                device.create_buffer(&BufferDescriptor {
+                    size,
+                    usage,
+                    label: None,
+                    mapped_at_creation: false,
+                })
+            };
             Some(Self {
+                input: buffer(39 * 4, BufferUsages::STORAGE | BufferUsages::COPY_DST),
+                output: buffer(4, BufferUsages::STORAGE | BufferUsages::COPY_SRC),
+                read: buffer(4, BufferUsages::MAP_READ | BufferUsages::COPY_DST),
                 device,
                 queue,
                 pipelines: [None, None],
@@ -78,7 +93,7 @@ mod web {
 
         fn run(&mut self, r: Request) {
             let dev = &self.device;
-            let pipeline = self.pipelines[r.micro as usize].get_or_insert_with(|| {
+            let (pipeline, group) = self.pipelines[r.micro as usize].get_or_insert_with(|| {
                 let body = if r.micro {
                     crate::cells::CELLS_WGSL
                 } else {
@@ -86,66 +101,53 @@ mod web {
                 };
                 let module = dev.create_shader_module(ShaderModuleDescriptor {
                     label: Some("Atlas pointer ray"),
-                    source: ShaderSource::Wgsl(crate::picking::shader::source(body, r.micro).into()),
+                    source: ShaderSource::Wgsl(
+                        crate::picking::shader::source(body, r.micro).into(),
+                    ),
                 });
-                dev.create_compute_pipeline(&ComputePipelineDescriptor {
+                let pipeline = dev.create_compute_pipeline(&ComputePipelineDescriptor {
                     label: Some("Atlas pick"),
                     layout: None,
                     module: &module,
                     entry_point: Some("pick"),
                     compilation_options: Default::default(),
                     cache: None,
-                })
-            });
-            let buffer = |size, usage| {
-                dev.create_buffer(&BufferDescriptor {
-                    size,
-                    usage,
+                });
+                let group = dev.create_bind_group(&BindGroupDescriptor {
                     label: None,
-                    mapped_at_creation: false,
-                })
-            };
-            let data: Vec<_> = r.params.iter().flat_map(|x| x.to_le_bytes()).collect();
-            let input = buffer(
-                data.len() as u64,
-                BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            );
-            let output = buffer(4, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
-            let read = buffer(4, BufferUsages::MAP_READ | BufferUsages::COPY_DST);
-            self.queue.write_buffer(&input, 0, &data);
-            let group = dev.create_bind_group(&BindGroupDescriptor {
-                label: None,
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: input.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: output.as_entire_binding(),
-                    },
-                ],
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: self.input.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: self.output.as_entire_binding(),
+                        },
+                    ],
+                });
+                (pipeline, group)
             });
+            let data: Vec<_> = r.params.iter().flat_map(|x| x.to_le_bytes()).collect();
+            self.queue.write_buffer(&self.input, 0, &data);
             let mut encoder = dev.create_command_encoder(&Default::default());
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &group, &[]);
+                pass.set_bind_group(0, &*group, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
-            encoder.copy_buffer_to_buffer(&output, 0, &read, 0, 4);
+            encoder.copy_buffer_to_buffer(&self.output, 0, &self.read, 0, 4);
             self.queue.submit([encoder.finish()]);
-            let mapped = read.clone();
-            read.map_async(MapMode::Read, .., move |status| {
+            let mapped = self.read.clone();
+            self.read.map_async(MapMode::Read, .., move |status| {
                 if status.is_ok() {
-                    let id = i32::from_le_bytes(
-                        mapped.slice(..).get_mapped_range().unwrap()[..4]
-                            .try_into()
-                            .unwrap(),
-                    );
+                    if let Ok(data) = mapped.get_mapped_range(..) {
+                        let id = i32::from_le_bytes(data[..4].try_into().unwrap());
+                        DONE.set(Some((r, id)));
+                    }
                     mapped.unmap();
-                    DONE.set(Some((r, id)));
                 }
                 BUSY.set(false);
             });
@@ -162,6 +164,10 @@ mod web {
             if GPU.with_borrow(Option::is_none) {
                 GPU.set(Picker::new().await);
             }
+            if !r.current() {
+                BUSY.set(false);
+                return;
+            }
             GPU.with_borrow_mut(|gpu| match gpu {
                 Some(gpu) => gpu.run(r),
                 None => BUSY.set(false),
@@ -169,22 +175,53 @@ mod web {
         });
     }
 
-    pub fn leave(s: &mut AppState) {
+    impl Request {
+        fn current(self) -> bool {
+            self.serial
+                == if self.click {
+                    LAST_CLICK.get()
+                } else {
+                    SERIAL.get()
+                }
+        }
+    }
+
+    fn invalidate() {
+        PENDING.take();
         SERIAL.set(SERIAL.get() + 1);
+        LAST_CLICK.set(0);
+    }
+
+    pub fn leave(s: &mut AppState) {
+        invalidate();
         s.hovered = None;
         s.cell_hovered = None;
     }
 
     pub fn request(s: &mut AppState, tx: &mut Tx, w: f32, h: f32, x: f32, y: f32, click: bool) {
-        if w <= 0.0 || h <= 0.0 || (!click && PENDING.get().is_some_and(|r| r.click)) {
+        if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
             return;
         }
-        if !s.micro && s.camera!=crate::state::CameraPreset::Section {
-            let Some(id)=crate::eye::tiles::pick(x/w,y/h) else{return};
-            let key=oculum_core::STRUCTURES.get(id as usize).map(|p|p.id);
-            s.hovered=key;
-            if click {s.select_structure(key);}
+        if !s.micro && s.camera != crate::state::CameraPreset::Section {
+            invalidate();
+            let Some(id) = crate::eye::tiles::pick(x / w, y / h) else {
+                return;
+            };
+            let key = oculum_core::STRUCTURES
+                .get(id as usize)
+                .filter(|st| st.pickable && s.structure_visible(st.id))
+                .map(|p| p.id);
+            if !click && s.hovered == key {
+                return;
+            }
+            s.hovered = key;
+            if click {
+                s.select_structure(key);
+            }
             tx.instant();
+            return;
+        }
+        if !click && PENDING.get().is_some_and(|r| r.click) {
             return;
         }
         if click && s.sound {
@@ -203,6 +240,9 @@ mod web {
         }
         params[36..].copy_from_slice(&[x / w, y / h, 2.0 / h]);
         SERIAL.set(SERIAL.get() + 1);
+        if click {
+            LAST_CLICK.set(SERIAL.get());
+        }
         PENDING.set(Some(Request {
             params,
             micro: s.micro,
@@ -216,15 +256,24 @@ mod web {
 
     pub fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
         let result = DONE.take();
+        if s.mode != Mode::Atlas
+            || s.body.active
+            || s.mri.is_some()
+            || s.pointer_drag
+            || (!s.micro && s.camera != crate::state::CameraPreset::Section)
+        {
+            if BUSY.get() || PENDING.get().is_some() {
+                invalidate();
+            }
+            return false;
+        }
         start();
         if BUSY.get() {
             tx.wake_after(Duration::from_millis(16));
         }
         let Some((r, id)) = result else { return false };
-        if s.mode != Mode::Atlas
-            || r.micro != s.micro
-            || s.pointer_drag
-            || (!r.click && SERIAL.get() != r.serial)
+        if r.micro != s.micro
+            || !r.current()
             || crate::eye::view::scene_sig(s, r.params[0]) != r.scene
         {
             return false;
@@ -238,7 +287,10 @@ mod web {
             }
             s.cell_hovered = kind;
         } else {
-            let key = oculum_core::STRUCTURES.get(id as usize).map(|st| st.id);
+            let key = oculum_core::STRUCTURES
+                .get(id as usize)
+                .filter(|st| st.pickable && s.structure_visible(st.id))
+                .map(|st| st.id);
             if r.click {
                 s.select_structure(key);
             } else if key == s.hovered {

@@ -108,6 +108,7 @@ fn flashes_left(s: &AppState, m: &Metrics) -> El {
                 .on_press(move |s: &mut AppState| {
                     s.set_flash_mech(i);
                     s.flash_playing = true;
+                    s.phone_sheet = 0;
                 })
                 .child(
                     row()
@@ -115,25 +116,13 @@ fn flashes_left(s: &AppState, m: &Metrics) -> El {
                         .gap(5.0)
                         .center_y()
                         .child(el().size(6.0, 6.0).radius(1.5).fill(c))
-                        .child(txt(mech.short, 9.8, 650.0, if active { TEXT } else { PANEL_TEXT }).grow(1.0).min_w(0.0))
-                        .child(txt(mech.domain.short(), 7.4, 700.0, c)),
+                        .child(txt(mech.short, 11.0, 650.0, if active { TEXT } else { PANEL_TEXT }).grow(1.0).min_w(0.0).wrap())
+                        .child(txt(mech.domain.short(), 9.5, 700.0, c)),
                 )
-                .child(para(mech.trigger, 8.6, MUTED)),
+                .child(para(mech.trigger, 11.0, MUTED)),
         );
     }
     let info = flash_mechanism(s.flash_mech);
-    let sw = (m.left_w - 22.0).clamp(110.0, 196.0);
-    let phase_slider = slider(
-        "flash-phase",
-        "Simulation phase",
-        s.flash_t,
-        0.0,
-        1.0,
-        format!("{:.0}%", s.flash_t * 100.0),
-        sw,
-        |s| s.flash_t,
-        |s, v| s.set_flash_t(v),
-    );
     let (phase_title, phase_desc) = phase_text(s.flash_mech, s.flash_t);
     let body = col()
         .w_full()
@@ -142,41 +131,17 @@ fn flashes_left(s: &AppState, m: &Metrics) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .padding(8.0)
         .gap(8.0)
-        .child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .child(eyebrow("FLASH PATHOPHYSIOLOGY"))
-                .child(section_title("How a flash is born")),
-        )
+        .child(panel_head("FLASH PATHOPHYSIOLOGY", "How a flash is born"))
         .child(para(
             "Pick a mechanism, then play or scrub the simulation. The circuit shows where the abnormal signal starts; the field panel shows what the patient perceives in each eye.",
-            9.3,
+            11.0,
             MUTED,
         ))
         .child(mech_list)
         .child(rule_line())
-        .child(
-            col()
-                .w_full()
-                .gap(5.0)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(4.0)
-                        .center_y()
-                        .child(icon_button(if s.flash_playing { "⏸" } else { "▶" }, s.flash_playing, |s: &mut AppState| s.toggle_flash_play()))
-                        .child(button("Restart", false, |s: &mut AppState| {
-                            s.set_flash_t(0.0);
-                            s.flash_playing = true;
-                        }))
-                        .child(el().grow(1.0))
-                        .child(txt(format!("{:.0}%", s.flash_t * 100.0), 9.2, 650.0, mech_color(info))),
-                )
-                .child(phase_slider)
-                .child(txt(phase_title, 9.2, 650.0, TEXT).w_full().wrap())
-                .child(para(phase_desc, 8.8, MUTED)),
-        )
+        .child(playback(s, "flash-phase", m.left_w - 22.0))
+        .child(txt(phase_title, 11.0, 650.0, TEXT).w_full().wrap())
+        .child(para(phase_desc, 11.0, MUTED))
         .child(
             col()
                 .w_full()
@@ -185,8 +150,8 @@ fn flashes_left(s: &AppState, m: &Metrics) -> El {
                 .radius(2.0)
                 .fill(GOLD_BG.alpha(0.65))
                 .border(1.0, GOLD.alpha(0.25))
-                .child(block_title("FROM THE PATIENT'S HISTORY"))
-                .child(para(info.clue, 9.0, PANEL_TEXT)),
+                .child(block_title("FROM THE PATIENT'S HISTORY").w_full().wrap())
+                .child(para(info.clue, 11.0, PANEL_TEXT)),
         )
         .child(note(
             "Animated teaching model, not a diagnostic recording. It simplifies vessel, retinal and cortical physiology for explanation.",
@@ -207,6 +172,25 @@ fn flashes_left(s: &AppState, m: &Metrics) -> El {
 /* -------------------------------------------------------------------------- */
 /* Centre workspace                                                           */
 /* -------------------------------------------------------------------------- */
+
+fn playback(s: &AppState, key: &'static str, width: f32) -> El {
+    let toggle = button(if s.flash_playing { "Pause" } else { "Play" }, s.flash_playing, |s| {
+        s.toggle_flash_play();
+    });
+    let restart = button("Restart", false, |s| {
+        s.set_flash_t(0.0);
+        s.flash_playing = true;
+    });
+    col().w_full().gap(6.0)
+        .child(row().w_full().gap(6.0)
+            .child(toggle.grow(1.0).min_h(36.0))
+            .child(restart.grow(1.0).min_h(36.0)))
+        .child(slider(
+            key, "Simulation phase", s.flash_t, 0.0, 1.0,
+            format!("{:.0}%", s.flash_t * 100.0), width,
+            |s| s.flash_t, |s, v| s.set_flash_t(v),
+        ))
+}
 
 fn step_card(idx: usize, label: &'static str, text: &'static str, active: bool, c: Color) -> El {
     col()
@@ -232,7 +216,7 @@ fn step_card(idx: usize, label: &'static str, text: &'static str, active: bool, 
                 )
                 .child(txt(label, 8.6, 700.0, if active { c } else { MUTED })),
         )
-        .child(para(text, 9.2, PANEL_TEXT))
+        .child(para(text, 11.5, PANEL_TEXT))
 }
 
 fn flashes_stage(s: &AppState, m: &Metrics) -> El {
@@ -252,10 +236,7 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
     let view_h = (view_w / view_aspect).clamp(100.0, 340.0);
     let view_w = view_h * view_aspect;
 
-    let circuit_card = section_card(
-        "LIVE SIMULATION · CIRCUIT & PATHWAY",
-        Some(badge(format!("{} · {:.0}%", info.short.to_uppercase(), s.flash_t * 100.0), c)),
-        col()
+    let mut circuit = col()
             .w_full()
             .gap(7.0)
             .child(
@@ -269,8 +250,14 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
                         .border(1.0, BORDER)
                         .pixels(&s.caches.flash_circuit),
                 ),
-            )
-            .child(
+            );
+    if m.w < 860.0 {
+        circuit = circuit.child(playback(s, "inline-flash-phase", cw - 24.0));
+    }
+    let circuit_card = section_card(
+        if cw < 520.0 { "LIVE CIRCUIT" } else { "LIVE SIMULATION · CIRCUIT & PATHWAY" },
+        Some(badge(info.short, c)),
+        circuit.child(
                 row()
                     .w_full()
                     .gap(6.0)
@@ -282,7 +269,7 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
                             .min_w(0.0)
                             .gap(1.0)
                             .child(txt(phase_title, 10.2, 650.0, TEXT).w_full().wrap())
-                            .child(para(phase_desc, 9.3, PANEL_TEXT)),
+                            .child(para(phase_desc, 11.5, PANEL_TEXT)),
                     ),
             )
             .child(
@@ -304,7 +291,7 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
         _ => "HOMONYMOUS · NEGATIVE LOSS",
     };
     let view_card = section_card(
-        "WHAT THE PATIENT SEES · VISUAL-FIELD PERCEPTION",
+        if cw < 540.0 { "VISUAL FIELD" } else { "WHAT THE PATIENT SEES · VISUAL-FIELD PERCEPTION" },
         Some(badge(view_mode_label, c)),
         col()
             .w_full()
@@ -331,7 +318,7 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
                     "vitreoretinal" => "A brief arc or spark appears in the temporal periphery of ONE eye, often with floaters. It is mechanical and short-lived, not a 5–10 minute shimmering attack.",
                     _ => "A dense half-field loss is present in BOTH eyes on the SAME side, with NO positive shimmer or zig-zag border. It persists — a stroke/TIA emergency until excluded.",
                 },
-                9.5,
+                11.5,
                 PANEL_TEXT,
             )),
     );
@@ -348,11 +335,12 @@ fn flashes_stage(s: &AppState, m: &Metrics) -> El {
         steps_grid = steps_grid.child(step_card(i, label, text, active == i, c));
     }
     let steps_card = section_card(
-        "STEP BY STEP · WHAT HAPPENS AND WHERE",
-        Some(badge("anatomy → physiology → experience", MUTED)),
+        if cw < 540.0 { "STEP BY STEP" } else { "STEP BY STEP · WHAT HAPPENS AND WHERE" },
+        None,
         col()
             .w_full()
             .gap(7.0)
+            .child(eyebrow("ANATOMY → PHYSIOLOGY → EXPERIENCE").w_full().wrap())
             .child(para(
                 "Read the five cards in order. The highlighted card follows the simulation phase above; the same order is used in the circuit diagram.",
                 9.5,

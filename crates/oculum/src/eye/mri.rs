@@ -1,9 +1,14 @@
-//! MR-Eye population averages, RAS voxel order, 1 mm isotropic.
-use crate::{body, state::AppState, theme::*};
-use rune::{Color, Drag, El, Phase, Pixels, ScrollSpec, Tx, WheelEvent, col, el, row};
+//! MR-Eye population averages, right orbit, 1 mm isotropic.
+mod stage;
+mod volume;
 
+use crate::{body, state::AppState, theme::*};
+use rune::{Color, El, Pixels, ScrollSpec, Tx, col, el, row};
+use volume::{AXES, Point, Volume};
+
+const PLANES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
 pub(crate) const TISSUES: [(&str, u32); 10] = [
-    ("Background", 0),
+    ("Unlabelled", 0),
     ("Lens", 0xffe379),
     ("Globe", 0x418cff),
     ("Optic nerve", 0xffb335),
@@ -14,111 +19,126 @@ pub(crate) const TISSUES: [(&str, u32); 10] = [
     ("Inferior rectus", 0xf39b86),
     ("Superior rectus", 0x89d7ff),
 ];
+
+const GUIDE: [&str; 10] = [
+    "This voxel is outside the nine consensus labels. Unlabelled regions can still contain anatomy.",
+    "The lens focuses light on the retina. Look for its curved profile just behind the iris in the front of the globe.",
+    "The globe is the eyeball. Compare its rounded outline across planes and follow the optic nerve from its back.",
+    "The optic nerve carries retinal signals toward the brain. Follow it posteriorly through the fat inside the muscle cone.",
+    "Fat inside the cone of rectus muscles cushions the optic nerve. In coronal view, find the nerve within this compartment.",
+    "Fat outside the muscle cone separates the rectus muscles from the orbital walls. Compare it with intraconal fat in coronal view.",
+    "On the temporal side, the lateral rectus turns the eye away from the nose. The abducens nerve (VI) supplies it.",
+    "On the nasal side, the medial rectus turns the eye toward the nose. The oculomotor nerve (III) supplies it.",
+    "Below the globe, the inferior rectus mainly lowers the eye. It also turns it inward and rotates its upper pole outward.",
+    "Above the globe, the superior rectus mainly raises the eye. It also turns it inward and rotates its upper pole inward.",
+];
+
 pub struct Study {
     female: bool,
+    volume: Volume,
     plane: usize,
-    index: usize,
-    selected: usize,
+    cursor: Point,
+    isolated: usize,
     opacity: f32,
-    image: Pixels,
+    labels: bool,
+    crosshair: bool,
+    level: f32,
+    width: f32,
+    images: [Pixels; 3],
 }
+
 impl Study {
-    fn dims(&self) -> [usize; 3] {
-        if self.female {
-            [77, 95, 94]
-        } else {
-            [61, 70, 68]
+    fn new(female: bool, isolated: usize) -> Self {
+        let mut r = Self {
+            female,
+            volume: Volume::new(female),
+            plane: 0,
+            cursor: [0; 3],
+            isolated,
+            opacity: 0.53,
+            labels: true,
+            crosshair: true,
+            level: 127.5,
+            width: 255.,
+            images: std::array::from_fn(|_| Pixels::new()),
+        };
+        r.centre();
+        r
+    }
+
+    fn slice(&self, plane: usize) -> usize {
+        self.cursor[AXES[plane][2]]
+    }
+
+    fn set_slice(&mut self, plane: usize, n: f32) {
+        let axis = AXES[plane][2];
+        let next = (n.round() as usize).min(self.volume.dims[axis] - 1);
+        if self.cursor[axis] != next {
+            self.cursor[axis] = next;
+            self.render(plane);
         }
     }
-    fn axes(&self) -> [usize; 3] {
-        [[0, 1, 2], [0, 2, 1], [1, 2, 0]][self.plane]
+
+    fn centre(&mut self) {
+        let target = if self.isolated == 0 { 2 } else { self.isolated };
+        self.cursor = self.volume.focus(self.plane, target);
+        self.refresh();
     }
-    fn size(&self) -> [usize; 3] {
-        self.axes().map(|axis| self.dims()[axis])
-    }
-    fn data(&self) -> &'static [u8] {
-        if self.female {
-            include_bytes!("../../../../apps/web/anatomy/mr-female.bin")
-        } else {
-            include_bytes!("../../../../apps/web/anatomy/mr-male.bin")
-        }
-    }
-    fn sample(&self, x: usize, y: usize) -> (u8, usize) {
-        let [a, b, c] = self.axes();
-        let d = self.dims();
-        let mut p = [0; 3];
-        p[a] = d[a] - 1 - x;
-        p[b] = d[b] - 1 - y;
-        p[c] = self.index;
-        let offset = 2 * ((p[0] * d[1] + p[1]) * d[2] + p[2]);
-        let data = self.data();
-        (data[offset], data[offset + 1] as usize)
-    }
+
     fn refresh(&self) {
-        let [w, h, _] = self.size();
+        for plane in 0..3 {
+            self.render(plane);
+        }
+    }
+
+    fn render(&self, plane: usize) {
+        let [w, h, _] = self.volume.size(plane);
         let mut rgba = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
-                let (grey, id) = self.sample(x, y);
-                let alpha = if id == 0 || (self.selected != 0 && self.selected != id) {
-                    0.
-                } else {
+                let p = self.volume.point(plane, x, y, self.slice(plane));
+                let (raw, id) = self.volume.sample(p);
+                let grey =
+                    (127.5 + (raw as f32 - self.level) * (255. / self.width)).clamp(0., 255.);
+                let alpha = if self.labels && id != 0 && (self.isolated == 0 || self.isolated == id)
+                {
                     self.opacity
+                } else {
+                    0.
                 };
                 for shift in [16, 8, 0] {
                     let channel = ((TISSUES[id].1 >> shift) & 255) as f32;
-                    rgba.push((grey as f32 * (1. - alpha) + channel * alpha) as u8);
+                    rgba.push((grey + (channel - grey) * alpha).round() as u8);
                 }
                 rgba.push(255);
             }
         }
-        self.image.set(w as u32, h as u32, rgba);
-    }
-    fn slice(&mut self, n: f32) {
-        self.index = (n.round() as usize).min(self.size()[2] - 1);
-        self.refresh();
-    }
-    fn centre(&mut self) {
-        let d = self.dims();
-        let axis = self.axes()[2];
-        let stride = d[axis + 1..].iter().product::<usize>();
-        let mut area = vec![0; d[axis]];
-        let target = if self.selected == 0 { 2 } else { self.selected };
-        for (i, pair) in self.data().chunks_exact(2).enumerate() {
-            if pair[1] as usize == target {
-                area[(i / stride) % d[axis]] += 1;
-            }
-        }
-        self.index = area.iter().enumerate().max_by_key(|(_, n)| *n).unwrap().0;
-        self.refresh();
+        self.images[plane].set(w as u32, h as u32, rgba);
     }
 }
+
 pub fn open(s: &mut AppState) {
     open_group(s, false);
 }
+
 pub fn open_group(s: &mut AppState, female: bool) {
-    body::open_eye(s);
-    let mut study = Study {
-        female,
-        plane: 0,
-        index: 0,
-        selected: 0,
-        opacity: 0.53,
-        image: Pixels::new(),
-    };
-    study.centre();
-    s.mri = Some(study);
-    s.right_open = true;
+    open_tissue(s, female, 0);
 }
+
+/// IDs match the last component of the MR-{group}-{id} surface catalogue.
+pub fn open_tissue(s: &mut AppState, female: bool, id: usize) {
+    body::open_eye(s);
+    s.mri = Some(Study::new(female, if id < TISSUES.len() { id } else { 0 }));
+    s.right_open = true;
+    s.phone_sheet = 0;
+}
+
 fn edit(s: &mut AppState) -> &mut Study {
     s.mri.as_mut().unwrap()
 }
-pub fn panels(s: &AppState, r: &Study, m: &Metrics) -> (El, El, El) {
-    let female = r.female;
-    let [nx, ny, n] = r.size();
-    let scale = ((m.main_h - 180.) / ny as f32).min(m.center_w / nx as f32);
-    let (w, h) = (nx as f32 * scale, ny as f32 * scale);
-    let mut left = col()
+
+fn sidebar() -> El {
+    col()
         .w_full()
         .grow(1.)
         .min_h(0.)
@@ -127,132 +147,239 @@ pub fn panels(s: &AppState, r: &Study, m: &Metrics) -> (El, El, El) {
         })
         .padding(12.)
         .gap(9.)
-        .child(body::system_picker(&s.body))
-        .child(eyebrow("2  ·  EYE / ORBITAL MRI"))
-        .child(button("Eye anatomy", false, body::open_eye))
-        .child(button("3D MRI reconstruction", true, move |s| {
-            body::mri_model(s, female)
-        }))
-        .child(button("3D connections", false, |s| body::connections(s, 0)))
-        .child(block_title("AVERAGE T1 TEMPLATE"));
-    for (female, title) in [
+}
+
+fn explore(s: &AppState, r: &Study, m: &Metrics) -> El {
+    let female = r.female;
+    let mut left = sidebar()
+        .child(eyebrow("MR-EYE  /  RIGHT ORBIT"))
+        .child(section_title("T1 population atlas"));
+    for (group, title) in [
         (false, "Male · 594 subjects"),
         (true, "Female · 616 subjects"),
     ] {
-        left = left.child(button(title, r.female == female, move |s| {
-            let r = edit(s);
-            r.female = female;
-            r.centre();
-        }));
+        left = left.child(
+            button(title, female == group, move |s| {
+                let r = edit(s);
+                if group != r.female {
+                    r.female = group;
+                    r.volume = Volume::new(group);
+                    r.centre();
+                }
+                s.phone_sheet = 0;
+            })
+            .h(33.),
+        );
     }
-    left = left.child(para(
-        "Right orbit · 1 mm voxels. These are population averages, not images of the patient.",
-        10.5,
-        PANEL_TEXT,
-    ));
-    let mut controls = row().gap(6.).flex_wrap();
-    for (i, name) in ["Axial", "Coronal", "Sagittal"].iter().enumerate() {
-        controls = controls.child(button(*name, i == r.plane, move |s| {
-            let r = edit(s);
-            r.plane = i;
-            r.centre();
-        }));
-    }
-    let image = el()
-        .size(w, h)
-        .pixels(&r.image)
-        .on_wheel(|s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
-            let r = edit(s);
-            r.slice(r.index as f32 + e.dy.signum());
-            tx.instant();
-            true
-        })
-        .on_drag(|s: &mut AppState, p: &mut Drag, _: &mut Tx| {
-            if p.phase != Phase::Down {
-                return;
-            }
-            let r = edit(s);
-            let [nx, ny, _] = r.size();
-            let (_, id) = r.sample(
-                ((p.x / p.w * nx as f32) as usize).min(nx - 1),
-                ((p.y / p.h * ny as f32) as usize).min(ny - 1),
-            );
-            r.selected = id;
-            r.refresh();
-        });
-    let stage=el().w_full().h_full().fill(BG).child(col().absolute(m.center_x,14.).w(m.center_w).gap(10.)
-        .child(controls)
-        .child(txt(["Temporal ←  anterior ↑  → nasal","Temporal ←  superior ↑  → nasal","Anterior ←  superior ↑  → posterior"][r.plane],11.,550.,TEXT))
-        .child(row().w_full().justify_center().child(image))
-        .child(stepped_slider("mr-slice","Slice · scroll or drag",r.index as f32,0.,(n-1)as f32,
-            format!("{} / {}",r.index+1,n),m.center_w,1.,|s|s.mri.as_ref().unwrap().index as f32,|s,x|edit(s).slice(x)))
-        .child(para("Select a coloured region to isolate its label. Choose a tissue on the right to centre its largest section.",10.5,MUTED)));
-    let mut legend = col()
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .padding(12.)
-        .gap(8.)
+    let [x, y, z] = r.volume.dims;
+    let width = m.left_w - 32.;
+    let study_note = format!(
+        "{x} × {y} × {z} · 1 mm voxels. Each template averages many scans. It does not show an individual patient."
+    );
+    let display_note = "Narrow the window to increase contrast. Signal is normalized separately for each template.";
+    left.child(para(study_note, 10.5, PANEL_TEXT))
+        .child(rule_line())
+        .child(block_title("DISPLAY"))
         .child(slider(
             "mr-opacity",
-            "Overlay",
+            "Label opacity",
             r.opacity,
             0.,
             1.,
             format!("{:.0}%", 100. * r.opacity),
-            m.right_w - 32.,
+            width,
             |s| s.mri.as_ref().unwrap().opacity,
             |s, x| {
                 let r = edit(s);
                 r.opacity = x;
+                r.labels = true;
                 r.refresh();
             },
         ))
-        .child(button("All labels", r.selected == 0, |s| {
-            let r = edit(s);
-            r.selected = 0;
-            r.refresh();
-        }));
-    for (i, &(name, c)) in TISSUES.iter().enumerate().skip(1) {
-        legend = legend.child(
+        .child(slider(
+            "mr-level",
+            "Window centre",
+            r.level,
+            0.,
+            255.,
+            format!("{:.0}", r.level),
+            width,
+            |s| s.mri.as_ref().unwrap().level,
+            |s, x| {
+                let r = edit(s);
+                r.level = x;
+                r.refresh();
+            },
+        ))
+        .child(slider(
+            "mr-width",
+            "Window width",
+            r.width,
+            16.,
+            510.,
+            format!("{:.0}", r.width),
+            width,
+            |s| s.mri.as_ref().unwrap().width,
+            |s, x| {
+                let r = edit(s);
+                r.width = x;
+                r.refresh();
+            },
+        ))
+        .child(note(display_note, MUTED))
+        .child(
+            button("Crosshairs", r.crosshair, |s| {
+                let r = edit(s);
+                r.crosshair = !r.crosshair;
+            })
+            .h(30.),
+        )
+        .child(
+            button("Reset display", false, |s| {
+                let r = edit(s);
+                r.level = 127.5;
+                r.width = 255.;
+                r.opacity = 0.53;
+                r.labels = true;
+                r.isolated = 0;
+                r.crosshair = true;
+                r.refresh();
+            })
+            .h(30.),
+        )
+        .child(rule_line())
+        .child(
+            button("3D MRI surfaces", false, move |s| {
+                body::mri_model(s, female)
+            })
+            .h(32.),
+        )
+        .child(button("Eye anatomy", false, |s| {
+            s.phone_sheet = 0;
+            body::open_eye(s);
+        }))
+        .child(button("3D connections", false, |s| body::connections(s, 0)))
+        .child(body::system_picker(&s.body))
+}
+
+fn legend(r: &Study) -> El {
+    let (signal, id) = r.volume.sample(r.cursor);
+    let [x, y, z] = r.cursor.map(|v| v + 1);
+    let index_note = "Choose a label to isolate it and jump to its largest section. Ranges give first and last slices; filled dots mark labels on this slice.";
+    let mut list = sidebar()
+        .child(eyebrow("SELECTED VOXEL"))
+        .child(section_title(TISSUES[id].0))
+        .child(para(GUIDE[id], 10.7, PANEL_TEXT))
+        .child(metric_row(
+            "Voxel · R / A / S",
+            format!("{x} / {y} / {z}"),
+            TEXT,
+        ))
+        .child(metric_row(
+            "T1 signal · normalized",
+            format!("{signal} / 255"),
+            TEXT,
+        ))
+        .child(rule_line())
+        .child(block_title(format!("{} slice index", PLANES[r.plane])))
+        .child(note(index_note, MUTED))
+        .child(
+            button("Show all labels", r.isolated == 0 && r.labels, |s| {
+                let r = edit(s);
+                r.isolated = 0;
+                r.labels = true;
+                r.opacity = r.opacity.max(0.1);
+                r.refresh();
+                s.phone_sheet = 0;
+            })
+            .h(32.),
+        );
+    for (i, &(name, color)) in TISSUES.iter().enumerate().skip(1) {
+        let (lo, hi) = r.volume.range(r.plane, i);
+        let area = r.volume.area(r.plane, r.slice(r.plane), i);
+        let active = r.isolated == i;
+        let c = Color::srgb(color);
+        list = list.child(
             row()
-                .gap(8.)
+                .w_full()
+                .h(35.)
+                .px(8.)
+                .gap(7.)
                 .center_y()
-                .child(el().size(12., 12.).radius(6.).fill(Color::srgb(c)))
-                .child(button(name, i == r.selected, move |s| {
+                .radius(9.)
+                .role("button")
+                .focusable(true)
+                .label(format!(
+                    "{name}, slices {} to {}, {area} voxels here",
+                    lo + 1,
+                    hi + 1
+                ))
+                .fill(if active { ACCENT_DIM } else { CARD })
+                .hover_fill(CARD_HI)
+                .border(1., if active { ACCENT } else { BORDER })
+                .child(
+                    el().size(11., 11.)
+                        .radius(6.)
+                        .border(1., c)
+                        .fill(if area > 0 { c } else { INSET }),
+                )
+                .child(txt(name, 10.5, 600., TEXT).grow(1.))
+                .child(txt(format!("{}–{}", lo + 1, hi + 1), 10., 550., MUTED))
+                .on_press(move |s: &mut AppState| {
                     let r = edit(s);
-                    r.selected = i;
+                    r.isolated = i;
+                    r.labels = true;
+                    r.opacity = r.opacity.max(0.1);
                     r.centre();
-                })),
+                    s.phone_sheet = 0;
+                }),
         );
     }
-    legend=legend.child(rule_line()).child(eyebrow("MR-EYE · BARRANCO ET AL."))
-        .child(para("Consensus segmentation, not a tracing of an individual. Fine layers, muscle insertions and tiny vessels cannot be resolved reliably at this scale.",10.3,PANEL_TEXT))
-        .child(txt("Dataset and methods ↗",10.8,600.,GOLD).role("button").on_press(|_:&mut AppState,tx:&mut Tx|{let _=tx.open_url("https://zenodo.org/records/13325371");}));
-    (
+    let credit = "Barranco et al. · CHUV / UNIL and CIBM. Normalized T1 averages with maximum-probability labels. Fine layers, small vessels and muscle insertions cannot be resolved reliably at this scale.";
+    list.child(rule_line())
+        .child(eyebrow("MR-EYE v1.0 · CC BY 4.0"))
+        .child(para(credit, 10.3, PANEL_TEXT))
+        .child(
+            txt("Dataset and methods ↗", 10.8, 600., GOLD)
+                .role("button")
+                .focusable(true)
+                .py(7.)
+                .on_press(|_: &mut AppState, tx: &mut Tx| {
+                    let _ = tx.open_url("https://zenodo.org/records/13325371");
+                }),
+        )
+}
+
+pub fn panels(s: &AppState, r: &Study, m: &Metrics) -> (El, El, El) {
+    let phone = m.w < 860.;
+    let close = || phone.then(|| button("Done", true, |s| s.phone_sheet = 0));
+    let left = if m.left_open {
         flat_panel(
             m.left_x(),
             8.,
             m.left_w,
             m.panel_h(),
-            "EXPLORE",
-            None,
-            None,
-            left,
-        ),
-        stage,
+            "MRI SETTINGS",
+            close(),
+            (!phone).then_some(true),
+            explore(s, r, m),
+        )
+    } else {
+        panel_rail(m.left_rail_x(), 8., "Settings", true)
+    };
+    let right = if m.right_open {
         flat_panel(
             m.right_x(),
             8.,
             m.right_w,
             m.panel_h(),
-            "MRI LABELS",
-            None,
-            None,
-            legend,
-        ),
-    )
+            "TISSUE INDEX",
+            close(),
+            (!phone).then_some(false),
+            legend(r),
+        )
+    } else {
+        panel_rail(m.right_rail_x(), 8., "Index", false)
+    };
+    (left, stage::viewer(r, m), right)
 }

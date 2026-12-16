@@ -9,13 +9,30 @@ use rune::{
 };
 use serde::Deserialize;
 use std::sync::OnceLock;
+mod archive;
+mod compare;
 #[cfg(target_arch = "wasm32")]
 mod gpu;
+mod landmarks;
+mod learning;
+mod library;
+mod menu;
 mod muscles;
+mod notes;
+mod offline;
 mod phone;
+mod plates;
+mod practice;
+mod radiograph;
+mod slice;
+mod systems;
 mod tree;
+mod volumes;
+mod voxels;
 
-pub const LAYERS: [(&str, &str, u32, &str); 16] = [
+const LAYER_COUNT: usize = 19;
+const PACK_COUNT: usize = 37;
+pub const LAYERS: [(&str, &str, u32, &str); LAYER_COUNT] = [
     (
         "skeletal",
         "Bones",
@@ -112,6 +129,24 @@ pub const LAYERS: [(&str, &str, u32, &str); 16] = [
         0xf5cd67,
         "Trace peripheral nerves from roots and plexuses toward their targets. A single nerve territory is different from a dermatome.",
     ),
+    (
+        "dermatomes",
+        "Dermatomes",
+        0xd399c7,
+        "Each map shows the typical cutaneous distribution of one spinal root. Adjacent dermatomes overlap and boundaries vary.",
+    ),
+    (
+        "territories",
+        "Sensory territories",
+        0x82c4d2,
+        "Cutaneous branches of a peripheral nerve can carry fibres from several spinal roots. Compare this map with Dermatomes.",
+    ),
+    (
+        "female",
+        "Female genital",
+        0xdc8d9f,
+        "Pelvic organs and supporting structures from the female reference model. This separate model is not registered to the male pelvis.",
+    ),
 ];
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,8 +163,14 @@ impl Part {
     pub fn detailed(&self) -> bool {
         self.id.starts_with("ZA-")
     }
-    // Bits 0–15 are the original FMA reference; 16–31 hold the higher resolution atlas.
+    // Bits 0–15: FMA; 16–31: detail and MR-Eye; 32–36: supplemental geometry.
     pub fn pack(&self) -> usize {
+        if self.id.starts_with("ZA-X-19-") {
+            return 35;
+        }
+        if self.id.starts_with("ZA-X-20-") {
+            return 36;
+        }
         self.layer
             + if self.detailed() || self.id.starts_with("MR-") {
                 16
@@ -169,6 +210,19 @@ pub fn catalog() -> &'static Catalog {
         let mri: Vec<Part> =
             serde_json::from_str(include_str!("../../../apps/web/anatomy/mr-eye.json")).unwrap();
         data.parts.extend(mri);
+        let mut extras: Vec<Part> = serde_json::from_str(include_str!(
+            "../../../apps/web/anatomy/extras/catalog.json"
+        ))
+        .unwrap();
+        // Hearing and renal pelvis ship separately, but belong to existing switches.
+        for p in &mut extras {
+            p.layer = match p.layer {
+                19 => 12,
+                20 => 9,
+                n => n,
+            };
+        }
+        data.parts.extend(extras);
         data
     })
 }
@@ -182,39 +236,26 @@ const REGIONS: [(&str, f32, f32); 8] = [
     ("Upper limbs", 1.028, 0.53),
     ("Lower limbs", 0.452, 0.60),
 ];
-const QUESTIONS: [(&str, &str, usize); 8] = [
-    ("Mandible", "Find the movable bone of the lower jaw.", 1),
-    ("Left clavicle", "Identify the left collarbone.", 3),
-    (
-        "Right humerus",
-        "Find the long bone of the right upper arm.",
-        6,
-    ),
-    (
-        "Sacrum",
-        "Find the fused vertebrae at the back of the pelvis.",
-        5,
-    ),
-    ("Left femur", "Find the left thigh bone.", 7),
-    (
-        "Right tibia",
-        "Find the medial, weight-bearing bone of the right leg.",
-        7,
-    ),
-    ("Left patella", "Identify the left kneecap.", 7),
-    (
-        "Left fibula",
-        "Find the slender lateral bone of the left leg.",
-        7,
-    ),
-];
 pub struct Body {
+    offline: bool,
+    previous: Option<Box<Scene>>,
+    learning: learning::Learning,
+    library: library::Library,
+    plates: plates::Plates,
+    volumes: volumes::Volumes,
+    voxels: voxels::Voxels,
+    practice: practice::Practice,
+    archive: archive::Archive,
+    radiograph: radiograph::Radiograph,
+    other: bool,
     phone: phone::Sheet,
-    tree:tree::Tree,
-    flight:Option<Flight>,
-    last_frame:f64,
+    tree: tree::Tree,
+    flight: Option<Flight>,
+    last_frame: f64,
     muscle: muscles::Explorer,
     bone_opacity: f32,
+    opacity: [f32; LAYER_COUNT],
+    opacity_editor: Option<usize>,
     orbit: bool,
     system: usize,
     layers: bool,
@@ -222,10 +263,12 @@ pub struct Body {
     adding: bool,
     listing: bool,
     compare_mode: bool,
+    pair_search: TextEdit,
     subsection: usize,
     pointer: [f32; 2],
     disclosure: u8,
     landmarks: bool,
+    labels: landmarks::Labels,
     colored: bool,
     imaging: bool,
     pub active: bool,
@@ -253,8 +296,6 @@ pub struct Body {
     left: bool,
     resources: bool,
     question: Option<usize>,
-    score: usize,
-    answer: Option<usize>,
     page: usize,
     scenes: bool,
     compare: Option<usize>,
@@ -262,23 +303,37 @@ pub struct Body {
 impl Body {
     pub fn new() -> Self {
         Self {
-            phone:Default::default(),
-            tree:Default::default(),
-            flight:None,
-            last_frame:0.,
+            phone: Default::default(),
+            previous: None,
+            offline: false,
+            library: Default::default(),
+            plates: Default::default(),
+            volumes: Default::default(),
+            voxels: Default::default(),
+            practice: Default::default(),
+            archive: Default::default(),
+            radiograph: Default::default(),
+            other: false,
+            tree: Default::default(),
+            flight: None,
+            last_frame: 0.,
             orbit: false,
             muscle: Default::default(),
             bone_opacity: 1.,
+            opacity: [1.; LAYER_COUNT],
+            opacity_editor: None,
             system: 0,
             layers: false,
             tools: false,
             adding: false,
             listing: false,
             compare_mode: false,
+            pair_search: TextEdit::new(""),
             subsection: 0,
             pointer: [0.0; 2],
             disclosure: 1,
             landmarks: false,
+            labels: Default::default(),
             colored: false,
             imaging: false,
             active: true,
@@ -308,39 +363,71 @@ impl Body {
             left: true,
             resources: false,
             question: None,
-            score: 0,
-            answer: None,
+            learning: Default::default(),
             page: 0,
         }
     }
-    fn pose(&self)->[f32;8]{
-        let mut to=[self.pivot[0],self.pivot[1],self.pivot[2],self.half,self.angles[0],self.angles[1],self.pan[0],self.pan[1]];
-        if let Some(f)=&self.flight{
-            let t=f.elapsed/0.55;
-            let smooth=t*t*(3.-2.*t);
-            for (i,v) in to.iter_mut().enumerate(){
-                let mut diff=*v-f.from[i];
-                if i==4 {diff=diff.sin().atan2(diff.cos());}
-                *v=if i==3{
-                    f.from[i]*(*v/f.from[i]).powf(smooth)*(1.+f.pull*(std::f32::consts::PI*t).sin())
-                }else{f.from[i]+diff*smooth};
+    fn pose(&self) -> [f32; 8] {
+        let mut to = [
+            self.pivot[0],
+            self.pivot[1],
+            self.pivot[2],
+            self.half,
+            self.angles[0],
+            self.angles[1],
+            self.pan[0],
+            self.pan[1],
+        ];
+        if let Some(f) = &self.flight {
+            let t = f.elapsed / 0.55;
+            let smooth = t * t * (3. - 2. * t);
+            // Pan into a small target before zooming. Geometric zoom with
+            // linear pivot interpolation can fly past the face or hands.
+            let centre = if to[3] < f.from[3] {
+                let weight = to[3] / f.from[3];
+                smooth / (smooth + (1. - smooth) * weight)
+            } else {
+                smooth
+            };
+            for (i, v) in to.iter_mut().enumerate() {
+                let mut diff = *v - f.from[i];
+                if i == 4 {
+                    diff = diff.sin().atan2(diff.cos());
+                }
+                *v = if i == 3 {
+                    f.from[i]
+                        * (*v / f.from[i]).powf(smooth)
+                        * (1. + f.pull * (std::f32::consts::PI * t).sin())
+                } else if i < 3 {
+                    f.from[i] + diff * centre
+                } else {
+                    f.from[i] + diff * smooth
+                };
             }
         }
         to
     }
-    fn fly(&mut self,pull:f32){
-        if !self.ids.is_empty(){
-            self.flight=Some(Flight{from:self.pose(),elapsed:0.,pull});
+    fn fly(&mut self, pull: f32) {
+        if !self.ids.is_empty() {
+            self.flight = Some(Flight {
+                from: self.pose(),
+                elapsed: 0.,
+                pull,
+            });
         }
     }
-    fn interrupt(&mut self){
-        let [x,y,z,half,yaw,pitch,px,py]=self.pose();
-        self.pivot=[x,y,z];self.half=half;self.angles=[yaw,pitch];self.pan=[px,py];
-        self.flight=None;
+    fn interrupt(&mut self) {
+        let [x, y, z, half, yaw, pitch, px, py] = self.pose();
+        self.pivot = [x, y, z];
+        self.half = half;
+        self.angles = [yaw, pitch];
+        self.pan = [px, py];
+        self.flight = None;
     }
     fn region(&mut self, i: usize) {
+        self.previous = None;
         self.fly(0.06);
-        self.tree=Default::default();
+        self.tree = Default::default();
         self.region = i;
         self.pivot = [0.0, REGIONS[i].1, 0.0];
         self.half = REGIONS[i].2;
@@ -350,10 +437,14 @@ impl Body {
         self.hover = None;
     }
     fn load_system(&mut self, index: usize) {
-        if self.system != index {self.phone=phone::Sheet::None;}
+        if self.system != index {
+            self.phone = phone::Sheet::None;
+        }
         self.muscle = Default::default();
         self.error = None;
         self.bone_opacity = 1.;
+        self.opacity = [1.; LAYER_COUNT];
+        self.opacity_editor = None;
         self.orbit = false;
         self.question = None;
         self.system = index;
@@ -387,7 +478,7 @@ impl Body {
         }
     }
     fn toggle(&mut self, i: usize) {
-        tree::toggle(self,i);
+        tree::toggle(self, i);
     }
     fn focus(&mut self, group: &[usize]) {
         self.fly(0.);
@@ -409,16 +500,56 @@ impl Body {
         self.cut = 0.0;
     }
     fn isolate(&mut self, group: Vec<usize>) {
-        self.phone=phone::Sheet::None;
+        self.previous = None;
+        self.phone = phone::Sheet::None;
         if group.is_empty() {
             return;
         }
-        self.tree.original=group.clone();
-        self.tree.scene=None;
+        self.tree.original = group.clone();
+        self.tree.scene = None;
         self.focus(&group);
         self.hover = None;
         self.selected = (group.len() == 1).then_some(group[0]);
         self.only = Some(group);
+    }
+    // Explicit isolation is temporary. Keep the preset and layer edits for Back.
+    fn inspect(&mut self, ids: Vec<usize>) {
+        if ids.is_empty() {
+            return;
+        }
+        let previous = self.previous.take().unwrap_or_else(|| {
+            Box::new(Scene {
+                tree: std::mem::take(&mut self.tree),
+                only: self.only.take(),
+                hidden: std::mem::take(&mut self.hidden),
+                pose: self.pose(),
+                plane: self.plane,
+                cut: self.cut,
+            })
+        });
+        self.plane = 0;
+        self.isolate(ids);
+        self.previous = Some(previous);
+    }
+    fn back(&mut self) {
+        let Some(scene) = self.previous.take() else {
+            self.restore();
+            return;
+        };
+        self.fly(0.);
+        self.only = scene.only;
+        self.hidden = scene.hidden;
+        self.tree = scene.tree;
+        self.selected = None;
+        self.hover = None;
+        self.landmarks = false;
+        self.plane = scene.plane;
+        self.cut = scene.cut;
+        let [x, y, z, half, yaw, pitch, px, py] = scene.pose;
+        self.pivot = [x, y, z];
+        self.half = half;
+        self.angles = [yaw, pitch];
+        self.pan = [px, py];
     }
     fn mask(&self) -> u32 {
         self.only.as_ref().map_or(self.mask, |list| {
@@ -476,32 +607,62 @@ impl Body {
         let id = u32::from_le_bytes(self.ids.get(pos..pos + 4)?.try_into().ok()?) as usize;
         id.checked_sub(1).filter(|i| *i < catalog().parts.len())
     }
-    fn quiz(&mut self, i: usize) {
-        self.phone=phone::Sheet::None;
-        self.orbit = false;
-        if i == 0 {
-            self.score = 0;
-        }
-        self.question = Some(i);
-        self.answer = None;
-        self.resources = false;
-        self.listing = false;
-        self.system = 0;
-        self.mask = 1;
-        self.plane = 0;
-        self.restore();
-        if let Some(q) = QUESTIONS.get(i) {
-            self.region(q.2);
-            if i == 3 {
-                self.angles[0] = std::f32::consts::PI;
-            }
-        }
-    }
 }
-struct Flight {from:[f32;8],elapsed:f32,pull:f32}
+struct Flight {
+    from: [f32; 8],
+    elapsed: f32,
+    pull: f32,
+}
+struct Scene {
+    tree: tree::Tree,
+    only: Option<Vec<usize>>,
+    hidden: Vec<usize>,
+    pose: [f32; 8],
+    plane: i32,
+    cut: f32,
+}
 
-pub fn key(b: &mut Body, k: &Key) -> bool {
+pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
     match k {
+        Key::Escape if b.offline => b.offline = false,
+        _ if b.offline => return false,
+        Key::Escape if b.volumes.active => b.volumes.active = false,
+        Key::Escape if b.voxels.active => b.voxels.active = false,
+        Key::Escape if b.practice.active => b.practice.active = false,
+        Key::Escape if b.radiograph.active => b.radiograph.active = false,
+        Key::Escape if b.archive.active => b.archive.active = false,
+        _ if b.archive.active
+            || b.volumes.active
+            || b.voxels.active
+            || b.practice.active
+            || b.radiograph.active =>
+        {
+            return false;
+        }
+        Key::Text(t) if t == "/" && !b.library.active && !b.volumes.active && !b.plates.active => {
+            b.left = true;
+            b.phone = phone::Sheet::Systems;
+            b.question = None;
+            b.page = 0;
+            tx.focus_when_shown("body-search", true);
+        }
+        Key::Up if b.plane != 0 => slice::step(b, 1.),
+        Key::Down if b.plane != 0 => slice::step(b, -1.),
+        Key::Escape if b.library.active => b.library.active = false,
+        Key::Escape if b.plates.active => b.plates.active = false,
+        Key::Escape if b.other => b.other = false,
+        Key::Escape if b.compare_mode => compare::toggle(b),
+        Key::Escape if b.tools => b.tools = false,
+        Key::Escape if b.resources || b.listing => {
+            b.resources = false;
+            b.listing = false;
+        }
+        Key::Escape if b.plane != 0 => slice::set(b, 0),
+        Key::Escape if b.previous.is_some() => b.back(),
+        Key::Escape if b.selected.is_some() && b.question.is_none() => {
+            b.selected = None;
+            b.landmarks = false;
+        }
         Key::Text(t) if t == " " && b.muscle.motion.is_some() => {
             b.muscle.playing = !b.muscle.playing
         }
@@ -537,15 +698,34 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     };
     let width = ((w * factor / 64.0).ceil() as u32).clamp(1, 48) * 64;
     let height = (h * factor).clamp(1.0, 1800.0) as u32;
-    let visible = b.visible();
+    let mut visible = b.visible();
+    if visible.iter().any(|&i| catalog().parts[i].pack() == 36) {
+        // The FMA ureters include the collecting systems. Keep those meshes
+        // out of the depth buffer when dedicated renal pelves are requested.
+        visible.retain(|&i| !matches!(catalog().parts[i].id.as_str(), "FJ3144" | "FJ3146"));
+    }
+    let context = b.system == 0
+        && b.tree.scene.is_some()
+        && b.plane == 0
+        && b.mask() & 1 != 0
+        && !b.landmarks;
     let mask = visible
         .iter()
-        .fold(0u32, |m, &i| m | (1 << catalog().parts[i].pack()));
+        .fold(0u64, |m, &i| m | (1 << catalog().parts[i].pack()));
     let axis = b.plane.unsigned_abs().saturating_sub(1) as usize;
     let motion = b.muscle.uniform();
-    let [x,y,z,half,yaw,pitch,px,py]=b.pose();
+    let [x, y, z, half, yaw, pitch, px, py] = b.pose();
     let view = [
-        x,y,z,if w<860. && b.region==0 && b.only.is_none(){half*1.03}else{half},yaw,pitch,
+        x,
+        y,
+        z,
+        if w < 860. && b.region == 0 && b.only.is_none() {
+            half * 1.03
+        } else {
+            half
+        },
+        yaw,
+        pitch,
         w / h,
         b.pivot[axis] + b.cut / 1000.,
         b.plane as f32,
@@ -556,8 +736,21 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             b.selected.map_or(0, |i| i + 1) as f32
         },
         b.style as f32,
-        px,py+if w<860. && b.region==0 && b.only.is_none(){0.10}else{0.},
-        if b.dragging || b.flight.is_some() { 0.0 } else { 1.0 },
+        px + if context && b.left && b.selected.is_none() && w >= 980. {
+            286. / w
+        } else {
+            0.
+        },
+        py + if w < 860. && b.region == 0 && b.only.is_none() {
+            0.10
+        } else {
+            0.
+        },
+        if b.dragging || b.flight.is_some() {
+            0.0
+        } else {
+            1.0
+        },
         b.bone_opacity,
         motion[0],
         motion[1],
@@ -572,13 +765,19 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         view.map(f32::to_bits),
         &b.hidden,
         &b.only,
+        context,
+        b.compare,
+        b.opacity.map(f32::to_bits),
     )
         .hash(&mut hash);
     let key = hash.finish();
     if b.key == key {
         return;
     }
-    let mut colors = vec![0; catalog().parts.len() + 1];
+    // Two parallel tables share a storage buffer. The first is also read by
+    // the CPU when coalescing draw ranges; the second holds opacity by ID.
+    let stride = catalog().parts.len() + 1;
+    let mut colors = vec![0; stride * 2];
     let paint = |p: &Part| {
         if p.pack() == 25 {
             return crate::eye::mri::TISSUES[(p.id.as_bytes().last().unwrap() - b'0') as usize].1;
@@ -626,18 +825,50 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             12 if name.contains("lacrimal") => 0xe4a694,
             12 if name.contains("iris") => 0x916337,
             12 if name.contains("retina") => 0xcb6940,
+            16 | 17 => {
+                let territory = name
+                    .trim_start_matches("left ")
+                    .trim_start_matches("right ");
+                let palette = [
+                    0xe39c8b, 0x78b5c9, 0xc3ca84, 0xb09ecd, 0xf2bd72, 0x76c4aa, 0xe587a6, 0x93a8dd,
+                ];
+                let index = territory
+                    .bytes()
+                    .fold(0usize, |x, c| x.wrapping_mul(31).wrapping_add(c as usize));
+                palette[index % palette.len()]
+            }
+            18 if name.contains("ligament") || name.contains("fascia") => 0xeddace,
+            18 if name.contains("ovary") => 0xf2cda1,
+            18 if name.contains("bladder") => 0xe3aa83,
             _ => LAYERS[p.layer].2,
         }
     };
+    if context {
+        for (i, p) in catalog().parts.iter().enumerate() {
+            if p.layer == 0 && p.detailed() && !b.hidden.contains(&i) {
+                colors[i + 1] = 0x8000_0000 | paint(p);
+            }
+        }
+    }
     for i in visible {
         let p = &catalog().parts[i];
+        colors[stride + i + 1] = if p.layer == 0 {
+            b.bone_opacity
+        } else {
+            b.opacity[p.layer]
+        }
+        .to_bits();
         let segment = if b.muscle.motion.is_some() {
             muscles::segment(p)
         } else {
             0
         };
         colors[i + 1] = (segment << 24)
-            | if b.muscle.is_prime(p) {
+            | if b.compare_mode && b.compare == Some(i) {
+                0xf6c868
+            } else if b.compare_mode && b.selected == Some(i) {
+                0x71d6ff
+            } else if b.muscle.is_prime(p) {
                 0xf7a337
             } else {
                 paint(p)
@@ -655,13 +886,22 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
 }
 pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     let mut changed = b.muscle.advance(t, tx);
-    if let Some(f)=&mut b.flight{
-        f.elapsed+=(t-b.last_frame).clamp(0.,0.07) as f32;
-        if f.elapsed>=0.55 {b.flight=None;}
-        changed=true;
+    if let Some(f) = &mut b.flight {
+        // The first poll can follow a long idle interval. Subsequent
+        // frames use real elapsed time, including on throttled browsers.
+        let delta = (t - b.last_frame).max(0.) as f32;
+        f.elapsed += if f.elapsed == 0. {
+            delta.min(0.04)
+        } else {
+            delta
+        };
+        if f.elapsed >= 0.55 {
+            b.flight = None;
+        }
+        changed = true;
         tx.wake_after(std::time::Duration::from_millis(16));
     }
-    b.last_frame=t;
+    b.last_frame = t;
     #[cfg(target_arch = "wasm32")]
     if let Some(result) = gpu::take() {
         match result {
@@ -706,7 +946,8 @@ fn sheet(x: f32, y: f32, w: f32, h: f32, contents: El) -> El {
         .border(1.0, BORDER)
         .shadow(6.0, 22.0, BG.alpha(0.42))
         .clip_rounded(17.0)
-        .child(
+        .child(scrollable(
+            format!("sheet-{}", if x < 30. { "left" } else { "right" }),
             col()
                 .w_full()
                 .grow(1.0)
@@ -717,7 +958,7 @@ fn sheet(x: f32, y: f32, w: f32, h: f32, contents: El) -> El {
                 .padding(13.0)
                 .gap(12.0)
                 .child(contents),
-        )
+        ))
 }
 fn heading(title: &str, close: impl Fn(&mut AppState) + 'static) -> El {
     row()
@@ -803,7 +1044,7 @@ pub(crate) fn show_body(s: &mut AppState) {
     s.cell_playing = false;
     s.exit_tour();
     s.body.active = true;
-    s.body.phone=phone::Sheet::None;
+    s.body.phone = phone::Sheet::None;
     s.body.orbit = false;
     s.mri = None;
     s.body.left = true;
@@ -925,7 +1166,8 @@ pub(crate) fn connections(s: &mut AppState, group: usize) {
             }
             6 => n.ends_with(" lens") || (group == 3 && n.contains("geniculate")),
             15 => {
-                (group==3 && contains(&["optic tract", "optic chiasm"])) || n.contains("optic nerve")
+                (group == 3 && contains(&["optic tract", "optic chiasm"]))
+                    || n.contains("optic nerve")
                     || (group == 2
                         && contains(&[
                             "oculomotor",
@@ -950,7 +1192,7 @@ pub(crate) fn connections(s: &mut AppState, group: usize) {
         b.angles = [-0.14, 1.34];
     } else {
         b.pivot = [-0.025, 1.594, 0.048];
-        b.half = if group==2 {0.073}else{0.055};
+        b.half = if group == 2 { 0.073 } else { 0.055 };
     }
 }
 pub(crate) fn mri_model(s: &mut AppState, female: bool) {
@@ -1024,96 +1266,14 @@ fn system_tree(b: &Body) -> El {
     if b.system == 1 {
         return muscles::tree(b);
     }
-    if b.system==0{return tree::skeleton(b);}
-    let (name, _, scenes) = SYSTEMS[b.system];
-    let mut choices = row()
-        .w_full()
-        .gap(5.0)
-        .flex_wrap()
-        .child(
-            button("Overview", b.subsection == 0, |s| {
-                s.body.load_system(s.body.system)
-            })
-            .h(29.0)
-            .radius(8.0),
-        )
-        .child(
-            button(
-                if b.system == 0 {
-                    "Bones by region  ›"
-                } else {
-                    "Regions  ›"
-                },
-                b.subsection == 1,
-                |s| s.body.subsection = if s.body.subsection == 1 { 0 } else { 1 },
-            )
-            .h(29.0)
-            .radius(8.0),
-        );
     if b.system == 0 {
-        choices = choices
-            .child(
-                button("Joints  ›", b.subsection == 2, |s| s.body.subsection = 2)
-                    .h(29.0)
-                    .radius(8.0),
-            )
-            .child(
-                button("Teeth", b.subsection == 3, |s| {
-                    s.body.subsection = 3;
-                    if let Some(c) = catalog().concepts.iter().find(|c| c.name == "tooth") {
-                        s.body.isolate(c.elements.clone());
-                    }
-                })
-                .h(29.0)
-                .radius(8.0),
-            );
-    } else {
-        choices = choices.child(
-            button("Structures  ›", b.subsection == 3, |s| {
-                s.body.subsection = 3
-            })
-            .h(29.0),
-        );
-    }
-    let mut branch = col()
-        .w_full()
-        .gap(9.0)
-        .pl(14.0)
-        .py(7.0)
-        .border_sides([0.0, 0.0, 0.0, 1.0], GOLD.alpha(0.42))
-        .child(eyebrow(format!("2  ·  {}", name.to_uppercase())))
-        .child(choices);
-    if b.subsection != 0 {
-        let names = if b.subsection == 2 {
-            "hip bone|patella|carpal bone|tarsal bone|intervertebral disk|mandible"
-        } else {
-            scenes
-        };
-        for key in names.split('|') {
-            if let Some(c) = catalog()
-                .concepts
-                .iter()
-                .find(|c| c.name == key && !c.elements.is_empty())
-            {
-                let mut title = key.to_string();
-                title[..1].make_ascii_uppercase();
-                branch = branch.child(
-                    txt(title, 11.0, 500.0, PANEL_TEXT)
-                        .w_full()
-                        .wrap()
-                        .py(5.0)
-                        .role("button")
-                        .hover_fill(CARD_HI)
-                        .on_press(move |s: &mut AppState| s.body.isolate(c.elements.clone())),
-                );
-            }
-        }
+        return tree::skeleton(b);
     }
     col()
         .w_full()
         .gap(11.0)
         .child(system_picker(b))
-        .child(branch)
+        .child(systems::menu(b))
         .child(rule_line())
         .child(
             row()
@@ -1255,7 +1415,9 @@ fn explore(s: &AppState) -> El {
     if !b.layers && b.hidden.is_empty() && !s.dissect {
         return list;
     }
-    if b.layers{list=list.child(tree::layers(b)).child(rule_line());}
+    if b.layers {
+        list = list.child(tree::layers(b)).child(rule_line());
+    }
     list = list.child(
         row()
             .gap(5.0)
@@ -1486,15 +1648,33 @@ fn study_note(name: &str) -> Option<&'static str> {
         "optic nerve" | "optic nerve (ii)" => {
             "Retinal ganglion cell axons pass through the optic canal to the chiasm. Disease before the chiasm typically affects vision in one eye."
         }
-        "lateral rectus muscle" => "Abducts the eye. The abducens nerve (VI) supplies this muscle. Weakness causes limited abduction and horizontal diplopia, usually worse at distance.",
-        "medial rectus muscle" => "Adducts the eye. It is supplied by the inferior division of the oculomotor nerve (III). Together the medial recti drive convergence for near vision.",
-        "superior rectus muscle" => "Elevates, intorts and adducts the eye. Elevation is best tested in abduction. Innervation: superior division of the oculomotor nerve (III).",
-        "inferior rectus muscle" => "Depresses, extorts and adducts the eye. Depression is best tested in abduction. Innervation: inferior division of the oculomotor nerve (III).",
-        "superior oblique muscle" => "The tendon changes direction at the trochlea. The muscle intorts, depresses and abducts the eye. Depression in adduction tests its action. Innervation: trochlear nerve (IV).",
-        "inferior oblique muscle" => "Arises from the anterior medial orbital floor. It extorts, elevates and abducts the eye. Elevation in adduction tests its action. Innervation: oculomotor nerve (III).",
-        "levator palpebrae superioris" => "Elevates the upper eyelid. Its motor supply comes from the superior division of cranial nerve III. Weakness can cause ptosis.",
-        "ophthalmic artery" => "Usually a branch of the internal carotid artery. It enters the orbit through the optic canal with the optic nerve and supplies the globe and orbital contents.",
-        "central retinal artery" => "Travels within the optic nerve before emerging at the disc. It supplies the inner retina. Acute occlusion is a stroke emergency.",
+        "lateral rectus muscle" => {
+            "Abducts the eye. The abducens nerve (VI) supplies this muscle. Weakness causes limited abduction and horizontal diplopia, usually worse at distance."
+        }
+        "medial rectus muscle" => {
+            "Adducts the eye. It is supplied by the inferior division of the oculomotor nerve (III). Together the medial recti drive convergence for near vision."
+        }
+        "superior rectus muscle" => {
+            "Elevates, intorts and adducts the eye. Elevation is best tested in abduction. Innervation: superior division of the oculomotor nerve (III)."
+        }
+        "inferior rectus muscle" => {
+            "Depresses, extorts and adducts the eye. Depression is best tested in abduction. Innervation: inferior division of the oculomotor nerve (III)."
+        }
+        "superior oblique muscle" => {
+            "The tendon changes direction at the trochlea. The muscle intorts, depresses and abducts the eye. Depression in adduction tests its action. Innervation: trochlear nerve (IV)."
+        }
+        "inferior oblique muscle" => {
+            "Arises from the anterior medial orbital floor. It extorts, elevates and abducts the eye. Elevation in adduction tests its action. Innervation: oculomotor nerve (III)."
+        }
+        "levator palpebrae superioris" => {
+            "Elevates the upper eyelid. Its motor supply comes from the superior division of cranial nerve III. Weakness can cause ptosis."
+        }
+        "ophthalmic artery" => {
+            "Usually a branch of the internal carotid artery. It enters the orbit through the optic canal with the optic nerve and supplies the globe and orbital contents."
+        }
+        "central retinal artery" => {
+            "Travels within the optic nerve before emerging at the disc. It supplies the inner retina. Acute occlusion is a stroke emergency."
+        }
         "pituitary gland" => {
             "The gland sits in the sella turcica, below the optic chiasm. A mass extending superiorly may compress crossing visual fibres."
         }
@@ -1519,26 +1699,55 @@ fn scene_bar(b: &Body, w: f32) -> El {
         .fill(glass())
         .border(1.0, BORDER)
         .shadow(4.0, 16.0, BG.alpha(0.55))
-        .child(col().px(7.0).child(eyebrow(if b.tree.scene.is_some(){"BONES BY REGION"}else{"SCENE"})).child(txt(
-            if b.orbit {
-                "Orbit"
-            } else {
-                b.tree.scene.or(b.muscle.scene).unwrap_or(SYSTEMS[b.system].0)
-            },
-            10.8,
-            650.0,
-            TEXT,
-        )));
+        .child(
+            col()
+                .px(7.0)
+                .max_w(146.)
+                .child(eyebrow(if b.system == 0 && b.tree.scene.is_some() {
+                    "BONES BY REGION"
+                } else {
+                    "SCENE"
+                }))
+                .child(
+                    txt(
+                        if b.orbit {
+                            "Orbit"
+                        } else {
+                            b.tree
+                                .scene
+                                .or(b.muscle.scene)
+                                .unwrap_or(SYSTEMS[b.system].0)
+                        },
+                        10.8,
+                        650.0,
+                        TEXT,
+                    )
+                    .max_w(132.)
+                    .single_line(),
+                ),
+        );
     let compact = w < 1320.0 || b.selected.is_some() || b.resources || b.listing;
-    let order:&[usize]=if b.tree.scene.is_some(){&[0,2,1,15,3,4]}else{&[3,4,15,11,0]};
+    let order: &[usize] = if b.orbit {
+        &[12, 1, 15, 3, 4, 0]
+    } else if b.system == 1 {
+        &[1, 0, 2, 15, 3, 4]
+    } else if b.system == 0 && b.tree.scene.is_some() {
+        &[0, 2, 1, 15, 3, 4]
+    } else {
+        &[3, 4, 15, 11, 0]
+    };
     for (idx, &i) in order.iter().enumerate() {
         if compact && idx == 3 && b.tree.scene.is_none() {
             continue;
         }
         let (_, title, color, _) = LAYERS[i];
-        let title = match i {15=>"Nerves",2=>"Ligaments",_=>title};
+        let title = match i {
+            15 => "Nerves",
+            2 => "Ligaments",
+            _ => title,
+        };
         let active = b.mask() & (1 << i) != 0;
-        if (w < 1080.0 || (compact && idx>=4)) && !active {
+        if (w < 1080.0 || (compact && idx >= 4)) && !active {
             continue;
         }
         bar = bar.child(
@@ -1572,9 +1781,6 @@ fn scene_bar(b: &Body, w: f32) -> El {
                 .on_press(move |s: &mut AppState| s.body.toggle(i)),
         );
     }
-    if b.tree.scene.is_some() && !compact {
-        bar=bar.child(chip("All",false,|s|{s.body.listing=true;s.body.resources=false;}));
-    }
     bar.child(
         el().role("button")
             .focusable(true)
@@ -1594,15 +1800,21 @@ fn scene_bar(b: &Body, w: f32) -> El {
             }),
     )
     .child(chip("Compare", b.compare_mode, |s| {
-        let b = &mut s.body;
-        b.compare_mode = !b.compare_mode;
-        b.compare = if b.compare_mode { b.selected } else { None };
+        compare::toggle(&mut s.body)
     }))
     .child(
-        chip(if b.only.is_some(){format!("☰  {}",b.visible().len())}else{"☰".into()}, b.listing, |s| {
-            s.body.listing = !s.body.listing;
-            s.body.resources = false;
-        })
+        chip(
+            if b.only.is_some() {
+                format!("☰  {}", b.visible().len())
+            } else {
+                "☰".into()
+            },
+            b.listing,
+            |s| {
+                s.body.listing = !s.body.listing;
+                s.body.resources = false;
+            },
+        )
         .label("Structures in the scene"),
     )
 }
@@ -1650,6 +1862,7 @@ fn structure_list(b: &Body) -> El {
                         .on_press(move |s: &mut AppState| {
                             s.body.listing = false;
                             s.body.selected = Some(i);
+                            s.body.phone = phone::Sheet::Detail;
                             s.body.focus(&[i]);
                         }),
                 )
@@ -1699,15 +1912,39 @@ fn details(b: &Body, i: usize) -> El {
         LAYERS[p.layer]
     };
     let femur = p.name.ends_with(" femur");
+    let location = if femur {
+        "LOWER LIMB"
+    } else if p.name.starts_with("Vertebra L") {
+        "LUMBAR SPINE"
+    } else if p.name.starts_with("Vertebra T") {
+        "THORACIC SPINE"
+    } else if p.name.starts_with("Vertebra C")
+        || matches!(p.name.as_str(), "Atlas (C1)" | "Axis (C2)")
+    {
+        "CERVICAL SPINE"
+    } else if p.pack() == 35 {
+        "EAR AND HEARING"
+    } else {
+        layer.1
+    };
+    let title = p
+        .name
+        .strip_prefix("Vertebra ")
+        .map(|level| format!("{level} vertebra"));
     let mut info = col()
         .key(format!("part-{i}"))
         .w_full()
         .gap(8.0)
         .padding(9.0)
-        .child(heading(if femur { "LOWER LIMB" } else { layer.1 }, |s| {
-            s.body.selected = None
+        .child(heading(location, |s| {
+            s.body.selected = None;
+            s.body.landmarks = false;
         }))
-        .child(txt(&p.name, 20.0, 700.0, TEXT).w_full().wrap())
+        .child(
+            txt(title.as_deref().unwrap_or(&p.name), 20.0, 700.0, TEXT)
+                .w_full()
+                .wrap(),
+        )
         .child(
             row()
                 .gap(6.0)
@@ -1720,7 +1957,7 @@ fn details(b: &Body, i: usize) -> El {
                             "Isolate"
                         },
                         true,
-                        move |s| s.body.isolate(vec![i]),
+                        move |s| s.body.inspect(vec![i]),
                     )
                     .grow(1.0)
                     .h(42.0)
@@ -1732,7 +1969,9 @@ fn details(b: &Body, i: usize) -> El {
                         .radius(10.0),
                 ),
         );
-    if femur {
+    if landmarks::available(i) {
+        info = info.child(landmarks::controls(b, i));
+    } else if femur {
         info = info
             .child(
                 button(
@@ -1775,19 +2014,29 @@ fn details(b: &Body, i: usize) -> El {
                 .h(39.0),
         );
     }
-    if p.layer == 12 || p.name.to_lowercase().contains("optic nerve") {
+    if p.pack() == 25 {
+        let female = p.id.starts_with("MR-female");
+        let id = (p.id.as_bytes().last().unwrap() - b'0') as usize;
+        info = info.child(chip("Locate on T1 MRI", false, move |s| {
+            crate::eye::mri::open_tissue(s, female, id)
+        }));
+    }
+    if (p.layer == 12 && p.pack() != 35 && !p.name.contains("external ear"))
+        || p.name.to_lowercase().contains("optic nerve")
+    {
         info = info.child(chip("Explore Eye", false, open_eye));
     }
-    if let Some(text) = study_note(&p.name) {
-        info = info.child(disclosure(b, 1, "APPLIED ANATOMY", lead(text)));
-    }
-    if femur {
+    if let Some(sections) = notes::sections(b, i) {
+        info = info.child(sections);
+    } else if femur {
         info=info
             .child(disclosure(b,8,"FRACTURES",lead("Distinguish intracapsular femoral neck fractures from extracapsular intertrochanteric and subtrochanteric fractures. The location affects the risk of femoral head ischaemia.")))
             .child(disclosure(b,16,"PITFALLS",lead("A nondisplaced hip fracture can be occult on initial radiographs. Referred pain may be felt at the knee.")))
             .child(disclosure(b,32,"ASSOCIATED INJURIES",lead("High-energy femoral shaft injuries can coexist with an ipsilateral femoral neck fracture or knee ligament injury.")))
             .child(disclosure(b,64,"IMAGING",lead("Study the femoral neck on orthogonal views. For suspected occult hip fracture after negative radiographs, MRI can reveal a fracture line and marrow oedema.")))
             .child(disclosure(b,128,"CLINICAL PEARLS",lead("The greater trochanter is a palpable lateral landmark. The lesser trochanter is posteromedial and receives the iliopsoas tendon.")));
+    } else if let Some(text) = study_note(&p.name) {
+        info = info.child(disclosure(b, 1, "APPLIED ANATOMY", lead(text)));
     }
     if let Some(other) = b.compare {
         let q = &catalog().parts[other];
@@ -1811,13 +2060,16 @@ fn details(b: &Body, i: usize) -> El {
     let dims = [0, 1, 2].map(|k| (p.bounds[1][k] - p.bounds[0][k]) * 1000.0);
     info=info.child(disclosure(b,4,"REFERENCE MESH",
         para(format!("{}  ·  {}\nWidth × height × depth: {:.1} × {:.1} × {:.1} mm\nAxis-aligned bounds in this model.",p.concept_id,p.id,dims[0],dims[1],dims[2]),10.4,MUTED)))
-        .child(rule_line()).child(block_title("RELATED GROUPS · CLICK TO EXPLORE"));
+        .child(rule_line());
     let mut groups: Vec<_> = catalog()
         .concepts
         .iter()
         .filter(|c| c.elements.len() > 1 && c.elements.contains(&i))
         .collect();
     groups.sort_by_key(|c| c.elements.len());
+    if !groups.is_empty() {
+        info = info.child(block_title("RELATED GROUPS · CLICK TO EXPLORE"));
+    }
     for c in groups.into_iter().take(7) {
         info = info.child(
             txt(
@@ -1913,8 +2165,13 @@ fn resources(imaging: bool) -> El {
     if imaging {
         let mut panel=col().w_full().gap(13.0).child(heading("IMAGING",|s|s.body.resources=false))
             .child(section_title("Anatomical sections"))
-        .child(chip("Slice this model",false,|s|{s.body.plane=3;s.body.cut=0.0;s.body.resources=false;}))
+        .child(chip("Slice this model",false,|s|{slice::set(&mut s.body,2);s.body.resources=false;}))
+        .child(chip("CT · abdomen and pelvis",false,volumes::open))
+        .child(chip("Chest X-ray · PA",false,radiograph::open))
         .child(chip("MR-Eye · T1 and 3D surfaces",false,crate::eye::mri::open))
+        .child(chip("Imaging quiz · orbital MRI",false,practice::open))
+        .child(chip("Voxel anatomy",false,voxels::open))
+        .child(chip("Historical atlas · Gray’s Anatomy",false,archive::open))
             .child(rule_line()).child(eyebrow("EXTERNAL COLLECTIONS"))
             .child(lead("Open the corresponding collection at Easy Anat. Clinical scans are separate from the model."));
         for (title, url) in [
@@ -1943,8 +2200,25 @@ fn resources(imaging: bool) -> El {
         .child(para("Detail meshes: Z-Anatomy by Gauthier Kervyn, adapted by Easy Anat and repacked for OCULUM. CC BY-SA 4.0. Cranial nerves: University of Dundee, CAHID, CC BY 4.0.",10.8,PANEL_TEXT))
         .child(para("2,828 anatomical meshes and 841 attachment patches plus 2,234 BodyParts3D reference meshes and 3,432 FMA concepts. Different reference models are not precisely registered. Surface clipping is distinct from the MR-Eye templates.",10.4,MUTED))
         .child(para("BodyParts3D © The Database Center for Life Science, CC BY 4.0. Geometry simplified by human-atlas and repacked for OCULUM.",10.4,MUTED))
-        .child(para("MR-Eye v1.0 · Barranco et al., CHUV / UNIL and CIBM. CC BY 4.0. Population averages and consensus labels rendered as 2D slices and 3D surfaces.",10.4,MUTED));
+        .child(para("MR-Eye v1.0 · Barranco et al., CHUV / UNIL and CIBM. CC BY 4.0. Population averages and consensus labels rendered as 2D slices and 3D surfaces.",10.4,MUTED))
+        .child(para("Abdominal and pelvic CT · TotalSegmentator v2.0.1, Jakob Wasserthal, University Hospital Basel (2023), CC BY 4.0. Cropped, reoriented and quantized for the viewer.",10.4,MUTED));
     for (name, url) in [
+        (
+            "CT source and changes",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/volumes/README.md",
+        ),
+        (
+            "Chest radiograph · CC0",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/radiograph/README.md",
+        ),
+        (
+            "Voxel models · CC BY-SA 4.0",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/voxels/README.md",
+        ),
+        (
+            "Cutaneous maps & female pelvis · CC BY-SA 4.0",
+            "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/extras/README.md",
+        ),
         (
             "Z-Anatomy mesh credits & changes",
             "https://github.com/lambdasolver2/oculum/blob/main/apps/web/anatomy/detail/DETAIL.md",
@@ -1982,41 +2256,38 @@ fn resources(imaging: bool) -> El {
     }
     content
 }
-fn quiz(b: &Body, i: usize) -> El {
-    let mut c = col()
-        .w_full()
-        .gap(12.0)
-        .child(heading("IDENTIFY · BONES", |s| s.body.question = None))
-        .child(section_title(format!(
-            "Score  {} / {}",
-            b.score,
-            QUESTIONS.len()
-        )));
-    if let Some(&(name, prompt, _)) = QUESTIONS.get(i) {
-        c = c
-            .child(eyebrow(format!("QUESTION {}", i + 1)))
-            .child(lead(prompt));
-        if let Some(id) = b.answer {
-            let got = &catalog().parts[id].name;
-            c = c
-                .child(para(
-                    if got == name {
-                        format!("Correct · {name}")
-                    } else {
-                        format!("You selected {got}. The answer is {name}.")
-                    },
-                    11.0,
-                    GOLD,
-                ))
-                .child(chip("Continue", true, move |s| s.body.quiz(i + 1)));
-        }
-    } else {
-        c = c.child(chip("Try again", true, |s| s.body.quiz(0)));
-    }
-    c
-}
 pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     let b = &s.body;
+    // Keep the measured root mounted in every workspace. Without it the
+    // next layout pass falls back to desktop dimensions on narrow screens.
+    let workspace = |content: El| {
+        el().key("app-root")
+            .w_full()
+            .h_full()
+            .fill(BG)
+            .child(content)
+    };
+    if b.offline {
+        return workspace(offline::panel(w, h, cx));
+    }
+    if b.library.active {
+        return workspace(library::view(s, w, h));
+    }
+    if b.volumes.active {
+        return workspace(volumes::view(s, cx, w, h));
+    }
+    if b.voxels.active {
+        return workspace(voxels::view(s, cx, w, h));
+    }
+    if b.practice.active {
+        return workspace(practice::view(s, w, h));
+    }
+    if b.archive.active {
+        return workspace(archive::view(s, w, h));
+    }
+    if b.radiograph.active {
+        return workspace(radiograph::view(s, w, h));
+    }
     #[cfg(target_arch = "wasm32")]
     {
         crate::publish_shader_state(true, false);
@@ -2090,38 +2361,42 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                             if s.sound {
                                 crate::picking::tick();
                             }
-                            if let Some(q) = b.question {
-                                if b.answer.is_none() && q < QUESTIONS.len() {
-                                    b.score +=
-                                        usize::from(catalog().parts[i].name == QUESTIONS[q].0);
-                                    b.answer = Some(i);
-                                }
+                            if b.question.is_some() {
+                                learning::pick(b, i);
                             } else if s.dissect {
                                 b.hide(i);
                             } else {
-                                if b.compare_mode && b.compare.is_none() {
-                                    b.compare = Some(i);
+                                if b.compare_mode {
+                                    compare::choose(b, i);
+                                    b.dragging = false;
+                                    tx.instant();
+                                    return;
                                 }
                                 b.selected = Some(i);
-                                b.phone=phone::Sheet::Detail;
+                                b.phone = phone::Sheet::Detail;
                                 b.resources = false;
                                 b.listing = false;
                                 b.landmarks = false;
-                                b.disclosure = if catalog().parts[i].name.ends_with(" femur") {
+                                b.disclosure = if landmarks::available(i) {
                                     0
                                 } else if study_note(&catalog().parts[i].name).is_some() {
                                     1
                                 } else {
                                     2
                                 };
-                                if !b.compare_mode && b.muscle.motion.is_none() && b.plane==0 {
-                                    let old=b.half;
+                                if !b.compare_mode && b.muscle.motion.is_none() && b.plane == 0 {
+                                    let old = b.half;
                                     b.focus(&[i]);
-                                    b.half = b.half.clamp(old*0.32,old);
+                                    let zoom_limit = if b.tree.scene == Some("Spine") {
+                                        0.16
+                                    } else {
+                                        0.32
+                                    };
+                                    b.half = b.half.clamp(old * zoom_limit, old);
                                     b.hover = None;
                                 }
                             }
-                        } else {
+                        } else if !b.compare_mode && b.question.is_none() {
                             b.selected = None;
                         }
                     }
@@ -2131,9 +2406,21 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             tx.instant();
         });
     let mut root = el().key("app-root").w_full().h_full().fill(BG).child(stage);
-    if w<860. {return phone::view(root,s,w,h);}
+    if b.plates.active {
+        return root.child(plates::overlay(s, w, h));
+    }
     if b.landmarks && b.flight.is_none() {
-        root = root.child(femur_labels(b, w, h));
+        root = root.child(if b.selected.is_some_and(landmarks::available) {
+            landmarks::overlay(b, w, h)
+        } else {
+            femur_labels(b, w, h)
+        });
+    }
+    if b.system == 1 && b.flight.is_none() {
+        root = root.child(muscles::labels(b, w, h));
+    }
+    if w < 860. {
+        return phone::view(root, s, w, h);
     }
     let bar = row()
         .gap(2.0)
@@ -2147,9 +2434,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             s.body.question = None;
         }))
         .child(chip("Slice view", b.plane != 0, |s| {
-            s.body.plane = 3;
-            s.body.cut = 0.0;
-            s.body.question = None;
+            slice::set(&mut s.body, 2);
         }));
     let nav = row()
         .gap(1.0)
@@ -2172,15 +2457,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             s.body.imaging = true;
             s.body.listing = false;
         }))
-        .child(chip("Library", b.resources && !b.imaging, |s| {
-            s.body.resources = !s.body.resources || s.body.imaging;
-            s.body.imaging = false;
-            s.body.listing = false;
-        }))
-        .child(chip("Quiz", b.question.is_some(), |s| {
-            s.dissect = false;
-            s.body.quiz(0);
-        }));
+        .child(chip("Library", false, library::open))
+        .child(chip("Other", b.other, |s| s.body.other = !s.body.other))
+        .child(if w >= 1140. {
+            chip("Offline", false, offline::open)
+        } else {
+            el()
+        });
     let header = row()
         .absolute(0.0, 0.0)
         .w_full()
@@ -2203,10 +2486,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             .label("Toggle sound"),
         );
     root = root.child(header);
-    let side = if small { 231.0 } else { 268.0 };
+    let side: f32 = if small { 231.0 } else { 268.0 };
     let panel_h = (h - if small { 182.0 } else { 102.0 }).max(140.0);
-    if let Some(i) = b.question {
-        root = root.child(sheet(16.0, 70.0, side, panel_h.min(330.0), quiz(b, i)));
+    if b.question.is_some() {
+        root = root.child(sheet(
+            16.0,
+            70.0,
+            side.max(304.),
+            panel_h.min(680.),
+            learning::view(b),
+        ));
     } else if b.left && (!small || b.selected.is_none()) {
         let open = b.layers
             || b.orbit
@@ -2219,15 +2508,30 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             20.0,
             76.0,
             side,
-            panel_h.min(if b.system==0 && b.subsection>0 && !b.orbit && !b.layers && b.search.text.is_empty() && b.hidden.is_empty() && !s.dissect {
-                if b.tree.branch.is_some(){735.}else if b.tree.scene.is_some(){632.}else{577.}
-            } else if open {
-                800.0
-            } else if small {
-                525.0
-            } else {
-                445.0
-            }),
+            panel_h.min(
+                if b.system == 0
+                    && b.subsection > 0
+                    && !b.orbit
+                    && !b.layers
+                    && b.search.text.is_empty()
+                    && b.hidden.is_empty()
+                    && !s.dissect
+                {
+                    if b.tree.branch.is_some() {
+                        735.
+                    } else if b.tree.scene.is_some() {
+                        632.
+                    } else {
+                        577.
+                    }
+                } else if open {
+                    800.0
+                } else if small {
+                    525.0
+                } else {
+                    445.0
+                },
+            ),
             explore(s),
         ));
     } else {
@@ -2247,17 +2551,21 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     } else {
         390.0
     };
-    let right_panel = b.listing || b.resources || b.selected.is_some() || b.muscle.motion.is_some();
+    let right_panel = b.compare_mode
+        || b.listing
+        || b.resources
+        || b.selected.is_some()
+        || b.muscle.motion.is_some();
     if b.question.is_none() && b.muscle.motion.is_none() && !(b.orbit && b.subsection >= 4) {
         let start = if b.left { side + 30.0 } else { 30.0 };
         let end = if right_panel { rw + 30.0 } else { 0.0 };
         if w - start - end > 440.0 {
             root = root.child(
                 row()
-                    .absolute(start, 65.0)
+                    .absolute(start, if b.plane == 0 { 65. } else { 112. })
                     .w(w - start - end)
                     .justify_center()
-                    .child(scene_bar(b, w)),
+                    .child(scene_bar(b, w - start - end + 300.)),
             );
         }
     }
@@ -2277,7 +2585,19 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             panel_h.min(530.0),
             resources(b.imaging),
         ));
-    } else if let Some(i) = b.selected {
+    } else if b.compare_mode {
+        root = root.child(sheet(
+            w - rw - 20.,
+            84.,
+            rw,
+            panel_h.min(if b.pair_search.text.is_empty() {
+                420.
+            } else {
+                680.
+            }),
+            compare::panel(b),
+        ));
+    } else if let Some(i) = b.selected.filter(|_| b.question.is_none()) {
         root = root.child(sheet(
             w - rw - 20.0,
             84.0,
@@ -2286,7 +2606,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             details(b, i),
         ));
     }
-    if b.muscle.motion.is_some() && !b.listing && !b.resources && b.selected.is_none() {
+    if b.muscle.motion.is_some()
+        && !b.listing
+        && !b.resources
+        && !b.compare_mode
+        && b.selected.is_none()
+    {
         root = root.child(sheet(
             w - rw - 20.,
             84.,
@@ -2302,20 +2627,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         .radius(22.0)
         .fill(glass())
         .border(1.0, BORDER);
-    if b.plane != 0 {
-        for (i, name) in [(2, "Axial"), (3, "Coronal"), (1, "Sagittal")] {
-            tools = tools.child(chip(name, b.plane.abs() == i, move |s| {
-                s.body.plane = i;
-                s.body.cut = 0.0;
-            }));
-        }
-        tools = tools.child(chip("Flip", false, |s| s.body.plane *= -1));
-    } else {
+    if b.plane == 0 {
         for (i, name) in ["Front", "Side", "Back"].into_iter().enumerate() {
             tools = tools.child(chip(
                 name,
                 (b.angles[0] - i as f32 * std::f32::consts::FRAC_PI_2).abs() < 0.01,
-                move |s| s.body.angles = [i as f32 * std::f32::consts::FRAC_PI_2, 0.0],
+                move |s| {
+                    s.body.fly(0.);
+                    s.body.angles = [i as f32 * std::f32::consts::FRAC_PI_2, 0.0];
+                },
             ));
         }
         tools = tools.child(chip(
@@ -2341,6 +2661,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             },
             false,
             |s| {
+                if s.body.previous.is_some() {
+                    s.body.back();
+                    return;
+                }
                 if s.body.orbit {
                     let scene = s.body.subsection;
                     if scene >= 4 {
@@ -2371,9 +2695,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 .child(txt(name, 10.8, 600.0, TEXT).max_w(230.0).wrap()),
         );
     }
-    let caption = if b.compare_mode {
+    let caption = if b.plane != 0 {
+        "↑ ↓  Next slice    ·    Shift-drag for precision    ·    Click to identify".into()
+    } else if b.compare_mode {
         "Compare · choose two structures, then Show pair".into()
-    } else if let Some(group) = &b.only {
+    } else if let Some(group) = b
+        .only
+        .as_ref()
+        .filter(|_| b.tree.scene.is_none() && b.question.is_none())
+    {
         let name = catalog()
             .concepts
             .iter()
@@ -2392,65 +2722,31 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     } else if b.mask == 0 {
         "Choose a system to display".into()
     } else if b.question.is_some() {
-        "Click your answer on the skeleton".into()
+        "Explore the lesson or click a structure to answer".into()
     } else {
-        "Drag to rotate    ·    Scroll to zoom    ·    Right-drag to pan".into()
+        "Drag to rotate    ·    Scroll to zoom    ·    Shift-drag to pan".into()
     };
     if b.plane != 0 {
-        let axis = b.plane.unsigned_abs() as usize - 1;
-        let extent = b
-            .visible()
-            .into_iter()
-            .map(|i| {
-                let bounds = catalog().parts[i].bounds;
-                (bounds[0][axis] - b.pivot[axis])
-                    .abs()
-                    .max((bounds[1][axis] - b.pivot[axis]).abs())
-            })
-            .fold(0.001f32, f32::max);
-        let limit = (extent * 1000.).ceil().max(b.cut.abs());
-        let width = (w - 196.).clamp(270., 810.);
-        let fine = row()
-            .center_y()
-            .gap(10.)
-            .padding(10.)
-            .radius(15.)
-            .fill(PANEL)
-            .border(1., BORDER_HI)
-            .child(button("−0.1", false, move |s| {
-                s.body.cut = (s.body.cut - 0.1).max(-limit)
-            }))
-            .child(stepped_slider(
-                "body-cut",
-                "Slice position · Shift-drag for fine control",
-                b.cut,
-                -limit,
-                limit,
-                format!("{:+.1} mm", b.cut),
-                width - 140.,
-                0.1,
-                |s| s.body.cut,
-                |s, v| s.body.cut = v,
-            ))
-            .child(button("+0.1", false, move |s| {
-                s.body.cut = (s.body.cut + 0.1).min(limit)
-            }));
-        root = root.child(
-            row()
-                .absolute(0., h - 118.)
-                .w_full()
-                .justify_center()
-                .child(fine),
-        );
+        root = root.child(slice::controls(
+            b,
+            w,
+            h,
+            if right_panel { rw + 18. } else { 0. },
+        ));
     }
-    if b.tools || b.plane != 0 || (b.only.is_some() && b.muscle.motion.is_none()) {
+    if b.plane == 0
+        && (b.tools || (b.only.is_some() && b.tree.scene.is_none() && b.muscle.motion.is_none()))
+    {
         root = root.child(
             row()
-                .absolute(0.0, h - if b.plane != 0 { 168.0 } else { 103.0 })
+                .absolute(0.0, h - 110.)
                 .w_full()
                 .justify_center()
                 .child(tools),
         );
+    }
+    if b.tools {
+        root = root.child(menu::tools(s, w, h));
     }
     let ink = if b.tools { BG } else { TEXT };
     let mut grid = rune::Shape::new();
@@ -2481,7 +2777,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         )
         .child(
             row()
-                .absolute(0.0, h - 45.0)
+                .absolute(0.0, h - 62.0)
                 .w_full()
                 .justify_center()
                 .child(
@@ -2490,11 +2786,17 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                         .h(32.)
                         .center_y()
                         .radius(16.)
-                        .fill(BG)
-                        .border(1., BORDER_HI)
-                        .child(txt(caption, 11.4, 600., TEXT).max_w(w - 180.).single_line()),
+                        .fill(BG.alpha(0.72))
+                        .child(
+                            txt(caption, 11.4, 550., PANEL_TEXT)
+                                .max_w(w - 180.)
+                                .single_line(),
+                        ),
                 ),
         );
+    if b.other {
+        root = root.child(menu::other(w, h));
+    }
     if let Some(message) = &b.error {
         root = root.child(
             row()

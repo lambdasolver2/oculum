@@ -1057,6 +1057,7 @@ impl AppState {
             return;
         }
         self.micro = on;
+        if on && self.cell_stress==0 {self.cell_playing=true;}
         self.pan = [0.0, 0.0];
         self.orbit_yaw = 0.0;
         self.orbit_pitch = 0.0;

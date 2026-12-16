@@ -16,11 +16,27 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
+  // The Rune offline panel requests one asset per step. Only the worker
+  // knows the active cache version. A successful response means the body
+  // has been fully stored, rather than just receiving its HTTP headers.
+  if (request.method === 'GET' && url.origin === root.origin &&
+      url.pathname === root.pathname + 'offline-step') {
+    event.respondWith((async () => {
+      const path = url.searchParams.get('asset') || '';
+      if (!/^(?:\.\/|index\.html|app\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/[\w/-]+\.js|anatomy\/(?:(?:detail|extras)\/)?[\w-]+\.mesh)$/.test(path))
+        return new Response(null, {status:400});
+      const key = new URL(path,root).href;
+      const cache = await caches.open(cacheName);
+      if (!(await cache.match(key))) await cache.add(key);
+      return new Response(null,{status:204, headers:{'Cache-Control':'no-store'}});
+    })().catch(() => new Response(null, {status:503})));
+    return;
+  }
   if (request.method !== 'GET' || url.origin !== root.origin ||
       !url.pathname.startsWith(root.pathname) || request.headers.has('Range')) return;
   const path = url.pathname.slice(root.pathname.length);
-  const mesh = /^anatomy\/(?:detail\/)?\w+\.mesh$/.test(path);
-  if (!mesh && !/^(?:index\.html|app\.js|app_bg\.wasm|Inter-[\w-]+\.ttf|snippets\/.*\.js)?$/.test(path)) return;
+  const mesh = /^anatomy\/(?:(?:detail|extras)\/)?[\w-]+\.mesh$/.test(path);
+  if (!mesh && !/^(?:index\.html|app\.js|(?:app_bg|spell)\.wasm|Inter-[\w-]+\.ttf|snippets\/.*\.js)?$/.test(path)) return;
   event.respondWith((async () => {
     const store = await caches.open(cacheName).catch(() => null);
     if (!store) return fetch(request);

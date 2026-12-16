@@ -2,6 +2,8 @@
 
 use rune::{Align, Color, Drag, El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
+mod scroll;
+
 /* ------------------------------- palette --------------------------------- */
 
 const fn rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
@@ -216,6 +218,11 @@ pub fn bullet(content: impl Into<String>, color: Color) -> El {
 
 pub fn hscroll_off(el_: El) -> El {
     el_.scroll(ScrollSpec { stick_bottom: false })
+}
+
+/// Wrap an existing vertical scroll column in a stable, keyed area with an overlay thumb.
+pub fn scrollable(key: String, content: El) -> El {
+    scroll::wrap(key, content)
 }
 
 /* --------------------------------- cards ---------------------------------- */
@@ -597,6 +604,8 @@ pub fn flat_panel(
             None => btn,
         });
     }
+    let title = title.into();
+    let body = scrollable(format!("panel-{title}"), body.grow(1.0).min_h(0.0));
     panel = panel.child(panel_strip(title, right)).child(body);
     panel
 }

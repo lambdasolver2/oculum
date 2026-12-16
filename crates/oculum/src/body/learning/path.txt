@@ -1,0 +1,211 @@
+#0 Skull & face
+@1
+0 Facial buttresses|The maxilla supports the upper teeth, while the cheek and temporal arch transfer forces laterally.|134 upper dental arch|147 cheek prominence|144 around the ear canal|136 bridge of the nose|142 winged skull base behind the orbit
+0 Nasal cavity & palate|The conchae increase contact with inhaled air. The septum divides the passages above the hard palate.|130 curved shelf on the lateral nasal wall|145 thin lower septal plate|139 back of the hard palate|132 tiny plate on the medial orbital wall
+2 Jaw articulation|The articular disc separates rotation below from translation above as the mouth opens.|46 outer envelope|66 pad between the joint surfaces|204 reinforcement on the outer side|354 band from the sphenoid to the inner jaw|358 posterior tether from the styloid
+#0 Vertebral column
+@2
+0 Mid-cervical levels|Follow the transverse foramina along the neck. These openings distinguish cervical vertebrae from thoracic ones.|226 first below the axis|227 second from the top|228 second from the bottom|229 just above C7
+0 Upper thoracic levels|Rib articulations and downward-sloping spines mark the thoracic region. Count from the top of this set, starting at T2.|239 highest level shown|240 one below the top|241 one above the bottom|242 lowest level shown
+0 Thoracic curve|The mid-thoracic spines overlap like roof tiles. T7 lies near the inferior scapular angle in a relaxed stance.|243 top of this arc|244 second from above|245 second from below|246 bottom of this arc
+0 Thoracolumbar junction|The last two thoracic vertebrae lack transverse costal facets. The next level begins the lumbar curve.|247 uppermost displayed level|248 first floating rib level|249 last rib-bearing level|232 first lumbar body
+0 Lower lumbar stack|The broad lumbar bodies support increasing loads. Follow the spinous processes down to the last mobile lumbar segment.|233 highest in this group|234 next below L2|235 usual iliac crest level|236 lowest mobile lumbar body
+#0 Rib cage
+@3
+0 True ribs|Ribs one to seven have individual cartilage connections to the sternum. This series begins with the third rib.|200 highest of these arches|192 second arch down|188 middle of five arches|198 second from below|196 last true rib
+0 False & floating ribs|Ribs eight to ten join the costal margin indirectly. The final two have free anterior ends.|178 first below the true ribs|184 second in this set|186 lowest nonfloating rib|180 longer floating rib|182 shortest inferior rib
+0 Costal margin|The inferior cartilages link adjacent ribs and help form the border of the thoracic outlet.|219 highest strip displayed|217 last direct sternal connection|205 first indirect connection|213 penultimate strip|221 inferior end of the margin
+#0 Upper limb skeleton
+@4
+@5
+0 Carpal neighbours|The pea-shaped pisiform lies on the triquetrum. Across the wrist the trapezium supports the thumb saddle joint.|97 small palmar pea|121 behind the pea|83 hook on the ulnar side|117 base of the thumb|119 between trapezium and capitate
+0 Metacarpal rays|Count from thumb to little finger. The mobile first metacarpal permits opposition across the palm.|79 shortest thumb ray|113 index ray|115 central ray|81 ring finger ray|77 little finger ray
+0 Finger bases|The rounded metacarpal heads articulate with these proximal phalanges, allowing flexion and side-to-side spread.|101 thumb base|105 index base|107 middle finger base|103 ring finger base|99 little finger base
+0 Middle phalanges|Only fingers two through five have a middle phalanx. The superficial finger flexor attaches on either side of each one.|93 nearest the thumb|95 longest central finger|91 ring finger segment|89 shortest ulnar segment
+0 Fingertips|Distal tufts support the finger pads and nails. The deep flexor tendons attach at the bases of these bones.|69 thumb tip|73 index tip|75 middle tip|71 ring tip|67 little finger tip
+#0 Pelvis & lower limb
+@6
+@7
+0 Hindfoot & midfoot|The heel transfers load to the ground. The cuboid supports the lateral column and the navicular the medial column.|41 heel bone|43 block in front of the heel laterally|51 boat-shaped medial bone|49 wedge leading to the great toe
+0 Forefoot arches|The second metatarsal base fits between cuneiforms like a keystone. The first ray bears substantial load at push-off.|45 central wedge|47 outer wedge|3 stout great toe ray|7 long second ray|39 pair beneath the first metatarsal head
+0 Lateral rays|The fifth metatarsal has a prominent basal tuberosity for fibularis brevis. Trace its shaft to the little toe.|9 central shaft|5 fourth shaft|1 outermost shaft|29 first segment of the little toe
+0 Toe bases|The hallux has only two phalanges. Its proximal phalanx articulates with the first metatarsal at the main push-off joint.|31 broad hallux base|35 second toe base|37 central toe base|33 fourth toe base
+#0 Teeth & occlusion
+0 Incisors|The cutting edges shear food. Central incisors flank the midline, with a lateral incisor on either side.|160 upper near the midline|158 upper farther out|154 lower near the midline|152 lower farther out
+0 Canines & first premolars|The pointed canine guides lateral jaw movement. A broader chewing surface begins just behind it.|156 upper pointed crown|150 lower pointed crown|172 upper tooth behind the canine|164 lower tooth behind the canine
+0 Transition to molars|The premolars sit in front of the molars. Upper molars typically have three roots for force distribution.|176 smaller upper tooth|170 first large upper grinder|168 smaller lower tooth|162 first large lower grinder
+0 Second molar occlusion|Compare opposing crowns on both sides. Lower second molars typically have two roots and upper ones usually have three.|174 upper on the subject’s right|173 upper on the subject’s left|166 lower on the subject’s right|165 lower on the subject’s left
+#1 Shoulder & arm muscles
+@9
+1 Rotator cuff|The four cuff tendons centre the humeral head. The anterior tendon rotates inward; the two posterior tendons rotate outward.|443 above the scapular spine|439 broad posterior sheet below the spine|445 narrow posterior band below that sheet|441 broad muscle against the ribs
+1 Axillary folds|Pectoralis major forms the anterior fold; latissimus dorsi and teres major form the posterior fold.|474 highest pectoral fibres|476 broad central pectoral fan|472 lowest pectoral slip|209 broad back sheet|447 short muscle from the inferior scapular angle
+1 Scapular suspension|The rhomboids draw the blade medially. Serratus anterior holds its medial border against the chest wall.|211 neck to superior angle|215 short upper medial band|213 broader lower medial band|480 saw-toothed slips over the ribs
+1 Clavicle & deltoid|Anterior and posterior deltoid fibres act in opposite directions in shoulder flexion and extension.|435 front shoulder cap|437 back shoulder cap|482 small strip below the clavicle|478 ribs to coracoid
+1 Arm compartments|The coracoid gives origin to two anterior muscles. The other pair joins the common extensor tendon behind the elbow.|349 long anterior elbow flexor from the coracoid|353 short anterior band ending on the humerus|401 outer posterior head|405 deep posterior head
+1 Posterior shoulder girdle|Middle trapezius retracts the scapula; its lower fibres help rotate the glenoid upward during elevation.|225 horizontal mid-back fibres|221 lower fibres ascending laterally|219 thin upper rib sheet|217 thin lower rib sheet
+#1 Forearm & intrinsic hand
+1 Wrist flexors|Radial and ulnar flexors bend the wrist together. Acting separately, they deviate the hand toward their respective sides.|363 thumb-side wrist flexor|369 thin central tendon to the palm|365 inner elbow origin of the ulnar flexor|375 ulnar origin of the same flexor
+1 Deep finger flexion|The superficial flexor splits to admit the deep tendon, allowing independent bending at the distal finger joint.|367 larger superficial head at the elbow|371 radial origin of superficial flexor|355 deep flexor to four fingertips|357 deep thumb flexor
+1 Forearm rotation|Pronators turn the radius across the ulna; supinator turns it back. The median nerve usually passes between the two heads of pronator teres.|373 superficial oblique elbow band|361 smaller deep elbow slip|359 square distal sheet|415 wraps the proximal radius
+1 Wrist extensors|The two radial wrist extensors oppose the ulnar extensor during deviation but cooperate to extend the wrist.|423 longer radial muscle|421 shorter radial muscle|429 humeral origin on the little-finger side|431 ulnar origin on the little-finger side
+1 Finger extension|The common extensor reaches four digits. Separate tendons give the index and little finger extra independence.|427 central fan to four digits|409 deep index extensor|425 slender little finger extensor|417 small triangle behind the elbow|419 thick lateral elbow flexor
+1 Thumb tendons|The long extensor borders one side of the anatomical snuffbox; the short extensor and long abductor border the other.|407 long abductor to the first metacarpal|411 short extensor to the thumb base|413 long extensor to the thumb tip|493 broad band across the back of the wrist
+1 Thenar eminence|Opposition combines abduction, flexion and rotation of the thumb metacarpal to bring the pads together.|379 superficial thumb abductor|393 deep muscle along the first metacarpal|397 superficial thumb flexor|381 deep thumb flexor
+1 Fine hand control|Dorsal interossei spread the digits and palmar interossei draw them in relative to the middle finger. Lumbricals flex knuckles while extending finger joints.|383 between metacarpals dorsally|395 smaller palmar interosseous group|387 slender slips beside flexor tendons|389 sloping thumb adductor|399 transverse thumb adductor
+#1 Hip, thigh & leg muscles
+@10
+@11
+1 Anterior hip|Iliacus and psoas major converge toward the lesser trochanter. Sartorius crosses both hip and knee.|259 fan inside the pelvis|261 vertical lumbar belly|241 long diagonal thigh strap|279 short muscle high on the inner thigh
+1 Deep hip rotators|The gemelli flank the obturator internus tendon. These short muscles help stabilize the head of the femur.|253 highest pear-shaped band|257 smaller band above the tendon|251 tendon turning around the lesser sciatic notch|249 band below the tendon|255 flat quadrangular lower band
+1 Adductor group|The adductors pull the thigh toward the midline. Gracilis continues across the knee to the medial tibia.|269 superficial triangular sheet|267 shorter deep sheet|273 largest broad medial sheet|275 long thin strap crossing the knee
+1 Knee extensors|The three vasti extend the knee without crossing the hip. The articularis lifts the joint lining out of the way.|245 broad outer belly|247 medial teardrop|243 deep central belly|3 small fibres above the knee
+1 Posterior knee|The medial hamstrings flex the knee and rotate the bent leg inward. Popliteus helps unlock the extended knee.|333 long rounded medial tendon|331 broad flat medial tendon|335 outer head arising on the femur|315 small triangle behind the joint
+1 Toe lift & eversion|The long toe extensors aid dorsiflexion. The lateral fibular muscles evert the foot and pass behind the lateral malleolus.|231 extensor to the four lesser toes|233 extensor to the great toe|235 short anterior slip to the fifth metatarsal|265 longer lateral belly|263 shorter lateral belly
+1 Deep calf|Behind the medial malleolus the posterior tibial tendon lies in front of the long toe flexor tendons. The calcaneal tendon runs behind them.|317 deep support of the medial arch|311 flexor of four lesser toes|313 great toe flexor on the fibular side|319 thick tendon ending on the heel
+1 Plantar support|The plantar aponeurosis tightens during toe extension. Beneath it the first muscular layer supports the longitudinal arches.|491 broad superficial sole sheet|285 medial border to great toe|299 central short toe flexor|283 lateral border to little toe
+#1 Trunk & pelvic floor
+1 Abdominal wall|Successive flat layers run in different directions. Their aponeuroses enclose the vertical rectus and meet at the midline.|5 superficial sheet sloping down and in|7 middle oblique sheet|16 deepest horizontal sheet|14 segmented vertical strap|8 midline seam
+1 Breathing mechanics|Diaphragm descent expands the chest vertically. Intercostal layers stabilize the spaces between moving ribs.|460 domed muscular floor|462 outer rib fibres|466 middle rib layer|464 deepest rib layer|484 deep slips behind the sternum
+1 Lumbar support|Quadratus lumborum fixes the last rib. Short deep spinal muscles control motion between individual lumbar segments.|12 broad sheet lateral to the spine|161 outer erector column|197 bulky deep segmental group|179 tiny slips between spinous processes
+1 Thoracic extensors|From lateral to medial, the erector spinae columns are iliocostalis, longissimus and spinalis. Deep multifidus stabilizes individual joints.|163 outer column at rib angles|169 intermediate long column|175 column nearest spinous processes|199 deeper oblique segmental slips
+1 Posterior neck|Splenius turns the head to the same side. Semispinalis turns it away when acting unilaterally.|183 broad band to the skull|185 band to upper cervical vertebrae|203 deeper band from the thorax|195 short deep cervical group
+1 Suboccipital triangle|Three of these muscles surround the vertebral artery at C1. The smaller straight muscle sits medial to the triangle.|191 larger straight band to skull|193 small medial straight band|189 upper oblique to skull|187 lower oblique between C1 and C2
+1 Pelvic diaphragm|Levator ani and coccygeus form a muscular floor that supports pelvic organs against changes in abdominal pressure.|449 posterior muscle near the coccyx|451 thin lateral levator sheet|455 medial pubic fibres toward coccyx|453 fibres alongside the anal canal|457 fascial line of origin
+#1 Head & neck muscles
+@12
+1 Jaw muscles|The pterygoids move the jaw forward and sideways. The medial pterygoid and masseter form a sling at the mandibular angle.|101 outer deep jaw elevator|105 inner jaw elevator|109 upper horizontal head|103 lower horizontal head
+1 Smile & lip closure|The larger zygomatic muscle lifts the mouth corner. The circular fibres close the lips; risorius pulls the corner laterally.|155 diagonal pull to mouth corner|157 smaller diagonal to upper lip|153 horizontal cheek band|145 ring around the mouth|129 downward pull at mouth corner
+1 Eyelids & brow|Palpebral fibres blink gently; orbital fibres close the eye firmly. The forehead and brow muscles move the eyebrows in opposite directions.|149 thin eyelid fibres|147 outer ring around orbit|119 forehead sheet|127 short medial brow band
+1 Floor of mouth|The mylohyoids form a sling beneath the tongue. Suprahyoid muscles elevate the hyoid during swallowing.|75 broad muscular floor|73 narrow central strap|67 front belly under chin|71 back belly from skull|77 styloid to hyoid
+1 Infrahyoid straps|These muscles position the hyoid and larynx during swallowing and speech. The omohyoid reaches laterally to the scapula.|18 lateral two-bellied strap|20 superficial vertical strap|22 deep lower strap|24 short upper strap
+1 Pharyngeal wall|Sequential constriction moves a bolus down the pharynx while longitudinal muscles elevate and shorten the passage.|51 highest constrictor|47 middle fan|45 lowest constrictor|49 long slip from the styloid
+1 Voice control|Posterior cricoarytenoid opens the vocal folds. Its lateral counterpart closes them, and cricothyroid adjusts tension.|34 back of cricoid plate|30 side of cricoid|39 horizontal bridge between arytenoids|36 straight anterior fibres|32 angled anterior fibres
+1 Deep neck|The brachial plexus passes between anterior and middle scalene. The prevertebral muscles lie closer to the midline.|59 front scalene|61 middle scalene|63 back scalene|43 long band on vertebral bodies|41 band reaching skull base
+#0 Upper limb joints
+2 Sternoclavicular joint|This joint is the only direct bony connection between upper limb and trunk. A disc divides its cavity.|42 capsule around the medial clavicle|64 pad inside the capsule|18 anterior reinforcement|312 posterior reinforcement|90 tether down to the first rib
+2 Acromioclavicular support|The conoid and trapezoid parts of the coracoclavicular ligament suspend the scapula from the clavicle.|28 envelope around the lateral joint|3 bridge over the joint|84 medial conical band|388 lateral quadrilateral band
+2 Glenoid socket|The labrum deepens the shallow socket. The inferior ligament complex becomes especially important in abduction.|142 rim of the socket|362 upper band|225 central band|146 lowest hammock
+2 Shoulder roof & notches|The coracoacromial arch forms a roof over the cuff. A notch on the superior scapular border transmits the suprascapular nerve.|86 bridge between coracoid and acromion|88 coracoid to humerus|365 roof of the superior scapular notch|149 band at the spinoglenoid notch
+2 Elbow stability|The annular band holds the radial head during rotation. Collateral ligaments resist side-to-side angulation.|30 envelope around the elbow|5 ring around radial head|333 lateral reinforcement|400 medial reinforcement
+2 Forearm linkage|The interosseous membrane transfers force between radius and ulna while leaving room for forearm rotation.|161 broad central sheet|251 short oblique proximal cord|329 small proximal quadrate band|62 distal triangular disc
+2 Wrist restraints|The collateral ligaments stabilize the sides of the wrist. Interosseous ligaments coordinate movement in the proximal carpal row.|331 thumb-side band|398 little-finger-side band|350 scaphoid to lunate|213 lunate to triquetrum
+2 Digital joints|Capsules enclose successive joints from knuckle to fingertip. Collaterals guide the hinge motion of the interphalangeal joints.|52 around the knuckles|58 around the nearer finger hinges|50 around the farthest hinges|78 side bands beside the finger hinges
+#0 Spine & pelvic ring
+2 Spinal tension bands|The anterior longitudinal band checks extension. Posterior ligaments become taut as the column bends forward.|10 front of vertebral bodies|304 behind vertebral bodies|209 elastic sheets between laminae|171 between spinous processes|366 along spinous tips
+2 Cervical disc levels|Discs begin below C2. These four successive cushions separate the vertebral bodies while permitting small movements at each level.|172 immediately below the axis|173 second from above|174 between C4 and C5|175 lowest in the set
+2 Lumbar discs|The lowest lumbar disc lies on the inclined base of the sacrum, where it bears both compression and shear.|179 second lumbar space|180 one above L4|181 between L4 and L5|182 lumbosacral junction
+2 Sacroiliac stabilizers|The deep interosseous fibres bind sacrum to ilium. The iliolumbar ligament links the lumbar spine to the pelvic ring.|16 anterior joint fibres|167 deepest short fibres|310 posterior covering|144 lumbar to iliac bridge
+2 Pelvic outlets|The sacrospinous and sacrotuberous ligaments convert the sciatic notches into foramina. Compare their lateral attachments.|344 shorter band to ischial spine|346 longer band to sit bone|255 sheet across obturator opening|342 joint at the sacral tip
+2 Pubic symphysis|A fibrocartilaginous disc unites the pubic bodies. Reinforcing bands span its upper and lower borders.|168 central pad|363 upper bridge|147 lower arch|323 full midline joint
+#0 Hip, knee & ankle joints
+2 Acetabular socket|A fibrocartilage rim deepens the hip socket. The transverse band bridges the gap at its inferior edge.|1 cup rim|376 lower bridge across the notch|208 central tether to femoral head|34 outer envelope
+2 Hip spiral ligaments|Capsular fibres tighten as the hip extends, helping maintain upright stance with little muscular effort.|106 vertical arm from ilium|382 horizontal arm from ilium|325 anterior inferior band from pubis|198 posterior spiral from ischium
+@8
+1 Extensor mechanism|The quadriceps tendon transmits force to the patella and the patellar tendon continues to the tibia. Retinacula guide the patella.|489 above the kneecap|487 below the kneecap|503 outer expansion|505 inner expansion
+2 Knee restraints|The medial collateral complex resists valgus stress. The cordlike lateral ligament runs separately from the lateral meniscus.|360 long superficial medial band|100 short deep medial fibres|138 outer cord to fibula|253 oblique reinforcement behind knee
+2 Tibiofibular syndesmosis|The bones of the leg are linked by a membrane and distal bands. This arrangement maintains the ankle mortise under load.|163 sheet between shafts|24 front of distal joint|318 back of distal joint|384 deep transverse lower band
+2 Lateral ankle|The anterior talofibular ligament is commonly stretched by inversion in plantarflexion. The calcaneofibular band crosses two joints.|22 front of lateral malleolus to talus|70 descending to heel|316 back of lateral malleolus to talus|202 lateral bridge between talus and heel
+2 Medial ankle & arch|The deltoid ligament fans out from the medial malleolus. Below it the spring ligament supports the talar head.|374 anterior band to navicular|372 medial malleolus to heel|320 posterior band to talus|281 spring beneath talar head
+2 Foot arches|The long plantar band forms a tunnel for the fibularis longus tendon. Compare it with shorter ties across the midfoot.|211 longest superficial sole band|279 short heel to cuboid band|287 sole side of navicular to wedges|297 plantar bands at metatarsal bases
+#2 Heart & central vessels
+@13
+@14
+5 Inlet valve leaflets|Three leaflets guard the right atrioventricular opening and two guard the left. They close when ventricular pressure rises.|18 anterior right leaflet|15 right leaflet by the septum|2 inferior right leaflet|17 anterior mitral leaflet|10 posterior mitral leaflet
+5 Papillary muscles|These ventricular muscles pull on chordae during systole to prevent the inlet valves from prolapsing into the atria.|0 anterior right projection|4 inferior right projection|16 right projection from septum|3 inferior left projection
+3 Coronary circulation|The anterior interventricular artery runs toward the apex. The circumflex follows the left atrioventricular groove around the heart.|344 right coronary origin|29 front groove between ventricles|75 curves around the left side|352 branches penetrating the septum
+4 Cardiac venous drainage|The great and middle cardiac veins follow interventricular grooves and empty into the coronary sinus, which opens to the right atrium.|64 long vein from the anterior groove|138 posterior interventricular groove|88 inferior left ventricular surface|34 broad collecting channel
+3 Aortic branches|The first arch branch supplies the right arm and right head and neck. The descending aorta changes name at the diaphragm.|62 first trunk from the arch|348 toward the right arm|410 descending above diaphragm|6 descending below diaphragm
+#2 Arterial routes
+@15
+3 Shoulder supply|Arterial loops around the surgical neck and scapula provide alternate routes around the shoulder.|18 in front of humeral neck|297 behind humeral neck|366 main branch to the scapula|77 curves behind scapula
+3 Elbow collateral network|Branches descending from the arm meet recurrent vessels ascending from the forearm around the elbow.|94 deep artery following the radial nerve|339 descends toward lateral elbow|397 higher medial collateral|5 returns upward on the ulnar side
+3 Palmar arches|The superficial arch gives rise to common digital branches. These divide into proper vessels along adjacent sides of the fingers.|374 arch closer to fingers|102 arch closer to wrist|86 shared trunks before division|330 branches along finger margins
+3 Gut territories|The coeliac, superior mesenteric and inferior mesenteric trunks supply foregut, midgut and hindgut respectively.|78 short upper trunk|392 large midgut feeder|167 lower hindgut feeder|148 distal branch toward caecum
+3 Foregut branches|Follow the common hepatic artery past the gastroduodenal origin to the proper hepatic segment. The splenic artery runs to the left.|80 toward liver before division|144 descends behind proximal duodenum|328 ascends toward liver|360 tortuous leftward course
+3 Iliac bifurcation|The external branch continues toward the limb; the internal divides again to supply pelvic walls and organs.|82 segment before pelvic fork|131 continues to groin|183 enters pelvis|23 forward pelvic division|303 backward pelvic division
+3 Deep thigh supply|The deep femoral artery feeds thigh compartments. Circumflex branches wind around the upper femur to reach the neck and head.|135 main thigh trunk|100 deep thigh branch|195 outer circumflex loop|229 inner circumflex loop
+3 Popliteal branches|Genicular branches turn around the knee and join a periarticular network that maintains flow as the joint flexes.|287 trunk behind knee|387 upper outer branch|391 upper inner branch|162 lower outer branch|166 lower inner branch
+3 Leg to foot|The anterior tibial vessel continues over the ankle onto the dorsum. The posterior tibial vessel passes behind the medial malleolus.|39 front of leg|325 back of leg toward medial ankle|137 deep lateral leg|127 top of foot
+#2 Venous routes
+@16
+4 Central venous junction|The internal jugular and subclavian veins unite behind the medial clavicle. The resulting trunk carries blood toward the superior vena cava.|96 deep neck channel|177 under clavicle|172 short trunk near midline|53 superficial vein crossing neck
+4 Azygos system|The azygos arches over the right lung root. The two left channels cross the vertebral column to join it.|18 main right channel|67 lower left channel|0 upper left channel|171 lumbar continuation on right
+4 Liver inflow & outflow|The portal vein brings blood from the gut and spleen to the liver. Hepatic veins carry it onward to the vena cava.|68 main portal trunk|210 midgut tributary|188 leftward splenic tributary|69 outflow from liver
+4 Pelvic return|The internal and external iliac veins unite into a common iliac vein. The two common trunks form the inferior vena cava.|94 deep pelvic tributary|51 limb tributary at groin|33 short trunk after union|89 large ascending abdominal vein
+4 Superficial leg veins|The great saphenous joins the femoral vein in the groin. The small saphenous usually joins the popliteal vein behind the knee.|66 long medial surface vessel|187 short posterior calf vessel|59 deep thigh vein|156 vein behind knee
+4 Deep calf return|Paired veins accompany the tibial and fibular arteries. Muscular contraction helps propel blood proximally through valves.|11 anterior pair|165 deep posterior pair|61 lateral pair|63 tributaries around knee
+#2 Head & neck circulation
+3 Carotid fork|The internal carotid usually gives no branches in the neck. The external carotid supplies the face and scalp.|343 undivided neck trunk|181 deep branch entering skull|129 branch to face|133 curves across the jaw
+3 Facial branches|The facial artery crosses the mandible in front of masseter and winds toward the medial eye corner.|364 under chin|160 lower lip|385 upper lip|10 terminal branch beside nose
+3 Orbit supply|The ophthalmic artery supplies both the retina and the supporting tissues of the orbit. Ciliary branches reach the vascular coat.|261 main orbital trunk|74 central vessel entering optic nerve|191 lateral supply to tear gland|356 short branches behind globe
+3 Cerebral arterial circle|The anterior communicating vessel connects the anterior cerebral pair. Posterior communicating vessels link carotid and posterior circulations.|16 medial anterior course|19 short front bridge|299 side connector running back|295 posterior cerebral branch
+3 Vertebrobasilar route|The vertebral arteries unite to form the basilar artery. Three paired cerebellar arteries arise at different heights along this route.|424 ascends through neck|58 midline in front of pons|307 lowest posterior cerebellar branch|27 lower anterior cerebellar branch|379 upper cerebellar branch
+4 Dural sinus route|The superior sagittal and straight sinuses drain toward the confluence. Blood then flows laterally before turning down to the jugular bulb.|215 upper midline arc|189 straight deep midline channel|226 horizontal posterior channel|184 S-shaped descent
+4 Cavernous drainage|Ophthalmic veins communicate with the cavernous sinus. Petrosal sinuses carry blood away along the temporal bone.|212 upper orbital tributary|25 beside the pituitary|214 upper petrous border|85 lower petrous border
+#3 Brain & spinal cord
+@17
+@18
+6 Frontal gyri|Longitudinal sulci separate the superior and middle frontal gyri. Follow the ridges toward the motor region at the back of the frontal lobe.|233 highest frontal ridge|235 groove immediately beneath it|135 broad middle ridge|74 groove below the middle ridge
+6 Parietal orientation|The central sulcus separates frontal from parietal cortex. The intraparietal sulcus divides superior and inferior parietal regions.|31 groove between motor and sensory cortex|187 behind the primary sensory ridge|92 long groove running posteriorly|239 lobule above that groove
+6 Temporal surface|Two long sulci divide the outer temporal surface into three gyri. The uppermost ridge borders the lateral fissure.|245 upper ridge|247 upper groove|137 central ridge|84 lower groove|82 lower ridge
+6 Medial visual cortex|The calcarine sulcus separates cuneus above from lingual gyrus below. Primary visual cortex extends along its banks.|24 groove between visual banks|52 wedge above the groove|118 tongue-shaped ridge below|179 boundary with parietal cortex
+6 Basal nuclei|The caudate and putamen receive cortical input. Pallidal output helps regulate movement through thalamic circuits.|26 C-shaped nucleus|206 outer lentiform component|62 inner lentiform component|211 smaller rounded midbrain nucleus
+6 Limbic connections|The fornix carries hippocampal output toward the mammillary bodies. The amygdala lies farther forward in the temporal lobe.|59 white arch beneath the corpus callosum|123 small inferior hypothalamic prominence|5 anterior temporal almond|67 short bridge between hippocampal pathways
+6 Ventricular route|Fluid passes from a lateral ventricle through an interventricular foramen to the third ventricle, then through the midbrain to the fourth.|111 curved hemispheric cavity|259 narrow midline forebrain cavity|18 narrow channel through midbrain|60 cavity behind pons
+6 Midbrain reflexes|Superior colliculi participate in visual orienting and inferior colliculi relay sound. Their corresponding thalamic relays lie farther forward.|231 upper tectal mound|72 lower tectal mound|102 lateral visual relay|125 medial auditory relay
+6 Cerebellar landmarks|The vermis runs along the midline. The flocculus and nodulus work with vestibular inputs to stabilize gaze and posture.|56 small lateral vestibular lobule|140 median vestibular lobule|261 rounded inferior tonsil|229 upper white matter bridge
+6 Cord pathways|Dorsal columns carry vibration and discriminative touch. The lateral spinothalamic pathway carries pain and temperature, while the corticospinal tract descends.|63 medial dorsal column|50 lateral dorsal column|109 anterolateral sensory tract|99 descending lateral motor tract
+#4 Peripheral nerve routes
+@20
+@21
+15 Roots & ganglia|Sensory neuron cell bodies sit in the dorsal root ganglion. Motor fibres leave in the ventral root. Lower roots descend together below the cord.|192 sensory root|212 swelling on sensory root|25 motor root|30 descending bundle at lumbar end
+15 Brachial plexus trunks|The upper trunk normally combines C5 and C6, the middle continues C7 and the lower joins C8 and T1.|206 incoming neck roots|230 upper convergence|130 central continuation|88 lowest convergence
+15 Posterior cord|All three posterior divisions unite into one cord behind the axillary artery. Its branches supply much of the extensor musculature.|184 upper posterior division|182 middle posterior division|178 lower posterior division|176 merged trunk behind artery
+15 Scapular innervation|Serratus anterior depends on the long thoracic nerve. The dorsal scapular nerve reaches the rhomboids; the suprascapular nerve crosses the upper scapular border.|106 descends along the rib cage|60 follows the medial scapular border|232 traverses the superior notch|242 descends to latissimus
+15 Forearm branches|The deep radial branch enters supinator and continues as the posterior interosseous nerve. The superficial radial branch is primarily sensory.|44 dives into supinator|188 deep posterior continuation|218 superficial thumb-side route|21 deep anterior route from median nerve
+15 Palmar sensation|Common digital nerves divide into proper digital branches near the web spaces. Compare the larger median territory with the smaller ulnar one.|36 shared digital trunks on thumb side|194 thumb-side branches after division|38 shared trunks on little-finger side|196 little-finger side after division
+15 Lumbar plexus|These nerves emerge around psoas major. The lateral femoral cutaneous supplies skin; the obturator continues to the thigh adductors.|80 upper abdominal wall branch|78 lower branch toward groin|72 descends on psoas|98 runs toward outer thigh|152 passes through obturator canal
+15 Cutaneous leg supply|Saphenous fibres from the femoral nerve reach the medial leg. The sural nerve instead runs toward the lateral foot.|208 long medial leg route|90 short branch below patella|122 branch descending between calf heads|236 lower posterolateral route
+15 Foot territories|Deep fibular sensation is concentrated in the first dorsal web space. The superficial fibular covers much of the dorsum; plantar nerves supply the sole.|48 deep anterior leg route|222 superficial outer leg route|120 inner sole branch|102 outer sole branch
+15 Autonomic pathways|The sympathetic chain runs beside the vertebral column. The vagus carries parasympathetic fibres into the thorax and abdomen.|240 vertical paravertebral chain|68 swellings along chain|238 communicating sympathetic fibres|252 long cranial nerve into trunk
+#3 Cranial nerves & senses
+@19
+15 Visual pathway|Nasal retinal fibres cross at the chiasm. Each optic tract then carries information about the opposite half of visual space.|162 right side before crossing|161 left side before crossing|160 midline crossing|164 right side after crossing
+15 Eye movement nerves|The abducens supplies lateral rectus and the trochlear supplies superior oblique. Oculomotor supplies the other four extraocular muscles.|154 large branch from ventral midbrain|248 fine nerve winding from dorsal midbrain|3 long course toward lateral rectus|6:3 parasympathetic midbrain nucleus
+1 Rectus muscles|The four recti run forward from the orbital apex. Horizontal recti turn the eye inward or outward; vertical recti also rotate it.|95 upper straight muscle|83 lower straight muscle|91 nasal straight muscle|87 temporal straight muscle
+12 Tear drainage|Tears enter the small canaliculi near the inner corner of the eye, reach the lacrimal sac and drain into the inferior nasal meatus.|1 small widened entry|19 narrow channel toward the sac|23 reservoir at medial orbital wall|25 long descending nasal channel
+15 Face & jaw sensation|The trigeminal nerve carries facial sensation in three divisions. Motor fibres accompany the mandibular division to muscles of mastication.|246 common cranial trunk|158 division toward forehead|108 division toward upper jaw|82 lower dental branch
+15 Tongue & swallowing|The tongue separates general sensation, taste and motor supply. The glossopharyngeal nerve carries both taste and sensation from the posterior third.|104 anterior general sensation|32 taste fibres joining the lingual nerve|74 posterior third sensory nerve|76 principal tongue motor nerve
+#5 Breathing & lung segments
+@22
+7 Nasal inlet|The septum separates the passages. Flexible alar cartilage supports the nostril while the mucosa conditions inspired air.|57 central cartilage plate|58 upper right sidewall extension|60 curved right nostril support|24 lining of the nasal cavity
+7 Pulmonary lobes|The right horizontal fissure creates a middle lobe. The left has only two lobes and leaves room for the heart.|34 upper right|23 between the right fissures|10 lower right|33 upper left|9 lower left
+7 Right bronchial tree|After giving off the upper lobar branch, the right main airway continues as the intermediate bronchus before dividing again.|31 first lobar branch|11 short central continuation|22 branch to middle lobe|29 branch to lower lobe
+7 Right lower lobe|The superior segment lies above the basal group. Compare the remaining segments by their positions against the mediastinum, ribs and spine.|56 upper portion of lower lobe|49 base nearest mediastinum|39 front of base|46 outer base|52 back of base
+7 Left upper lobe|The left apical and posterior territories often share a bronchus. The lingula corresponds to the middle lobe on the opposite side.|43 combined upper and posterior territory|40 anterior territory|54 upper tongue-shaped segment|44 lower tongue-shaped segment
+7 Left basal bronchi|Each branch ventilates a bronchopulmonary segment. Anterior and medial basal branches commonly share a stem on the left.|19 basal branch toward mediastinum|1 basal branch toward chest front|13 basal branch toward lateral ribs|26 basal branch toward spine
+#6 Digestion & accessory organs
+@23
+@24
+8 Major salivary glands|The parotid duct crosses the cheek. The submandibular duct opens near the tongue frenulum; the sublingual gland sits above the mylohyoid.|31 gland in front of ear|29 tube crossing cheek|43 gland below the jaw|39 gland beneath tongue
+8 Swallowing passage|The soft palate elevates during swallowing to close off the nasopharynx while the tongue pushes the bolus back.|44 mobile oral floor mass|36 flexible roof behind hard palate|22 chamber behind nose|25 chamber behind mouth
+8 Ileocecal junction|The terminal ileum enters the caecum. The narrow appendix hangs from the caecum on its own mesenteric fold.|51 final small bowel loops|48 blind pouch below entry|47 wormlike appendage|19 fold supporting the appendage
+8 Peritoneal folds|The greater omentum hangs over bowel loops. The lesser omentum links stomach and duodenum to the liver; mesocolon anchors colon.|12 large apron|17 short upper fold|21 colonic suspension sheet|18 solid organ above the lesser fold
+8 Bile & pancreatic juice|The gallbladder stores bile. The main pancreatic duct commonly joins the bile duct before entering the duodenum; an accessory duct can open separately.|10 pear-shaped reservoir|6 descending biliary channel|27 long pancreatic channel|2 shorter pancreatic branch
+8 Anal continence|Rectal expansion signals filling. The external sphincter provides voluntary control and pelvic floor fibres support the anorectal angle.|49 pelvic reservoir|50 narrow final passage|1:459 voluntary ring|11:100 nodes alongside rectum
+#7 Urinary & reproductive systems
+@25
+@26
+3 Renal vessels|The right renal artery passes behind the inferior vena cava. The longer left renal vein crosses in front of the aorta.|347 artery on subject’s right|214 artery on subject’s left|4:176 short right venous return|4:116 long left venous crossing
+13 Seminal outflow|On each side the duct of the seminal gland joins the ductus deferens. The resulting short channel passes through the prostate.|11 right lobulated gland|10 left lobulated gland|5 right descending channel|4 left descending channel
+13 Urethral support|The spongy tissue around the urethra expands distally into the glans. Paired cavernous bodies lie dorsally and receive deep arterial branches.|1 ventral body surrounding urethra|0 dorsal erectile bodies|8 expanded distal end|3:92 deep arterial supply
+#8 Hormones & lymphatic drainage
+@27
+@28
+10 Pituitary fossa|The two pituitary lobes lie between venous channels connecting the cavernous sinuses. The anterior lobe makes hormones; the posterior releases hypothalamic hormones.|0 larger glandular anterior lobe|3 neural posterior lobe|4:7 venous bridge in front|4:163 venous bridge behind
+10 Parathyroid positions|Usually four small glands lie behind the thyroid. Parathyroid hormone raises circulating calcium; inferior glands vary more in position.|6 upper right|2 lower right|5 upper left|1 lower left
+11 Axillary drainage|The anterior, posterior and lateral axillary groups drain toward central nodes and then toward the apex near the clavicle.|16 chest wall side|106 scapular side|69 arm side|20 highest group
+11 Cervical drainage|Superficial head drainage reaches deep nodes along the internal jugular vein. A prominent jugulodigastric node receives tonsillar drainage.|96 back of scalp|84 behind the ear|132 below the jaw|64 near the jaw angle deep to digastric
+11 Thoracic lymph|Lymph from lung tissue travels toward the hilar and tracheobronchial groups, then up beside the trachea.|62 within lung|47 below tracheal fork|147 above main bronchi|104 beside thoracic trachea
+11 Abdominal lymph|Gut lymph follows supplying arteries back toward their roots. Compare the central foregut and midgut groups with peripheral nodes near the bowel.|30 around foregut trunk|29 central midgut group|65 alongside small bowel|36 ileocaecal route
+11 Lower limb drainage|Superficial vessels generally follow the saphenous veins. Some reach popliteal nodes first; deep inguinal nodes pass lymph toward the pelvis.|141 superficial behind knee|35 deep behind knee|46 lower superficial groin group|11 highest deep groin node

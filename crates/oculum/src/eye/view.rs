@@ -1,4 +1,4 @@
-//! Atlas tab: flat anatomy browser, full-bleed 3D stage with floating viewport controls, and a
+//! Atlas tab: flat anatomy browser, fitted 3D stage with viewport controls, and a
 //! collapsible inspector showing the selected structure and active pathophysiology.
 
 use oculum_core::{STRUCTURES, SYSTEMS, SystemId, structure};
@@ -115,7 +115,7 @@ fn search_box(s: &AppState) -> El {
     text_input(&s.search, crate::theme::style(10.6, 450.0))
         .key("anatomy-search")
         .label("Search structures")
-        .placeholder("Search structures, tags, clinical…", DIM)
+        .placeholder("Search anatomy…", DIM)
         .single_line()
         .w_full()
         .h(28.0)
@@ -191,7 +191,7 @@ fn structures_list(s: &AppState) -> El {
                 .key(format!("st-{}", st.id))
                 .w_full()
                 .min_w(0.0)
-                .h(23.0)
+                .min_h(32.0)
                 .gap(1.0)
                 .center_y()
                 .radius(2.0)
@@ -201,7 +201,8 @@ fn structures_list(s: &AppState) -> El {
                         .key("vis")
                         .role("button")
                         .focusable(true)
-                        .size(20.0, 20.0)
+                        .label(format!("Toggle visibility: {}", st.name))
+                        .size(28.0, 30.0)
                         .center()
                         .radius(2.0)
                         .hover_fill(CARD_HI)
@@ -220,7 +221,7 @@ fn structures_list(s: &AppState) -> El {
                         .focusable(true)
                         .grow(1.0)
                         .min_w(0.0)
-                        .h(23.0)
+                        .min_h(30.0)
                         .pl(2.0)
                         .pr(3.0)
                         .center_y()
@@ -237,9 +238,8 @@ fn structures_list(s: &AppState) -> El {
                             txt(st.name, 9.8, if selected { 650.0 } else { 500.0 }, name_color)
                                 .grow(1.0)
                                 .min_w(0.0)
-                                .single_line(),
+                                .wrap(),
                         )
-                        .child(txt(st.system.short(), 7.6, 500.0, DIM))
                         .on_hover_change(move |s: &mut AppState, inside, _| {
                             s.hovered = inside.then_some(id);
                         })
@@ -248,7 +248,7 @@ fn structures_list(s: &AppState) -> El {
                             s.system_visible[st.system as usize] = true;
                             s.hidden.retain(|key| *key != id);
                             s.select_structure(Some(id));
-                            s.set_camera(focus_preset_for(id));
+                            focus_structure(s, id);
                         }),
                 ),
         );
@@ -267,7 +267,12 @@ fn focus_modes(s: &AppState) -> El {
     let blood = s.system_visible == blood_vis && s.camera == CameraPreset::Cutaway;
     let nerves = s.system_visible == nerves_vis && s.camera == CameraPreset::Pathway;
     let mk = |label: &'static str, active: bool, f: fn(&mut AppState)| -> El {
-        button(label, active, f).w_full()
+        button(label, active, move |s| {
+            s.phone_sheet = 0;
+            s.auto_rotate = false;
+            s.set_slicer_3d(false);
+            f(s);
+        }).w_full().h(30.0)
     };
     col()
         .w_full()
@@ -329,10 +334,15 @@ fn guided_list(s: &AppState) -> El {
             sc.tier.label(),
             evidence_color(sc.tier),
             s.scenario_id == id,
-            move |s: &mut AppState| s.set_scenario(id),
+            move |s: &mut AppState| {
+                s.show_adjust = false;
+                s.auto_rotate = false;
+                s.set_slicer_3d(false);
+                s.set_scenario(id);
+            },
         ));
     }
-    col().w_full().gap(4.0).child(block_title("WHAT GOES WRONG? · CLICK TO WATCH IT HAPPEN")).child(list)
+    col().w_full().gap(4.0).child(block_title("CHOOSE A SCENARIO")).child(list)
 }
 
 thread_local! {
@@ -363,12 +373,12 @@ fn guided_caption(s: &AppState) -> String {
 /// anatomy sliders.
 fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
     let sc = *s.scenario();
-    let inner = (center_w - 16.0 - 2.0).max(160.0);
+    let inner = center_w - 18.0;
     let caption = guided_caption(s);
     let at_end = s.scenario_t >= sc.time.max - 1e-6;
     let playable = sc.time.play_speed > 0.0;
     let play = stage_btn(
-        if s.scenario_playing { "❚❚ Pause" } else if at_end && playable { "↺ Replay" } else { "▶ Play" },
+        if s.scenario_playing { "Pause" } else if at_end { "Replay" } else { "Play" },
         s.scenario_playing,
         |s: &mut AppState| {
             let sc = *s.scenario();
@@ -377,8 +387,16 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
             }
             s.toggle_play();
         },
-    );
-    let adjust = stage_btn("Adjust", s.show_adjust, |s: &mut AppState| s.show_adjust = !s.show_adjust);
+    ).h(30.0).w(54.0);
+    let adjust = stage_btn("Adjust", false, |s| s.show_adjust = true).h(30.0).w(56.0);
+    let mut heading = row().w_full().gap(5.0).center_y()
+        .child(txt(sc.short_title, 10.5, 650.0, TEXT).grow(1.0).min_w(0.0).wrap());
+    if center_w >= 480.0 {
+        heading = heading.child(txt(sc.tier.label(), 9.0, 600.0, evidence_color(sc.tier)));
+    }
+    if playable {
+        heading = heading.child(play);
+    }
     let mut c = col()
         .w(center_w)
         .gap(4.0)
@@ -386,18 +404,9 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
         .radius(3.0)
         .fill(glass())
         .border(1.0, glass_border())
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(txt(sc.title, 10.0, 650.0, TEXT).grow(1.).min_w(0.).wrap())
-                .child(txt(sc.tier.label(), 8.6, 600.0, evidence_color(sc.tier)))
-                .child(if center_w >= 480. { txt(s.time_label(), 8.8, 600.0, MUTED) } else { el() })
-                .child(if playable { play } else { el() })
-                .child(adjust),
-        )
-        .child(txt(if caption.is_empty() { sc.summary.to_string() } else { caption }, 10.0, 600.0, ACCENT_INK).w_full().wrap());
+        .child(heading.child(adjust))
+        .child(scrollable("eye-caption".into(),col().w_full().h(if center_w<480.{52.}else{36.}).scroll(ScrollSpec { stick_bottom: false })
+            .child(txt(if caption.is_empty() { sc.summary.to_string() } else { caption }, 10.0, 550.0, ACCENT_INK).w_full().pr(10.).wrap())));
     if playable {
         let (lo, hi) = (sc.time.min as f32, sc.time.max as f32);
         c = c.child(slider(
@@ -409,7 +418,10 @@ fn eye_progression_bar(s: &AppState, center_w: f32) -> El {
             s.time_label(),
             inner,
             |s| s.scenario_t as f32,
-            |s, v| s.set_scenario_t(f64::from(v)),
+            |s, v| {
+                s.scenario_playing = false;
+                s.set_scenario_t(f64::from(v));
+            },
         ));
     }
     c
@@ -450,6 +462,8 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
                     .child(section_title(st.name).w_full().wrap())
                     .child(para(st.description, 10.5, PANEL_TEXT))
                     .child(button("Continue", true, move |s| s.quiz_step(i+1)));
+            } else if m.w < 860.0 {
+                content = content.child(button("Show model", true, |s| s.phone_sheet = 0).h(34.0));
             }
         } else {
             content = content.child(section_title("Quiz complete")).child(button("Try again", true, |s| s.quiz_step(0)));
@@ -468,7 +482,11 @@ fn atlas_left(s: &AppState, m: &Metrics) -> El {
         .child(search_box(s))
         .child(eye_system(s,m))
         .child(row().gap(5.0).flex_wrap()
-            .child(button("Dissect", s.dissect, |s| { s.dissect = !s.dissect; s.isolate = false; }))
+            .child(button("Dissect", s.dissect, |s| {
+                s.dissect = !s.dissect;
+                s.isolate = false;
+                s.phone_sheet = 0;
+            }))
             .child(button("Quiz", false, |s| s.quiz_step(0)))
             .child(button(if s.sound { "Sound on" } else { "Muted" }, s.sound, |s| {
                 s.sound = !s.sound;
@@ -567,6 +585,13 @@ fn anatomy_fact_row(k: &'static str, v: &'static str) -> El {
         .child(txt(v, 9.4, 600.0, PANEL_TEXT))
 }
 
+fn focus_structure(s: &mut AppState, id: &str) {
+    s.auto_rotate = false;
+    s.set_slicer_3d(false);
+    s.set_camera(focus_preset_for(id));
+    s.phone_sheet = 0;
+}
+
 fn structure_card(s: &AppState) -> El {
     let Some(id) = s.selected else {
         return col()
@@ -628,7 +653,7 @@ fn structure_card(s: &AppState) -> El {
                 s.isolate = false;
                 s.toggle_structure_visibility(id);
             }))
-            .child(button("Focus", false, move |s| s.set_camera(focus_preset_for(id)))))
+            .child(button("Focus", false, move |s| focus_structure(s, id))))
         .child(txt(st.dimensions, 9.8, 600.0, ACCENT_INK).w_full().wrap())
         .child(lead(st.description))
         .child(
@@ -850,7 +875,11 @@ pub(crate) fn dim_switch(s: &AppState) -> El {
             .press_fill(INSET)
             .radius(16.0)
             .child(txt(label, 11.0, 650.0, if active { BG } else { PANEL_TEXT }))
-            .on_press(move |s: &mut AppState| s.set_dimension_2d(to_2d))
+            .on_press(move |s: &mut AppState| {
+                s.phone_sheet = 0;
+                if to_2d { s.auto_rotate = false; }
+                s.set_dimension_2d(to_2d);
+            })
     };
     row()
         .padding(4.0).radius(22.0).fill(glass())
@@ -859,87 +888,71 @@ pub(crate) fn dim_switch(s: &AppState) -> El {
         .child(seg("2D", two_d, true))
 }
 
-fn camera_bar(s: &AppState, center_w: f32) -> El {
-    let two_rows = center_w < 424.0;
-    let btn = |preset: CameraPreset, active: bool| -> El {
-        stage_btn(preset.label(), active, move |s: &mut AppState| s.set_camera(preset))
-    };
-    if two_rows {
-        let mut r1 = row().gap(3.0).center_y();
-        let mut r2 = row().gap(3.0).center_y();
-        for (i, preset) in CameraPreset::ALL.into_iter().enumerate() {
-            let b = btn(preset, s.camera == preset);
-            if i < 4 {
-                r1 = r1.child(b);
-            } else {
-                r2 = r2.child(b);
-            }
+const CAMERA_ROW: f32 = 31.0;
+
+fn camera_columns(width: f32) -> usize {
+    if width < 604.0 { 4 } else { 8 }
+}
+
+fn camera_bar(s: &AppState, width: f32) -> El {
+    let cols = camera_columns(width);
+    let cell = (width.min(740.0) + 3.0) / cols as f32 - 3.0;
+    let mut grid = col().gap(3.0);
+    for presets in CameraPreset::ALL.chunks(cols) {
+        let mut line = row().gap(3.0);
+        for &preset in presets {
+            line = line.child(stage_btn(preset.label(), s.camera == preset, move |s| {
+                s.set_slicer_3d(false);
+                s.auto_rotate = false;
+                s.set_camera(preset);
+            }).w(cell).px(2.0).h(CAMERA_ROW - 3.0));
         }
-        flat_bar(col().gap(3.0).child(r1).child(r2))
-    } else {
-        let mut r = row().gap(3.0).center_y();
-        for preset in CameraPreset::ALL {
-            r = r.child(btn(preset, s.camera == preset));
-        }
-        flat_bar(r)
+        grid = grid.child(line);
     }
+    grid
 }
 
 fn view_bar(s: &AppState, center_w: f32) -> El {
-    if center_w<450. {
-        return flat_bar(row().gap(3.)
-            .child(stage_btn("Labels",s.labels,AppState::toggle_labels))
-            .child(stage_btn("Rotate",s.auto_rotate,|s|s.auto_rotate=!s.auto_rotate))
-            .child(stage_btn("Slicer",s.slicer_3d,|s|s.set_slicer_3d(!s.slicer_3d)))
-            .child(stage_btn("−",false,|s|s.zoom_by(0.85)))
-            .child(stage_btn("+",false,|s|s.zoom_by(1.18)))
-            .child(stage_btn("Fit",false,AppState::reset_zoom))
-            .child(stage_btn("Pan",s.pan_mode,|s|s.pan_mode=!s.pan_mode)));
+    let fundus = s.camera == CameraPreset::Fundus;
+    let mut r = row().gap(4.0).center_y()
+        .child(stage_btn("Labels", s.labels, AppState::toggle_labels).h(30.0));
+    if !fundus && s.camera != CameraPreset::Section {
+        r = r.child(stage_btn("Rotate", s.auto_rotate, |s| s.auto_rotate = !s.auto_rotate).h(30.0))
+            .child(stage_btn("Slicer", s.slicer_3d, |s| {
+                s.auto_rotate = false;
+                s.set_slicer_3d(!s.slicer_3d);
+            }).h(30.0));
     }
-    let show_quality = center_w >= 600.0;
-    let mut r = row().gap(3.0).center_y();
-    r = r
-        .child(stage_btn("Labels", s.labels, |s: &mut AppState| { s.toggle_labels(); }))
-        .child(stage_btn("Auto-rotate", s.auto_rotate, |s: &mut AppState| {
-            s.auto_rotate = !s.auto_rotate;
-        }))
-        .child(stage_btn("Isolate", s.isolate, |s: &mut AppState| {
+    if center_w >= 420.0 && s.selected.is_some() {
+        r = r.child(stage_btn("Isolate", s.isolate, |s| {
+            s.dissect = false;
             s.isolate = !s.isolate;
-        }))
-        .child(if !s.left_open { style_switch(s).w(190.0) } else { el() })
-        .child(stage_btn("Slicer", s.slicer_3d, |s: &mut AppState| {
-            let on = !s.slicer_3d;
-            s.set_slicer_3d(on);
-        }))
-        .child(el().size(1.0, 13.0).fill(BORDER))
-        .child(stage_btn("−", false, |s: &mut AppState| s.zoom_by(1.0 / 1.18)))
-        .child(
-            txt(format!("{:.0}%", s.zoom * 100.0), 8.8, 650.0, PANEL_TEXT)
-                .w(34.0)
-                .align(rune::Align::Center),
-        )
-        .child(stage_btn("+", false, |s: &mut AppState| s.zoom_by(1.18)))
-        .child(stage_btn("Fit", false, |s: &mut AppState| s.reset_zoom()))
-        .child(stage_btn("Pan", s.pan_mode, |s: &mut AppState| s.pan_mode = !s.pan_mode));
-    if show_quality {
-        r = r
-            .child(el().size(1.0, 13.0).fill(BORDER))
-            .child(txt(
-                format!(
-                    "{} · {}",
-                    match s.quality {
-                        crate::state::Quality::Performance => "Performance",
-                        crate::state::Quality::Balanced => "Balanced",
-                        crate::state::Quality::Cinematic => "Cinematic",
-                    },
-                    if s.ray_tracing { "ray-traced" } else { "realtime" }
-                ),
-                8.4,
-                600.0,
-                if s.ray_tracing { GOLD } else { MUTED },
-            ));
+        }).h(30.0));
     }
-    flat_bar(r)
+    if !fundus {
+        r = r.child(stage_btn("Pan", s.pan_mode, |s| s.pan_mode = !s.pan_mode).h(30.0));
+    }
+    r = r.child(stage_btn("−", false, |s| s.zoom_by(1.0 / 1.18)).label("Zoom out").size(32.0, 30.0));
+    if center_w >= 360.0 {
+        r = r.child(txt(format!("{:.0}%", s.zoom * 100.0), 9.0, 650.0, PANEL_TEXT)
+            .w(38.0).align(rune::Align::Center));
+    }
+    r = r.child(stage_btn("+", false, |s| s.zoom_by(1.18)).label("Zoom in").size(32.0, 30.0))
+        .child(stage_btn("Fit", false, |s| {
+            s.reset_zoom();
+            if s.camera == CameraPreset::Fundus {
+                s.orbit_yaw = 0.0;
+                s.orbit_pitch = 0.0;
+            }
+        }).size(34.0, 30.0));
+    if center_w >= 620.0 {
+        r = r.child(txt(format!("{} · {}", s.quality.label(),
+            if s.ray_tracing { "ray-traced" } else { "realtime" }), 9.0, 600.0, MUTED).pl(8.0));
+    }
+    if !s.left_open && center_w >= 860.0 {
+        r = r.child(style_switch(s).w(220.0));
+    }
+    r
 }
 
 /// Vertical slice scroll bar on the right edge of the 2D image (MRI viewer style): top = maximum
@@ -979,18 +992,18 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
         .a11y_value(s.slice_plane.describe(s.slice_offset))
         .focusable(true)
         .absolute(x, y)
-        .w(20.0)
+        .w(28.0)
         .h(h)
         .radius(3.0)
         .fill(glass())
         .border(1.0, glass_border())
-        .child(txt(top, 6.8, 700.0, MUTED).absolute(0.0, 2.0).w(20.0).align(rune::Align::Center))
-        .child(txt(bottom, 6.8, 700.0, MUTED).absolute(0.0, h - 11.0).w(20.0).align(rune::Align::Center))
-        .child(canvas(ticks).absolute(0.0, 0.0).size(20.0, h))
-        .child(el().absolute(9.0, 12.0).w(2.0).h(track_h).radius(1.0).fill(Color::srgb(0xc9d3dd)))
+        .child(txt(top, 6.8, 700.0, MUTED).absolute(0.0, 2.0).w(26.0).align(rune::Align::Center))
+        .child(txt(bottom, 6.8, 700.0, MUTED).absolute(0.0, h - 11.0).w(26.0).align(rune::Align::Center))
+        .child(canvas(ticks).absolute(3.0, 0.0).size(20.0, h))
+        .child(el().absolute(13.0, 12.0).w(2.0).h(track_h).radius(1.0).fill(Color::srgb(0xc9d3dd)))
         .child(
             el()
-                .absolute(3.0, knob_y)
+                .absolute(7.0, knob_y)
                 .w(14.0)
                 .h(knob_h)
                 .radius(3.0)
@@ -1001,11 +1014,21 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
             let v = s.slice_offset + steps as f32 * 0.01;
             s.set_slice_offset(v);
         })
+        .on_set_value(|s: &mut AppState, value, _| s.set_slice_offset(value as f32))
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
-            if matches!(d.phase, Phase::Down | Phase::Move) {
-                set_from_y(s, d.y, d.h);
-                tx.instant();
+            match d.phase {
+                Phase::Down => {
+                    d.data = s.slice_offset;
+                    if !d.press_mods().shift { set_from_y(s, d.y, d.h); }
+                }
+                Phase::Move if d.press_mods().shift => s.set_slice_offset(d.data - d.dy * 0.01),
+                Phase::Move => set_from_y(s, d.y, d.h),
+                Phase::Up if d.cancelled() => s.set_slice_offset(d.data),
+                Phase::Up => {}
             }
+            s.mark_slider();
+            tx.instant();
+            tx.wake_after(REFINE_DELAY);
         })
         .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             let raw = if ev.dy.abs() > 0.01 { ev.dy } else { ev.dx };
@@ -1015,7 +1038,9 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
             }
             let v = s.slice_offset + steps * 0.05;
             s.set_slice_offset(v);
+            s.mark_slider();
             tx.instant();
+            tx.wake_after(REFINE_DELAY);
             true
         })
 }
@@ -1090,21 +1115,19 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
     let loc_w = 132.0;
     let loc_h = 62.0;
     let inner = (center_w - 18.0 - if center_w<520.{0.}else{loc_w+12.}).max(120.0);
-    let mut planes = row().w(inner).flex_wrap().gap(3.0).center_y();
+    let mut planes = row().w(inner).gap(3.0).center_y();
     for p in SlicePlane::ALL {
-        planes = planes.child(stage_btn(p.label(), s.slice_plane == p, move |s: &mut AppState| s.set_slice_plane(p)));
+        planes = planes.child(stage_btn(p.label(), s.slice_plane == p, move |s| s.set_slice_plane(p)).h(28.0));
     }
     planes = planes.child(stage_btn("Reset", false, |s: &mut AppState| {
-        let p = s.slice_plane;
-        s.set_slice_plane(p);
-    }));
+        s.reset_zoom();
+        s.set_slice_plane(s.slice_plane);
+    }).h(28.0));
     if s.camera != CameraPreset::Section {
-        planes = planes
-            .child(stage_btn("Flip side", s.slicer_flip, |s: &mut AppState| {
+        planes = planes.child(stage_btn("Flip", s.slicer_flip, |s: &mut AppState| {
                 s.slicer_flip = !s.slicer_flip;
                 s.aim_at_slicer();
-            }))
-            .child(stage_btn("Slicer off", false, |s: &mut AppState| s.set_slicer_3d(false)));
+            }).h(28.0).label("Flip cut side"));
     }
     let (lo, hi) = s.slice_plane.range();
     let pos = stepped_slider(
@@ -1112,9 +1135,9 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
         |s| s.slice_offset, |s, v| s.set_slice_offset(v),
     );
     let orient = match s.slice_plane {
-        SlicePlane::Axial => "Viewed from above · anterior ← → posterior · temporal ↑",
-        SlicePlane::Sagittal => "Viewed from the temporal side · anterior ← → posterior · superior ↑",
-        SlicePlane::Coronal => "Viewed from the front · temporal ← → nasal · superior ↑",
+        SlicePlane::Axial => "Anterior ← → posterior · temporal ↑",
+        SlicePlane::Sagittal => "Anterior ← → posterior · superior ↑",
+        SlicePlane::Coronal => "Temporal ← → nasal · superior ↑",
     };
     let left = col()
         .w(inner)
@@ -1124,9 +1147,9 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
         .child(
             txt(
                 if s.camera == CameraPreset::Section {
-                    format!("{} · drag up/down on the image or use the scroll bar", orient)
+                    orient
                 } else {
-                    "3D slicer · same plane as the 2D view · scroll bar on the right moves the cut · drag to orbit".to_string()
+                    "Drag the right slider to move the cut"
                 },
                 8.4,
                 500.0,
@@ -1166,7 +1189,7 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
         .gap(2.0)
         .child(txt(loc_caption, 7.8, 650.0, MUTED))
         .child(canvas(shape).key("slice-localizer").size(loc_w, loc_h).border(1.0, BORDER).radius(3.0));
-    row()
+    let bar = row()
         .w(center_w)
         .gap(12.0)
         .padding(8.0)
@@ -1174,16 +1197,15 @@ fn section_bar(s: &AppState, center_w: f32) -> El {
         .fill(glass())
         .border(1.0, glass_border())
         .items_start()
-        .child(left)
-        .child(if center_w>=520.{localizer}else{el()})
+        .child(left);
+    if center_w >= 520.0 { bar.child(localizer) } else { bar }
 }
 
 fn sliders_bar(s: &AppState, center_w: f32) -> El {
-    let cols = if center_w >= 640.0 { 5 } else { 3 };
-    let rows = if cols == 5 { 1 } else { 2 };
-    let inner = center_w - 16.0 - 2.0;
-    let sw = slider_width(inner, cols);
-    let mut content = col().w_full().gap(if rows == 1 { 2.0 } else { 6.0 });
+    let cols = slider_columns(center_w);
+    let sw = slider_width(center_w - 18.0, cols);
+    let mut content = col().w(center_w).gap(5.0).padding(8.0)
+        .radius(10.0).fill(glass()).border(1.0, glass_border());
     let cut = slider(
         "sl-cut", "Cutaway", s.cutaway, 0.0, 1.0, format!("{:.0}%", s.cutaway * 100.0), sw,
         |s| s.cutaway, |s, v| s.set_cutaway(v),
@@ -1204,50 +1226,32 @@ fn sliders_bar(s: &AppState, center_w: f32) -> El {
         "sl-flow", "Blood flow pulse", s.flow, 0.0, 1.0, format!("{:.0}%", s.flow * 100.0), sw,
         |s| s.flow, |s, v| s.set_flow(v),
     );
-    if rows == 1 {
-        content = content.child(
-            row().w_full().gap(12.0).items_start().child(cut).child(exp).child(light).child(acc).child(flow),
-        );
-    } else {
-        let pupil = col()
-            .w(sw)
-            .gap(2.0)
-            .child(
-                row()
-                    .w(sw)
-                    .justify_between()
-                    .center_y()
-                    .child(txt("Pupil diameter", 9.4, 500.0, MUTED))
-                    .child(txt(format!("{:.1} mm", 2.0 * pupil_radius_for_light(s.light)), 9.4, 650.0, TEXT)),
-            )
-            .child(
-                row()
-                    .w(sw)
-                    .h(18.0)
-                    .gap(5.0)
-                    .center_y()
-                    .child(el().size(5.0, 5.0).radius(1.0).fill(ACCENT))
-                    .child(txt("Scroll to zoom · drag to orbit", 8.2, 500.0, MUTED).single_line()),
-            );
-        content = content
-            .child(row().w_full().gap(12.0).items_start().child(cut).child(exp).child(light))
-            .child(row().w_full().gap(12.0).items_start().child(acc).child(flow).child(pupil));
+    let done = row().w(sw).center_y().justify_between()
+        .child(txt(format!("Pupil\n{:.1} mm", 2.0 * pupil_radius_for_light(s.light)), 9.4, 600.0, MUTED))
+        .child(stage_btn("Done", true, |s| s.show_adjust = false).h(30.0).w(54.0));
+    let mut controls = [cut, exp, light, acc, flow, done].into_iter();
+    for _ in 0..6 / cols {
+        let mut line = row().w_full().gap(12.0).justify_center().center_y();
+        for control in controls.by_ref().take(cols) {
+            line = line.child(control);
+        }
+        content = content.child(line);
     }
-    flat_bar(col().gap(0.0).child(content))
+    content
 }
 
-pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
-    let (w, h) = (m.w, m.main_h);
+fn slider_columns(width: f32) -> usize {
+    if width >= 900.0 { 6 } else if width >= 450.0 { 3 } else { 2 }
+}
+
+fn labels_overlay(s: &AppState, w: f32, h: f32, aspect: f32) -> El {
     let mut layer = el().key("atlas-labels").absolute(0.0, 0.0).w(w).h(h);
-    if !s.labels {
+    if !s.labels || h < 64.0 || w < 220.0 {
         return layer;
     }
     let fundus = s.camera == CameraPreset::Fundus;
-    let x_min = m.center_x + 4.0;
-    let slicing = s.camera == CameraPreset::Section || s.slicer_3d;
-    let x_max = m.center_x + m.center_w - if slicing { 32.0 } else { 4.0 };
-    let y_min = 94.0;
-    let y_max = h - if slicing { 118.0 } else if m.center_w >= 640.0 { 82.0 } else { 120.0 };
+    let (x_min, x_max) = (4.0, w - 4.0);
+    let (y_min, y_max) = (5.0, h - 5.0);
     let vascular_focus = s.system_visible == [true, true, false, false, true, false];
     let cfg = camera_cfg_for(s);
     let pathway_view = (cfg.view_mode - 2.0).abs() < 0.5;
@@ -1260,7 +1264,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         cfg.yaw.cos() * cfg.pitch.cos(),
     ];
     let mut candidates: Vec<&'static oculum_core::AnatomyStructure> = STRUCTURES.iter().collect();
-    candidates.sort_by_key(|st| st.label_priority);
+    candidates.sort_by_key(|st| (s.selected != Some(st.id), s.hovered != Some(st.id), st.label_priority));
     // (anchor x, anchor y, structure)
     let mut anchors: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
     for st in candidates {
@@ -1330,7 +1334,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
             }
         }
         let Some((ax, ay)) = project_point(&cfg, aspect, anchor, w, h) else { continue };
-        if ax < x_min - 2.0 || ax > x_max + 2.0 || ay < y_min - 30.0 || ay > y_max + 10.0 {
+        if ax < x_min || ax > x_max || ay < y_min || ay > y_max {
             continue;
         }
         anchors.push((ax, ay, st));
@@ -1339,10 +1343,34 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     // Place chips in two textbook columns (left / right margins of the centre column), each
     // sorted by anchor height, so leader lines keep the same vertical order as their anchors and
     // never cross each other or run over another label. Each side holds at most `per_side`.
-    let chip_w = |st: &oculum_core::AnatomyStructure| st.name.chars().count() as f32 * 5.75 + 32.0;
-    let per_side = if section { 12 } else { 6 };
+    let compact = w < 500.0;
+    let limit = ((w * 0.4 - 28.0) / 6.4).floor() as usize;
+    let chip_name = |st: &oculum_core::AnatomyStructure| {
+        if st.name.chars().count() <= limit { return st.name; }
+        match st.id {
+            "limbus" => "Limbus",
+            "lens" => "Lens",
+            "zonules" => "Zonules",
+            "vitreous" => "Vitreous",
+            "aqueous" => "Aqueous",
+            "fovea" => "Fovea",
+            "rpe" => "RPE",
+            "choroid" => "Choroid",
+            "optic-nerve" => "Optic nerve",
+            "optic-radiation" => "Optic radiation",
+            "extraocular-muscles" => "Eye muscles",
+            "levator-palpebrae" => "Levator",
+            "lgn" => "LGN",
+            "v1" => "V1",
+            _ => st.name,
+        }
+    };
+    let chip_w = |st: &oculum_core::AnatomyStructure| chip_name(st).chars().count().min(limit) as f32 * 6.4 + 28.0;
+    let row_h = 28.0;
+    let capacity = ((y_max - y_min) / row_h) as usize;
+    let per_side = capacity.min(if compact { 2 } else if section { 10 } else { 5 });
     let mid = if anchors.is_empty() {
-        m.center_x + m.center_w * 0.5
+        w * 0.5
     } else {
         let (lo, hi) = anchors.iter().fold((f32::MAX, f32::MIN), |(lo, hi), a| (lo.min(a.0), hi.max(a.0)));
         (lo + hi) * 0.5
@@ -1350,12 +1378,11 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     let mut left: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
     let mut right: Vec<(f32, f32, &'static oculum_core::AnatomyStructure)> = Vec::new();
     for a in anchors {
-        let always = s.selected == Some(a.2.id) || s.hovered == Some(a.2.id);
         // Fundus: fovea and macula always label toward the temporal side (screen left for the
         // right eye), so their leaders never run across the optic disc.
         let temporal_first = fundus && matches!(a.2.id, "fovea" | "macula");
         let side = if temporal_first || a.0 < mid { &mut left } else { &mut right };
-        if side.len() < per_side || always {
+        if side.len() < per_side {
             side.push(a);
         }
     }
@@ -1366,15 +1393,15 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         if n == 0 {
             continue;
         }
-        let row_h = 23.0;
         // Ideal y = anchor y; then resolve overlaps top-down and bottom-up (stable order).
-        let mut ys: Vec<f32> = list.iter().map(|a| (a.1 - 9.5).clamp(y_min, y_max - 20.0)).collect();
+        let last_y = y_max - 24.0;
+        let mut ys: Vec<f32> = list.iter().map(|a| (a.1 - 12.0).clamp(y_min, last_y)).collect();
         for i in 1..n {
             ys[i] = ys[i].max(ys[i - 1] + row_h);
         }
         if let Some(last) = ys.last().copied() {
-            if last > y_max - 20.0 {
-                ys[n - 1] = y_max - 20.0;
+            if last > last_y {
+                ys[n - 1] = last_y;
                 for i in (0..n - 1).rev() {
                     ys[i] = ys[i].min(ys[i + 1] - row_h);
                 }
@@ -1382,8 +1409,14 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         }
         for (i, (ax, ay, st)) in list.iter().copied().enumerate() {
             let cw = chip_w(st);
-            let cx = if is_right { x_max - cw - 6.0 } else { x_min + 6.0 };
-            placed.push((cx, ys[i].max(y_min), ax, ay, is_right, st));
+            let cx = if is_right { x_max - cw } else { x_min };
+            // Narrow displays use the corners rather than covering the globe.
+            let cy = if !compact { ys[i] } else if i == 0 && (n == 2 || ay < h * 0.5) {
+                y_min
+            } else {
+                last_y
+            };
+            placed.push((cx, cy, ax, ay, is_right, st));
         }
     }
 
@@ -1394,7 +1427,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         let hovered = s.hovered == Some(st.id);
         let col = if selected { ACCENT } else if hovered { GOLD } else { Color::srgb(0x141c26) };
         let cw = chip_w(st);
-        let ey = cy + 9.5;
+        let ey = cy + 12.0;
         let ex = if is_right { cx } else { cx + cw };
         let elbow = if is_right { ex - 12.0 } else { ex + 12.0 };
         let width = if selected || hovered { 1.7 } else { 1.1 };
@@ -1415,13 +1448,19 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         } else {
             hexc(st.color, MUTED)
         };
+        let label = chip_name(st);
+        let name = if label.chars().count() > limit {
+            format!("{}…", label.chars().take(limit - 1).collect::<String>())
+        } else {
+            label.to_string()
+        };
         let chip = el()
             .key(format!("lbl-{}", st.id))
             .role("button")
             .label(st.name)
             .focusable(true)
             .absolute(cx, cy)
-            .h(19.0)
+            .size(chip_w(st), 24.0)
             .px(5.0)
             .center_y()
             .gap(5.0)
@@ -1445,11 +1484,11 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
             )
             .child(el().size(9.0, 9.0).radius(2.0).fill(sw).border(1.0, Color::srgb(0x1f2a36).alpha(0.35)))
             .child(txt(
-                st.name,
+                name,
                 8.8,
                 if selected { 650.0 } else { 550.0 },
                 if selected { ACCENT_INK } else { TEXT },
-            ))
+            ).single_line().min_w(0.0))
             .on_press(move |s: &mut AppState| s.select_structure(Some(st.id)))
             .on_hover_change(move |s: &mut AppState, inside: bool, tx: &mut Tx| {
                 if inside {
@@ -1493,10 +1532,10 @@ fn shader_failed_overlay(m: &Metrics) -> El {
         )
 }
 
-fn surface_for(s:&AppState,cx:&mut Cx<AppState>,m:&Metrics,aspect:f32)->(El,ShaderStatus){
+fn surface_for(s:&AppState,cx:&mut Cx<AppState>,w:f32,h:f32,aspect:f32)->(El,ShaderStatus){
     #[cfg(target_arch="wasm32")]
     if s.camera!=CameraPreset::Section {
-        return crate::eye::tiles::surface(s,cx,m.w,m.main_h,aspect);
+        return crate::eye::tiles::surface(s,cx,w,h,aspect);
     }
     let spec = ShaderSpec::new(crate::eye::EYE_WGSL);
     let shader_state = cx.shader_status(&spec);
@@ -1508,19 +1547,41 @@ fn surface_for(s:&AppState,cx:&mut Cx<AppState>,m:&Metrics,aspect:f32)->(El,Shad
     }
     let budget=if draft_kind>0 {480_000.}else{f32::INFINITY};
     let shader=eye_shader(s,aspect,draft_kind,false);
-    (crate::eye::raster_layer(shader,m.w,m.main_h,budget),shader_state)
+    (crate::eye::raster_layer(shader,w,h,budget),shader_state)
 }
 
 fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
-    let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
-    crate::eye::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
-    let (surface,shader_state)=surface_for(s,cx,m,aspect);
+    let section = s.camera == CameraPreset::Section;
+    let slicing = section || s.slicer_3d;
+    let view_y = if section { 6.0 } else {
+        6.0 + CAMERA_ROW * (CameraPreset::ALL.len() / camera_columns(m.center_w)) as f32
+    };
+    let top = view_y + 56.0;
+    let bar_h = if slicing {
+        112.0
+    } else if s.show_adjust {
+        18.0 + 43.0 * (6 / slider_columns(m.center_w)) as f32
+    } else if s.scenario().time.play_speed > 0.0 {
+        if m.center_w<480. {152.}else{136.}
+    } else {
+        if m.center_w<480. {108.}else{92.}
+    };
+    let bar_y = m.main_h - bar_h - 6.0;
+    // Keep shader, gesture coordinates, ID buffer and leader lines in the exact
+    // same local rectangle, including with just one desktop panel collapsed.
+    let available_w = m.center_w - if slicing { 34.0 } else { 0.0 };
+    let available_h = (bar_y - top - 4.0).max(1.0);
+    let w = available_w.min(3.0 * available_h);
+    let h = available_h.min(w / 0.35);
+    let x = m.center_x + (available_w - w) * 0.5;
+    let y = top + (available_h - h) * 0.5;
+    let aspect = w / h;
+    crate::eye::set_section_fit(aspect, 0.5, 1.0);
+    let (surface,shader_state)=surface_for(s,cx,w,h,aspect);
     crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
-    let mut host = el()
-        .key("atlas-host")
-        .w_full()
-        .h_full()
-        .fill(STAGE)
+    let viewport = el()
+        .absolute(x, y)
+        .size(w, h)
         .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             // Rune reports positive dy/ticks as "wheel up" (content moved down), which is
             // the natural zoom-in direction. Pixel-precise trackpad deltas scale smoothly;
@@ -1560,7 +1621,6 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .key("atlas-view")
                 .w_full()
                 .h_full()
-                .fill(STAGE)
                 .child(surface)
                 .on_pointer_move_local(|s: &mut AppState, p, tx| {
                     if !p.pressing && !s.pointer_drag {
@@ -1578,7 +1638,8 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                         s.drag_pan = s.pan;
                         s.pointer_drag = true;
                         let mods = d.press_mods();
-                        d.data = if s.pan_mode || mods.shift || mods.ctrl || mods.alt { 1.0 } else { 0.0 };
+                        let pan = s.camera != CameraPreset::Fundus && (s.pan_mode || mods.shift || mods.ctrl || mods.alt);
+                        d.data = if pan { 1.0 } else { 0.0 };
                     }
                     Phase::Move if d.data > 0.5 => {
                         // Pan: the image follows the pointer.
@@ -1613,7 +1674,7 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     }
                     Phase::Up => {
                         s.pointer_drag = false;
-                        if d.dx.abs() + d.dy.abs() < 5.0 && d.data < 0.5 {
+                        if !d.cancelled() && d.dx.abs() + d.dy.abs() < 5.0 && d.data < 0.5 {
                             crate::picking::request(s, tx, d.w, d.h, d.x, d.y, true);
                         } else {
                             s.mark_interaction();
@@ -1623,91 +1684,57 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     }
                 })
         )
-        .child(labels_overlay(s, m, aspect));
-    let two_cam_rows = m.center_w < 424.0;
-    let view_y = 8.0 + if two_cam_rows { 55.0 } else { 29.0 };
-    let bar_rows = if m.center_w >= 640.0 { 1.0 } else { 2.0 };
-    let slicing_bar = s.camera == CameraPreset::Section || s.slicer_3d;
-    let playable = s.scenario().time.play_speed > 0.0;
-    let bar_h = if slicing_bar {
-        if m.center_w<520.{138.}else{112.}
-    } else if s.show_adjust {
-        if bar_rows == 1.0 { 96.0 } else { 134.0 }
-    } else if m.center_w < 480. {
-        if playable { 144.0 } else { 92.0 }
-    } else if playable {
-        96.0
+        .child(labels_overlay(s, w, h, aspect));
+    let mut host = el()
+        .key("atlas-host")
+        .w_full()
+        .h_full()
+        .fill(STAGE)
+        .child(viewport);
+    let status = if shader_state == ShaderStatus::Pending {
+        "Preparing the eye model…".to_string()
+    } else if s.quiz_answer.is_some() && m.w < 860.0 {
+        "Open Systems to review your answer".to_string()
+    } else if s.quiz.is_some() {
+        "Identify the structure".to_string()
+    } else if s.dissect {
+        format!("Dissect · select to remove · {} hidden", s.hidden.len())
+    } else if s.pan_mode && s.camera != CameraPreset::Fundus {
+        "Drag to pan · Fit resets the view".to_string()
+    } else if let Some(st) = s.hovered.or(s.selected).and_then(structure) {
+        st.name.to_string()
+    } else if section {
+        "Drag up or down to change slice".to_string()
+    } else if s.camera == CameraPreset::Pathway {
+        "Amber · right field     Blue · left field".to_string()
+    } else if m.w < 860.0 {
+        "Drag to look around · Tap to inspect".to_string()
     } else {
-        58.0
+        "Drag to look around · Scroll to zoom · Click to inspect".to_string()
     };
-    let bar_y = (m.main_h - 10.0 - bar_h).max(view_y + 34.0);
-    // Small technical status chip (top-left of the centre column, below the view bar).
-    let status = row()
-        .gap(5.0)
-        .center_y()
-        .padding(4.0)
-        .radius(3.0)
-        .fill(glass().alpha(0.92))
-        .border(1.0, glass_border())
-        .child(el().size(5.0, 5.0).radius(1.0).fill(ACCENT))
-        .child(txt(
-            {
-                if shader_state == ShaderStatus::Pending {
-                    "Preparing the eye model…".to_string()
-                } else if s.quiz.is_some() {
-                    "Identify the structure".to_string()
-                } else if let Some(st) = s.hovered.and_then(structure) {
-                    format!("{}  ·  {}", st.system.short(), st.name)
-                } else if s.camera == CameraPreset::Pathway {
-                    "Amber · right field     Blue · left field".to_string()
-                } else {
-                    "Drag to rotate   ·   Scroll to zoom   ·   Click to inspect".to_string()
-                }
-            },
-            9.6,
-            600.0,
-            if s.hovered.is_some() { GOLD } else { MUTED },
-        ));
     let instruments = col()
         .absolute(m.center_x, bar_y)
         .w(m.center_w)
-        .child(if s.camera == CameraPreset::Section || s.slicer_3d {
+        .child(if slicing {
             section_bar(s, m.center_w)
         } else if s.show_adjust {
-            col().w(m.center_w).gap(4.0).child(sliders_bar(s, m.center_w)).child(
-                row().w_full().justify_end().child(stage_btn("Done", false, |s: &mut AppState| s.show_adjust = false)),
-            )
+            sliders_bar(s, m.center_w)
         } else {
             eye_progression_bar(s, m.center_w)
         });
     // `atlas-host` fills the main stack (below the top bar); all overlay coordinates are local to
     // it, so they share the same origin as the side panels and the stage shader.
-    host = host
-        .child(
-            row()
-                .absolute(m.center_x, 8.0)
-                .w(m.center_w)
-                .justify_center()
-                .child(camera_bar(s, m.center_w)),
-        )
-    .child(
-        row()
-            .absolute(m.center_x, view_y)
-            .w(m.center_w)
-            .justify_center()
-            .child(view_bar(s, m.center_w)),
-    )
-    .child(if m.w<860. {el()}else{
-        row()
-            .absolute(m.center_x, 8.0 + if two_cam_rows { 86.0 } else { 58.0 })
-            .w(m.center_w)
-            .justify_center()
-            .child(status)},
-    )
-    .child(instruments);
-    if s.camera == CameraPreset::Section || s.slicer_3d {
-        let sy = view_y + 34.0;
-        host = host.child(slice_scrollbar(s, m.center_x + m.center_w - 26.0, sy, (bar_y - 8.0 - sy).max(60.0)));
+    if !section {
+        host = host.child(row().absolute(m.center_x, 6.0).w(m.center_w).justify_center()
+            .child(camera_bar(s, m.center_w)));
+    }
+    host = host.child(row().absolute(m.center_x, view_y).w(m.center_w).justify_center()
+            .child(view_bar(s, m.center_w)))
+        .child(txt(status, 9.6, 600.0, if s.hovered.is_some() { GOLD } else { MUTED })
+            .absolute(m.center_x, view_y + 35.0).w(m.center_w).single_line().align(rune::Align::Center))
+        .child(instruments);
+    if slicing && h >= 60.0 {
+        host = host.child(slice_scrollbar(s, m.center_x + m.center_w - 30.0, y, h));
     }
     // The boot shell is the single loading screen (it waits for the pipeline); only a hard
     // failure is surfaced in-app.
@@ -1779,7 +1806,7 @@ pub(crate) fn scale_switch(s: &AppState) -> El {
             .label(if micro { "Cellular scale: rods, cones, mitochondria, capillaries" } else { "Whole-eye scale" })
             .focusable(true)
             .h(32.0)
-            .px(10.0)
+            .px(7.0)
             .center()
             .fill(if active { ACCENT } else { CARD })
             .hover_fill(if active { ACCENT } else { CARD_HI })

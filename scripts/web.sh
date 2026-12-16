@@ -15,14 +15,20 @@ copy_page() {
   mkdir -p "$out/anatomy"
   cp apps/web/anatomy/*.mesh apps/web/anatomy/ATTRIBUTION.md "$out/anatomy/"
   cp -r apps/web/anatomy/detail "$out/anatomy/"
+  cp -r apps/web/anatomy/extras "$out/anatomy/"
   rm -f "$out/app.d.ts" "$out/app_bg.wasm.d.ts"
   # Build id polled by the page shell: an open browser reloads itself when a new build appears.
   local gid sha
   gid=web
   sha=$(sha1sum "$out/app_bg.wasm" | cut -c1-12)
   local page
-  page=$(cat "$out/index.html" apps/web/sw.js "$out/anatomy/"*.mesh "$out/anatomy/detail/"*.mesh | sha1sum | cut -c1-8)
+  page=$(cat "$out/index.html" apps/web/sw.js "$out/anatomy/"*.mesh "$out/anatomy/detail/"*.mesh "$out/anatomy/extras/"*.mesh | sha1sum | cut -c1-8)
   sed "s/__BUILD_ID__/$sha-$page/g" apps/web/sw.js > "$out/sw.js"
+  # Include all generated Rune bridge chunks. Asset URLs are relative to the
+  # service-worker scope so the same bundle works at a Pages subpath.
+  (cd "$out" && find anatomy snippets -type f \( -name '*.mesh' -o -name '*.js' \) -print | sort) > "$out/offline.txt"
+  printf '%s\n' ./ index.html app.js app_bg.wasm Inter-Medium.ttf Inter-Regular.ttf Inter-SemiBold.ttf >> "$out/offline.txt"
+  if [[ -s "$out/spell.wasm" ]]; then echo spell.wasm >> "$out/offline.txt"; fi
   # Content hashes only: an identical rebuild never prompts a reload.
   printf '{"build":"%s-%s-%s"}\n' "$gid" "$sha" "$page" > "$out/version.json"
 }
