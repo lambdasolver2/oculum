@@ -23,7 +23,7 @@ const GROUPS: [&str; 8] = [
     "Ankle",
 ];
 // Display ranges are teaching examples, not clinical targets. The ID is shared
-// with the procedural joint hierarchy in body.wgsl.
+// with the procedural joint hierarchy in body/model.wgsl.
 const MOTIONS: [(usize, &str, f32, &str); 35] = [
     (
         0,

@@ -1,7 +1,7 @@
 # Material & texture notes derived from the reference set
 
 The reference photos, macro shots, histology and diagrams in this folder were reviewed to define
-the **procedural** materials in `crates/oculum/src/eye.wgsl` and the CPU-rasterized teaching scenes.
+the **procedural** materials in `crates/oculum/src/eye/model.wgsl` and the CPU-rasterized teaching scenes.
 Nothing here is loaded as a runtime texture: OCULUM stays asset-free and generates all surface
 detail with WGSL noise, analytic Fresnel/refraction and raster drawing.
 

@@ -149,7 +149,7 @@ impl Studio {
     fn new(dev: Device, queue: Queue) -> Self {
         let module = dev.create_shader_module(ShaderModuleDescriptor {
             label: Some("Anatomy studio"),
-            source: ShaderSource::Wgsl(include_str!("body.wgsl").into()),
+            source: ShaderSource::Wgsl(include_str!("model.wgsl").into()),
         });
         let make = |mesh: bool| {
             let attrs = vertex_attr_array![0=>Float32x3,1=>Snorm16x4,2=>Uint32];
@@ -194,7 +194,7 @@ impl Studio {
         let lighting = make(false);
         let fibres = dev.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("Muscle rest frames"),
-            contents: include_bytes!("../../../apps/web/anatomy/detail/fibres.bin"),
+            contents: include_bytes!("../../../../apps/web/anatomy/detail/fibres.bin"),
             usage: BufferUsages::STORAGE,
         });
         Self {

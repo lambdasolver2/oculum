@@ -38,9 +38,9 @@ impl Study {
     }
     fn data(&self) -> &'static [u8] {
         if self.female {
-            include_bytes!("../../../apps/web/anatomy/mr-female.bin")
+            include_bytes!("../../../../apps/web/anatomy/mr-female.bin")
         } else {
-            include_bytes!("../../../apps/web/anatomy/mr-male.bin")
+            include_bytes!("../../../../apps/web/anatomy/mr-male.bin")
         }
     }
     fn sample(&self, x: usize, y: usize) -> (u8, usize) {

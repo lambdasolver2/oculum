@@ -6,11 +6,12 @@ use oculum_vision::{
 };
 use rune::{Color, Cx, El, ElementShader, ScrollSpec, col, el, row};
 
-use crate::atlas_ui::scenario_list;
+use crate::eye::view::scenario_list;
 use crate::raster::{PERIM_H, PERIM_W, SCENE_H, SCENE_W};
 use crate::state::{AppState, Mode, VisionScene, evidence_color};
 use crate::theme::*;
-use crate::wgsl_vision::VISION_WGSL;
+
+const VISION_WGSL: &str = include_str!("vision.wgsl");
 
 fn seg_button(label: &'static str, active: bool, f: impl Fn(&mut AppState) + 'static) -> El {
     el()

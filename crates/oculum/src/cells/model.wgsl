@@ -1,4 +1,4 @@
-// OCULUM cellular retina (micrometres). Separate pipeline from eye.wgsl so it only compiles when
+// OCULUM cellular retina (micrometres). Separate pipeline from eye/model.wgsl so it only compiles when
 // the Cells scale is opened. Uniform slots (see cells.rs):
 // 0 aspect | 1 time | 2 yaw | 3 pitch | 4 dist (3D) / half-height µm (2D) | 5..7 target
 // 8 fov scale | 9 mode (0 3D diorama, 1 2D H&E histology) | 10 stressor | 11 severity 0..1

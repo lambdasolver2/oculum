@@ -1,7 +1,7 @@
 //! The UI only presents completed frames. A bounded, single-flight GPU job
 //! yields after every strip, with a one-slot mailbox for the latest camera.
 use crate::{
-    eye_shader::{self, EYE_WGSL, PREVIEW_WGSL},
+    eye::{self, EYE_WGSL, PREVIEW_WGSL},
     state::{AppState, CameraPreset, Mode, RenderStyle},
 };
 use rune::{Cx, El, Pixels, ShaderStatus, Tx, el};
@@ -79,7 +79,7 @@ pub fn surface(
     h: f32,
     aspect: f32,
 ) -> (El, ShaderStatus) {
-    let mut params = eye_shader::params(s, aspect, 0);
+    let mut params = eye::params(s, aspect, 0);
     let hover = params[16] as i32;
     params[16] = -1.;
     if s.auto_rotate || s.scenario_playing {
@@ -256,7 +256,7 @@ async fn begin(frame: Frame) -> Result<(), String> {
         let src = if preview { PREVIEW_WGSL } else { EYE_WGSL };
         let module = gpu.dev.create_shader_module(ShaderModuleDescriptor {
             label: Some("Eye tiles"),
-            source: ShaderSource::Wgsl(crate::pick_shader::tiles(src, preview).into()),
+            source: ShaderSource::Wgsl(crate::picking::shader::tiles(src, preview).into()),
         });
         let pipe = gpu.dev.create_compute_pipeline(&ComputePipelineDescriptor {
             label: None,

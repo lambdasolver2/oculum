@@ -40,7 +40,7 @@ cargo check -p oculum-core -p oculum-optics -p oculum-vision
 scripts/web.sh dev      # wasm32 dev build (warnings exist in oculum; no errors)
 scripts/web.sh build    # size-optimized release build (see benchmarks)
 # WGSL standalone validation used during development:
-#   naga parse+validate eye.wgsl / vision.wgsl with a stubbed Rune prelude
+#   naga parse+validate eye/model.wgsl / vision.wgsl with a stubbed Rune prelude
 ```
 
 WGSL shaders are validated in the browser by Rune's own wgpu pipeline; the standalone naga validator

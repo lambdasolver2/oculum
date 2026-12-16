@@ -7,7 +7,6 @@
 
 pub mod anatomy;
 pub mod case;
-mod case_data;
 pub mod ddx;
 pub mod dimensions;
 pub mod library;

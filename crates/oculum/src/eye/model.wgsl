@@ -1,4 +1,4 @@
-// OCULUM procedural eye renderer. Uniform slots (see eye_shader.rs):
+// OCULUM procedural eye renderer. Uniform slots (see ../eye.rs):
 // 0 aspect | 1 time | 2 yaw | 3 pitch | 4 dist | 5..7 tgt | 8 fov_scale | 9 view_mode
 // 10 cutaway | 11 explode | 12 pupil_r | 13 accommodation | 14 flow | 15 selected | 16 hovered
 // 17 ray_mode | 18 quality | 19 systems_mask | 20 vis_lo | 21 vis_hi | 22 isolate

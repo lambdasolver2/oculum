@@ -1,6 +1,6 @@
 //! Static case content, separated from the typed schema in `case.rs`.
 
-use super::case::*;
+use super::*;
 
 pub static CASE_DOSSIER: CaseDossier = CaseDossier {
     patient: Patient {

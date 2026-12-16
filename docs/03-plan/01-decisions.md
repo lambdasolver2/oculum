@@ -100,7 +100,7 @@ Status: accepted.
 - Domain code (`oculum-core`, `oculum-optics`, `oculum-vision`) is zero-dependency pure safe Rust so
   it is deterministic, natively testable, and compiles unchanged to wasm.
 - UI is Rune elements in `crates/oculum` (`view` returns three-column panels, overlays and modals).
-- 3D eye is a procedural SDF raymarcher in WGSL (`eye.wgsl`) with no meshes/assets; labels/picking
+- 3D eye is a procedural SDF raymarcher in WGSL (`eye/model.wgsl`) with no meshes/assets; labels/picking
   use projected anchors and Rune chips.
 - Perimetry maps, scene art, optics diagram and blur preview are rasterized in Rust to `Pixels`.
 - First-person scenes are a tiny WGSL compositor over a CPU-sampled field texture.

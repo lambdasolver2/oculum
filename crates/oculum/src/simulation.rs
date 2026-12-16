@@ -1,7 +1,7 @@
 //! Case teaching films. A single seekable clock drives the camera, tissue and
 //! perceived field. The independent timeline never edits the student's atlas.
 use crate::{
-    body, cells, eye_shader as eye,
+    body, cells, eye,
     state::{AppState, CameraPreset, Mode, VisionScene},
     theme::*,
 };
@@ -222,7 +222,7 @@ fn choose(s: &AppState, m: &Metrics) -> El {
                 "HALF-FIELD EVENT"
             }));
         }
-        list = list.child(crate::cells_ui::list_row(
+        list = list.child(crate::cells::view::list_row(
             f.title,
             f.tier,
             if matches!(f.mechanism, Embolus | Occipital | Zoster) {

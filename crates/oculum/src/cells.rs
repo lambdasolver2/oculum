@@ -1,12 +1,14 @@
-//! Cellular retina: data (cell types, photoreceptor killers) and uniform packing for cells.wgsl.
+//! Cellular retina: data (cell types, photoreceptor killers) and uniform packing for cells/model.wgsl.
 //! Educational, illustrative model — dimensions and oxygen values are typical literature values.
+
+pub(crate) mod view;
 
 use rune::{ElementShader, ShaderUniforms};
 
-use crate::eye_shader::CamCfg;
+use crate::eye::CamCfg;
 use crate::state::AppState;
 
-pub const CELLS_WGSL: &str = include_str!("cells.wgsl");
+pub const CELLS_WGSL: &str = include_str!("cells/model.wgsl");
 
 /// Continuous travel in micrometres. Integrating speed prevents red cells
 /// from reversing or teleporting when perfusion or severity changes.
@@ -505,12 +507,12 @@ pub fn two_d(state: &AppState) -> bool {
 pub fn cell_cfg(state: &AppState) -> CamCfg {
     let mut c = cell_cfg_base(state);
     // The cell renderer is not mirrored: flip the horizontal pan to match the mirrored basis.
-    crate::eye_shader::apply_pan(&mut c, [-state.pan[0], state.pan[1]]);
+    crate::eye::apply_pan(&mut c, [-state.pan[0], state.pan[1]]);
     c
 }
 
 fn cell_cfg_base(state: &AppState) -> CamCfg {
-    let [aspect,centre,span]=crate::eye_shader::stage_fit();
+    let [aspect,centre,span]=crate::eye::stage_fit();
     let frame=(aspect*span).clamp(0.25,1.9);
     let dist=(660./frame).max(410.)/state.zoom.clamp(0.45,4.);
     let yaw=0.28+state.orbit_yaw;
@@ -526,7 +528,7 @@ fn cell_cfg_base(state: &AppState) -> CamCfg {
 
 /// 2D histology framing: (half-height µm, x offset in q units).
 pub fn histo_fit(state: &AppState) -> (f32, f32) {
-    let [aspect, cfrac, wfrac] = crate::eye_shader::stage_fit();
+    let [aspect, cfrac, wfrac] = crate::eye::stage_fit();
     let usable = (wfrac * if state.labels{0.62}else{0.87}).clamp(0.12, 1.0);
     let half = (355.0 / (2.0 * aspect.max(0.2) * usable)).clamp(118.0, 760.0) / state.zoom.clamp(0.45, 4.0);
     (half, (cfrac * 2.0 - 1.0) * aspect + state.pan[0])
@@ -545,7 +547,7 @@ pub fn project(state: &AppState, aspect: f32, p: [f32; 3], w: f32, h: f32) -> Op
         }
         Some((u * w, v * h))
     } else {
-        crate::eye_shader::project_point_m(&cell_cfg(state), aspect, p, w, h, false)
+        crate::eye::project_point_m(&cell_cfg(state), aspect, p, w, h, false)
     }
 }
 

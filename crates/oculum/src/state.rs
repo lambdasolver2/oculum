@@ -489,7 +489,7 @@ pub struct AppState {
     pub phone_sheet: u8,
     pub body: crate::body::Body,
     pub simulation: crate::simulation::Player,
-    pub mri: Option<crate::mr_eye::Study>,
+    pub mri: Option<crate::eye::mri::Study>,
     pub mode: Mode,
     // Atlas
     pub selected: Option<&'static str>,

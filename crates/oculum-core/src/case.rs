@@ -5,7 +5,8 @@
 
 #![allow(clippy::struct_excessive_bools)]
 
-pub use super::case_data::CASE_DOSSIER;
+mod data;
+pub use data::CASE_DOSSIER;
 
 /// Evidence tier used for hypotheses and scenario badges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

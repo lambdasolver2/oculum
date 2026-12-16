@@ -11,14 +11,14 @@
 
 mod analysis;
 mod conditions;
-mod home_tests;
+mod home;
 mod questions;
 
 use std::collections::BTreeMap;
 
 pub use analysis::PATIENT_CASE_ANALYSIS;
 pub use conditions::CONDITIONS;
-pub use home_tests::{EMERGENCY_RED_FLAGS, HOME_TESTS, HOME_TEST_DISCLAIMER};
+pub use home::{EMERGENCY_RED_FLAGS, HOME_TESTS, HOME_TEST_DISCLAIMER};
 pub use questions::CASE_QUESTIONS;
 
 /// Scenario names exposed by `oculum-vision` (`ScenarioId::as_str`). Conditions reference these
@@ -573,7 +573,7 @@ mod tests {
         let sources = [
             include_str!("library.rs"),
             include_str!("library/conditions.rs"),
-            include_str!("library/home_tests.rs"),
+            include_str!("library/home.rs"),
             include_str!("library/questions.rs"),
             include_str!("library/analysis.rs"),
         ];

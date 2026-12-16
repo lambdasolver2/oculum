@@ -1,4 +1,6 @@
 //! Pointer picking for Rune's procedural atlas. Only four bytes come back from the GPU.
+pub(crate) mod shader;
+
 use crate::state::{AppState, Mode};
 use rune::Tx;
 use std::time::Duration;
@@ -80,11 +82,11 @@ mod web {
                 let body = if r.micro {
                     crate::cells::CELLS_WGSL
                 } else {
-                    crate::eye_shader::EYE_WGSL
+                    crate::eye::EYE_WGSL
                 };
                 let module = dev.create_shader_module(ShaderModuleDescriptor {
                     label: Some("Atlas pointer ray"),
-                    source: ShaderSource::Wgsl(crate::pick_shader::source(body, r.micro).into()),
+                    source: ShaderSource::Wgsl(crate::picking::shader::source(body, r.micro).into()),
                 });
                 dev.create_compute_pipeline(&ComputePipelineDescriptor {
                     label: Some("Atlas pick"),
@@ -178,7 +180,7 @@ mod web {
             return;
         }
         if !s.micro && s.camera!=crate::state::CameraPreset::Section {
-            let Some(id)=crate::eye_tiles::pick(x/w,y/h) else{return};
+            let Some(id)=crate::eye::tiles::pick(x/w,y/h) else{return};
             let key=oculum_core::STRUCTURES.get(id as usize).map(|p|p.id);
             s.hovered=key;
             if click {s.select_structure(key);}
@@ -197,7 +199,7 @@ mod web {
         if s.micro {
             params[..22].copy_from_slice(&crate::cells::params(s, aspect, false));
         } else {
-            params[..36].copy_from_slice(&crate::eye_shader::params(s, aspect, 0));
+            params[..36].copy_from_slice(&crate::eye::params(s, aspect, 0));
         }
         params[36..].copy_from_slice(&[x / w, y / h, 2.0 / h]);
         SERIAL.set(SERIAL.get() + 1);
@@ -205,7 +207,7 @@ mod web {
             params,
             micro: s.micro,
             click,
-            scene: crate::atlas_ui::scene_sig(s, aspect),
+            scene: crate::eye::view::scene_sig(s, aspect),
             serial: SERIAL.get(),
         }));
         start();
@@ -223,7 +225,7 @@ mod web {
             || r.micro != s.micro
             || s.pointer_drag
             || (!r.click && SERIAL.get() != r.serial)
-            || crate::atlas_ui::scene_sig(s, r.params[0]) != r.scene
+            || crate::eye::view::scene_sig(s, r.params[0]) != r.scene
         {
             return false;
         }
@@ -264,7 +266,7 @@ pub fn leave(s: &mut AppState) {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn request(s: &mut AppState, _: &mut Tx, w: f32, h: f32, x: f32, y: f32, click: bool) {
-    let hit = crate::eye_shader::pick_structure(s, w / h, w, h, x, y);
+    let hit = crate::eye::pick_structure(s, w / h, w, h, x, y);
     if click {
         s.select_structure(hit);
     } else {

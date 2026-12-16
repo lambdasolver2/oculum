@@ -7,7 +7,7 @@ use rune::{
     col, el, row,
 };
 
-use crate::atlas_ui::{eye_system, flat_bar, stage_btn};
+use crate::eye::view::{eye_system, flat_bar, stage_btn};
 use crate::cells::{CELL_STRESSES, CELL_TYPES, CELLS_WGSL, anchor_world, cell_shader, cell_type, project, stress, two_d};
 use crate::state::AppState;
 use crate::theme::*;
@@ -317,7 +317,7 @@ fn eye_context(_s: &AppState) -> El {
     let sc = 2.35;
     let cx = 70.0;
     let cy = h * 0.5;
-    let mut sh = crate::atlas_ui::eye_localizer(146.0, h, cx, cy, sc, false);
+    let mut sh = crate::eye::view::eye_localizer(146.0, h, cx, cy, sc, false);
     // Light ray through the pupil and lens to the fovea.
     let gold = Color::srgb(0xf2b233);
     sh = sh.stroke(vec![[2.0, cy - 2.6 * sc], [cx - 6.45 * sc, cy - 1.0 * sc], [cx + 10.6 * sc, cy]], 1.2, gold);
@@ -363,10 +363,10 @@ fn eye_context(_s: &AppState) -> El {
 
 fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
-    crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
+    crate::eye::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
     let spec = ShaderSpec::new(CELLS_WGSL);
     let status = cx.shader_status(&spec);
-    let draft = s.cell_playing || s.pointer_drag || s.interact_until > 0.0 || crate::atlas_ui::refine_pending(cx, crate::atlas_ui::scene_sig(s, aspect));
+    let draft = s.cell_playing || s.pointer_drag || s.interact_until > 0.0 || crate::eye::view::refine_pending(cx, crate::eye::view::scene_sig(s, aspect));
     let mut host = el()
         .key("atlas-host")
         .w_full()
@@ -409,7 +409,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                 .w_full()
                 .h_full()
                 .fill(STAGE)
-                .child(crate::eye_shader::raster_layer(cell_shader(s,aspect,draft),m.w,m.main_h,
+                .child(crate::eye::raster_layer(cell_shader(s,aspect,draft),m.w,m.main_h,
                     if draft {210_000.}else{f32::INFINITY}))
                 .on_pointer_move_local(|s: &mut AppState, p, tx| {
                     if !p.pressing && !s.pointer_drag {
@@ -433,7 +433,7 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                             let k = 2.0 / d.h.max(1.0);
                             s.pan = [s.drag_pan[0] + d.dx * k, s.drag_pan[1] - d.dy * k];
                         } else {
-                            let k = crate::eye_shader::mm_per_px(&crate::cells::cell_cfg(s), d.h);
+                            let k = crate::eye::mm_per_px(&crate::cells::cell_cfg(s), d.h);
                             s.pan = [s.drag_pan[0] - d.dx * k, s.drag_pan[1] + d.dy * k];
                         }
                         tx.instant();

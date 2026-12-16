@@ -111,28 +111,19 @@ pub(crate) fn publish_shader_state(ready: bool, failed: bool) {
     }
 }
 
-mod atlas_ui;
 mod body;
-#[cfg(target_arch="wasm32")]
-mod body_gpu;
-mod picking;
-mod pick_shader;
+mod case;
 mod cells;
-mod cells_ui;
-mod case_ui;
-mod ddx_ui;
-mod eye_shader;
-#[cfg(target_arch="wasm32")]
-mod eye_tiles;
-mod flashes_ui;
-mod optics_ui;
+mod ddx;
+mod eye;
+mod flashes;
+mod optics;
+mod picking;
 mod raster;
-mod state;
 mod simulation;
-mod mr_eye;
+mod state;
 mod theme;
-mod vision_ui;
-mod wgsl_vision;
+mod vision;
 
 use std::time::Duration;
 
@@ -246,7 +237,7 @@ fn render_controls(s: &AppState, w: f32) -> El {
 fn topbar(s: &AppState, w: f32) -> El {
     if w<860. {
         let controls=if s.mode==Mode::Atlas && s.mri.is_none(){
-            row().center_y().gap(4.).child(atlas_ui::dim_switch(s)).child(atlas_ui::scale_switch(s))
+            row().center_y().gap(4.).child(eye::view::dim_switch(s)).child(eye::view::scale_switch(s))
         }else{
             row().center_y().gap(7.).child(button("Eye",false,body::open_eye))
                 .child(section_title(if s.mri.is_some(){"Orbital MRI"}else{s.mode.label()}))
@@ -263,7 +254,7 @@ fn topbar(s: &AppState, w: f32) -> El {
     let views = if s.mode == Mode::Atlas && s.mri.is_some() {
         button("Eye anatomy",false,body::open_eye)
     } else if s.mode == Mode::Atlas {
-        row().gap(6.0).center_y().child(atlas_ui::dim_switch(s)).child(atlas_ui::scale_switch(s))
+        row().gap(6.0).center_y().child(eye::view::dim_switch(s)).child(eye::view::scale_switch(s))
     } else {
         button("Eye anatomy", false, |s| s.set_mode(Mode::Atlas))
     };
@@ -689,13 +680,13 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         perf::shader_state(true, false);
     }
     let (left, stage, right) = match s.mode {
-        Mode::Atlas => atlas_ui::panels(s, cx, &m),
+        Mode::Atlas => eye::view::panels(s, cx, &m),
         Mode::Simulation => simulation::panels(s, cx, &m),
-        Mode::Vision => vision_ui::panels(s, cx, &m),
-        Mode::Decision => ddx_ui::panels(s, cx, &m),
-        Mode::Flashes => flashes_ui::panels(s, cx, &m),
-        Mode::Case => case_ui::panels(s, cx, &m),
-        Mode::Optics => optics_ui::panels(s, cx, &m),
+        Mode::Vision => vision::panels(s, cx, &m),
+        Mode::Decision => ddx::panels(s, cx, &m),
+        Mode::Flashes => flashes::panels(s, cx, &m),
+        Mode::Case => case::panels(s, cx, &m),
+        Mode::Optics => optics::panels(s, cx, &m),
     };
     // The middle element fills the remaining height; side panels float over it with absolute pins.
     let mut main = el()
@@ -742,7 +733,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     #[cfg(target_arch="wasm32")]
-    let eye_changed = eye_tiles::poll(s,tx);
+    let eye_changed = eye::tiles::poll(s,tx);
     if s.body.active {
         return body::poll(&mut s.body, t, tx);
     }

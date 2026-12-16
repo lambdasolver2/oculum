@@ -8,7 +8,7 @@ use rune::{
     Tx, WheelEvent, canvas, col, el, row, text_input,
 };
 
-use crate::eye_shader::{camera_cfg_for, eye_shader, project_point, section_anchor, section_color, view_anchor};
+use crate::eye::{camera_cfg_for, eye_shader, project_point, section_anchor, section_color, view_anchor};
 use crate::state::{
     AppState, CameraPreset, Mode, evidence_color, pupil_radius_for_light, visible_structures,
 };
@@ -324,7 +324,7 @@ fn guided_list(s: &AppState) -> El {
     let mut list = col().w_full().gap(2.0);
     for sc in SCENARIOS.iter() {
         let id = sc.id;
-        list = list.child(crate::cells_ui::list_row(
+        list = list.child(crate::cells::view::list_row(
             sc.short_title,
             sc.tier.label(),
             evidence_color(sc.tier),
@@ -422,7 +422,7 @@ pub(crate) fn eye_system(s: &AppState, m: &Metrics) -> El {
         .child(eyebrow("2  ·  EYE"))
         .child(row().gap(5.).flex_wrap()
             .child(button("Connections",false,|s|crate::body::connections(s,0)))
-            .child(button("Orbital MRI",false,crate::mr_eye::open)))
+            .child(button("Orbital MRI",false,crate::eye::mri::open)))
         .child(button("Simulation · patient case", true, |s| s.set_mode(Mode::Simulation)).w_full().h(31.0));
     if !s.micro {
         branch = branch.child(style_switch(s)).child(crate::render_controls(s,m.w));
@@ -1254,7 +1254,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
     let pathway_view = (cfg.view_mode - 2.0).abs() < 0.5;
     let section = cfg.view_mode > 2.5;
     // Plane description of the 3D slicer in section terms (for anchors on the cut face).
-    let slicer_cfg = crate::eye_shader::section_cfg_for(s);
+    let slicer_cfg = crate::eye::section_cfg_for(s);
     let cam_dir = [
         cfg.yaw.sin() * cfg.pitch.cos(),
         cfg.pitch.sin(),
@@ -1270,7 +1270,7 @@ pub(crate) fn labels_overlay(s: &AppState, m: &Metrics, aspect: f32) -> El {
         }
         let always = s.selected == Some(st.id) || s.hovered == Some(st.id);
         // The bony orbit and the orbital adnexa are only drawn in the Orbit preset.
-        if crate::eye_shader::orbit_only(st.id) && s.camera != CameraPreset::Orbit {
+        if crate::eye::orbit_only(st.id) && s.camera != CameraPreset::Orbit {
             continue;
         }
         if !section && !fundus && vascular_focus && st.system != SystemId::Vascular && st.id != "optic-nerve" && !always {
@@ -1497,9 +1497,9 @@ fn shader_failed_overlay(m: &Metrics) -> El {
 fn surface_for(s:&AppState,cx:&mut Cx<AppState>,m:&Metrics,aspect:f32)->(El,ShaderStatus){
     #[cfg(target_arch="wasm32")]
     if s.camera!=CameraPreset::Section {
-        return crate::eye_tiles::surface(s,cx,m.w,m.main_h,aspect);
+        return crate::eye::tiles::surface(s,cx,m.w,m.main_h,aspect);
     }
-    let spec = ShaderSpec::new(crate::eye_shader::EYE_WGSL);
+    let spec = ShaderSpec::new(crate::eye::EYE_WGSL);
     let shader_state = cx.shader_status(&spec);
     // Adaptive quality: draft while the camera moves, refined full-quality frame once still.
     let mut draft_kind = s.draft_kind();
@@ -1509,12 +1509,12 @@ fn surface_for(s:&AppState,cx:&mut Cx<AppState>,m:&Metrics,aspect:f32)->(El,Shad
     }
     let budget=if draft_kind>0 {480_000.}else{f32::INFINITY};
     let shader=eye_shader(s,aspect,draft_kind,false);
-    (crate::eye_shader::raster_layer(shader,m.w,m.main_h,budget),shader_state)
+    (crate::eye::raster_layer(shader,m.w,m.main_h,budget),shader_state)
 }
 
 fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let aspect = (m.w / m.main_h.max(1.0)).clamp(0.35, 3.0);
-    crate::eye_shader::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
+    crate::eye::set_section_fit(aspect, (m.center_x + m.center_w * 0.5) / m.w.max(1.0), m.center_w / m.w.max(1.0));
     let (surface,shader_state)=surface_for(s,cx,m,aspect);
     crate::publish_shader_state(shader_state == ShaderStatus::Ready, shader_state == ShaderStatus::Failed);
     let mut host = el()
@@ -1587,8 +1587,8 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                             let k = 2.0 / d.h.max(1.0);
                             s.pan = [s.drag_pan[0] + d.dx * k, s.drag_pan[1] - d.dy * k];
                         } else if s.camera != CameraPreset::Fundus {
-                            let cfg = crate::eye_shader::camera_cfg_for(s);
-                            let k = crate::eye_shader::mm_per_px(&cfg, d.h);
+                            let cfg = crate::eye::camera_cfg_for(s);
+                            let k = crate::eye::mm_per_px(&cfg, d.h);
                             s.pan = [s.drag_pan[0] - d.dx * k, s.drag_pan[1] + d.dy * k];
                         }
                         tx.instant();
@@ -1717,9 +1717,9 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
 }
 
 pub fn panels(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> (El, El, El) {
-    if let Some(study)=&s.mri {return crate::mr_eye::panels(s,study,m);}
+    if let Some(study)=&s.mri {return crate::eye::mri::panels(s,study,m);}
     if s.micro {
-        return crate::cells_ui::panels(s, cx, m);
+        return crate::cells::view::panels(s, cx, m);
     }
     (atlas_left(s, m), atlas_stage(s, cx, m), atlas_right(s, m))
 }

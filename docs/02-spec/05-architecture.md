@@ -5,6 +5,16 @@ Status: **current implementation** (rewritten from the earlier Effect-TS + Three
 
 ## 1. Workspace layout
 
+Use a short domain name for each Rust module. A single-file feature such as `optics.rs`
+can grow into a module with children without moving its entry point. For example:
+
+- `body.rs` owns the whole-body scene; `body/` contains `gpu.rs`, `model.wgsl`, `muscles.rs`, `phone.rs` and `tree.rs`.
+- `eye.rs` owns camera and shader parameters; `eye/` contains the view, MRI, tiled renderer and shaders.
+- `cells.rs` owns retinal biology and flow; `cells/view.rs` presents it and `cells/model.wgsl` renders it.
+- `oculum-core/src/case.rs` exposes the case model and loads its data from `case/data.rs`.
+
+Use the folder to supply context rather than repeating the domain in child filenames.
+
 ```
 apps/web                 cdylib oculum-web (wasm-bindgen start → oculum::start) + custom index.html
 crates/oculum-core       pure Rust: Systems/Structures catalog (6 systems, 28 structures), dimensions, CaseDossier
@@ -12,7 +22,7 @@ crates/oculum-optics     pure Rust: ReducedEyeInput/evaluate_reduced_eye, TraceO
 crates/oculum-vision     pure Rust: FieldModel/FieldSample, baseline lesion tables, 9 scenarios,
                          compute_scenario_frame, perimetry sampling, metrics, overlay descriptors
 crates/oculum            Rune app: state/actions, poll/on_key, views (atlas/vision/case/optics),
-                         theme helpers, WGSL shaders (eye.wgsl, vision.wgsl), CPU rasterizers,
+                         theme helpers, WGSL shaders (eye/model.wgsl, vision.wgsl), CPU rasterizers,
                          Rune ElementShader uniform packing and camera/label projection
 crates/oculum-ajika      native-only Ajika inputs/queries + CLI over the domain crates (incremental cache)
 crates/oculum-serve      tiny zero-dependency Rust HTTP static server for apps/web/dist
@@ -53,8 +63,8 @@ Dependency direction is one-way: `apps/web → oculum → {oculum-core, oculum-o
 
 ## 3. Rendering pipeline
 
-### 3.1 Atlas — WGSL SDF eye (`crates/oculum/src/eye.wgsl`)
-- Uniform block packed in `eye_shader.rs` (28 f32 slots): aspect, time, camera yaw/pitch/dist/
+### 3.1 Atlas — WGSL SDF eye (`crates/oculum/src/eye/model.wgsl`)
+- Uniform block packed in `eye.rs` (28 f32 slots): aspect, time, camera yaw/pitch/dist/
   target, FOV scale, view mode (0 orbit, 1 fundus, 2 pathway), cutaway, explode, pupil radius,
   accommodation, flow, selected/hovered ids, ray-mode, quality, system mask, two 14-bit structure
   visibility masks, isolate, scenario id, scenario t, scenario eye, scenario overlay envelope,
@@ -163,8 +173,8 @@ browser screenshots.
 - Modes (display/hotkey order): **Atlas (1), Vision Lab (2), Differential (3), Flashes (4), Case (5),
   Optics (6)**. `Mode::ALL` drives the top bar; `on_key` maps 1–6.
 - New crates/modules: `oculum-core/src/ddx.rs` (pure data + tests for 7 mechanistic domains, 3
-  pattern lanes, 4 flash mechanisms); `crates/oculum/src/ddx_ui.rs` (decision tree view);
-  `crates/oculum/src/flashes_ui.rs` (animated flash simulation); `raster.rs` adds
+  pattern lanes, 4 flash mechanisms); `crates/oculum/src/ddx.rs` (decision tree view);
+  `crates/oculum/src/flashes.rs` (animated flash simulation); `raster.rs` adds
   `render_flash_circuit` and `render_flash_view` plus cache fields `flash_circuit`/`flash_view`.
 - `theme.rs` now owns the flat CAD palette, `Metrics` responsive layout helper, `flat_panel`,
   `panel_rail`, `section_card`, panel strips, × close buttons, rectangular controls and sliders.

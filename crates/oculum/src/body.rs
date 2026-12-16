@@ -9,9 +9,11 @@ use rune::{
 };
 use serde::Deserialize;
 use std::sync::OnceLock;
+#[cfg(target_arch = "wasm32")]
+mod gpu;
 mod muscles;
-mod tree;
 mod phone;
+mod tree;
 
 pub const LAYERS: [(&str, &str, u32, &str); 16] = [
     (
@@ -579,7 +581,7 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     let mut colors = vec![0; catalog().parts.len() + 1];
     let paint = |p: &Part| {
         if p.pack() == 25 {
-            return crate::mr_eye::TISSUES[(p.id.as_bytes().last().unwrap() - b'0') as usize].1;
+            return crate::eye::mri::TISSUES[(p.id.as_bytes().last().unwrap() - b'0') as usize].1;
         }
         let name = p.name.to_ascii_lowercase();
         match p.layer {
@@ -641,7 +643,7 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
                 paint(p)
             };
     }
-    crate::body_gpu::submit(crate::body_gpu::Job {
+    gpu::submit(gpu::Job {
         width,
         height,
         key,
@@ -661,7 +663,7 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     }
     b.last_frame=t;
     #[cfg(target_arch = "wasm32")]
-    if let Some(result) = crate::body_gpu::take() {
+    if let Some(result) = gpu::take() {
         match result {
             Ok(frame) => {
                 b.key = frame.key;
@@ -999,7 +1001,7 @@ fn system_tree(b: &Body) -> El {
             }
             return menu
                 .child(button("2D MRI slices", false, move |s| {
-                    crate::mr_eye::open_group(s, female)
+                    crate::eye::mri::open_group(s, female)
                 }))
                 .child(button("3D eye connections", false, |s| connections(s, 0)))
                 .child(button("Whole eye", false, open_eye));
@@ -1016,7 +1018,7 @@ fn system_tree(b: &Body) -> El {
             menu = menu.child(button(*name, i == b.subsection, move |s| connections(s, i)));
         }
         return menu.child(button("Whole eye · 3D / 2D",false,open_eye))
-            .child(button("Orbital MRI",false,crate::mr_eye::open))
+            .child(button("Orbital MRI",false,crate::eye::mri::open))
             .child(para("Z-Anatomy · right orbit. Clear media omitted to expose the iris. Select a structure for detail.",10.0,MUTED));
     }
     if b.system == 1 {
@@ -1912,7 +1914,7 @@ fn resources(imaging: bool) -> El {
         let mut panel=col().w_full().gap(13.0).child(heading("IMAGING",|s|s.body.resources=false))
             .child(section_title("Anatomical sections"))
         .child(chip("Slice this model",false,|s|{s.body.plane=3;s.body.cut=0.0;s.body.resources=false;}))
-        .child(chip("MR-Eye · T1 and 3D surfaces",false,crate::mr_eye::open))
+        .child(chip("MR-Eye · T1 and 3D surfaces",false,crate::eye::mri::open))
             .child(rule_line()).child(eyebrow("EXTERNAL COLLECTIONS"))
             .child(lead("Open the corresponding collection at Easy Anat. Clinical scans are separate from the model."));
         for (title, url) in [

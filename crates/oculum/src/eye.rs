@@ -1,14 +1,19 @@
 //! Uniform packing, camera presets and label projection for the procedural eye shader.
 
+pub(crate) mod mri;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod tiles;
+pub(crate) mod view;
+
 use oculum_core::STRUCTURES;
 use oculum_vision::{AuraMode, ScenarioId, clamp, smoothstep, vasospasm_envelope};
 use rune::{ElementShader, ShaderUniforms};
 
 use crate::state::{AppState, CameraPreset, SlicePlane, pupil_radius_for_light};
 
-pub const EYE_WGSL: &str = include_str!("eye.wgsl");
-pub const PREVIEW_WGSL: &str = include_str!("eye_preview.wgsl");
-const RESAMPLE_WGSL: &str = include_str!("resample.wgsl");
+pub const EYE_WGSL: &str = include_str!("eye/model.wgsl");
+pub const PREVIEW_WGSL: &str = include_str!("eye/preview.wgsl");
+const RESAMPLE_WGSL: &str = include_str!("eye/resample.wgsl");
 
 /// Bound the number of rays independently of layout size. The enclosing
 /// element keeps its native hit coordinates; only the image gets resampled.
@@ -56,7 +61,7 @@ pub fn set_section_fit(aspect: f32, col_center_frac: f32, col_width_frac: f32) {
     let qoff = (col_center_frac * 2.0 - 1.0) * aspect;
     SECTION_FIT.with(|f| f.set([half, qoff]));
 }
-/// Offset (mm) of the section plane from the optic axis along its normal (matches eye.wgsl).
+/// Offset (mm) of the section plane from the optic axis along its normal (matches eye/model.wgsl).
 pub const SECTION_OFFSET_MM: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug)]
@@ -152,7 +157,7 @@ pub fn camera_cfg_for(state: &AppState) -> CamCfg {
 pub fn cam_basis(c: &CamCfg) -> ([f32; 3], [f32; 3]) {
     let dir = [c.yaw.sin() * c.pitch.cos(), c.pitch.sin(), c.yaw.cos() * c.pitch.cos()];
     let fwd = norm(scale(dir, -1.0));
-    // Mirrored camera (see eye.wgsl): right eye shown with the correct laterality.
+    // Mirrored camera (see eye/model.wgsl): right eye shown with the correct laterality.
     let right = scale(norm(cross(fwd, [0.0, 1.0, 0.0])), -1.0);
     let up = scale(cross(right, fwd), -1.0);
     (right, up)
@@ -371,7 +376,7 @@ pub fn project_point(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32) -> 
 /// Projection with an explicit camera mirror (the eye renderer mirrors, the cell renderer not).
 pub fn project_point_m(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32, mirror: bool) -> Option<(f32, f32)> {
     if (cfg.view_mode - 1.0).abs() < 0.5 {
-        // Fundus camera (inverse of eye.wgsl): eye at (0, 0, 3) inside the vitreous looking -Z,
+        // Fundus camera (inverse of eye/model.wgsl): eye at (0, 0, 3) inside the vitreous looking -Z,
         // right vector mirrored so the optic disc (nasal, -X) is on screen right.
         let fovs = 1.0 / (cfg.fov_deg.to_radians() * 0.5).tan();
         let fwd = norm([cfg.yaw.sin() * cfg.pitch.cos(), cfg.pitch.sin(), -cfg.yaw.cos() * cfg.pitch.cos()]);
@@ -392,7 +397,7 @@ pub fn project_point_m(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32, m
         return Some((u * w, vv * h));
     }
     if cfg.view_mode > 2.5 {
-        // Inverse of the section mapping in eye.wgsl:
+        // Inverse of the section mapping in eye/model.wgsl:
         // p = e * (q.y * half) + (0, 0, target.z - q.x * half) + n * offset.
         let half = cfg.dist.max(0.5);
         let (qx, qy) = if cfg.pitch > 0.5 {
@@ -418,7 +423,7 @@ pub fn project_point_m(cfg: &CamCfg, aspect: f32, p: [f32; 3], w: f32, h: f32, m
     ];
     let ro = add(cfg.target, scale(dir, cfg.dist));
     let fwd = norm(sub(cfg.target, ro));
-    // Mirrored camera (see eye.wgsl): right eye shown with the correct laterality.
+    // Mirrored camera (see eye/model.wgsl): right eye shown with the correct laterality.
     let m = if mirror { -1.0 } else { 1.0 };
     let right = scale(norm(cross(fwd, [0.0, 1.0, 0.0])), m);
     let up = scale(cross(right, fwd), m);
@@ -489,7 +494,7 @@ pub fn anchor_for(id: &str, explode: f32) -> Option<[f32; 3]> {
 }
 
 /// Optic-nerve centre line (globe -> orbit -> optic canal -> chiasm); matches OC_N0..OC_N5 in
-/// eye.wgsl.
+/// eye/model.wgsl.
 const NERVE_PATH: [[f32; 3]; 6] = [
     [-4.07, 0.50, -10.6],
     [-5.0, 0.95, -18.0],
@@ -499,7 +504,7 @@ const NERVE_PATH: [[f32; 3]; 6] = [
     [-26.0, 5.8, -49.0],
 ];
 
-/// Optic-nerve axis (x, y) at depth z (matches `oc_nerve_axis` in eye.wgsl).
+/// Optic-nerve axis (x, y) at depth z (matches `oc_nerve_axis` in eye/model.wgsl).
 fn nerve_axis(z: f32) -> [f32; 2] {
     let mut a = [NERVE_PATH[0][0], NERVE_PATH[0][1]];
     for w in NERVE_PATH.windows(2) {
