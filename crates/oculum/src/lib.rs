@@ -226,6 +226,18 @@ fn render_controls(s: &AppState, w: f32) -> El {
 
 fn topbar(s: &AppState, w: f32) -> El {
     if w<860. {
+        if s.mode==Mode::Atlas && s.mri.is_none(){
+            let panel = |label: &'static str, id: u8| {
+                button(label, s.phone_sheet==id, move |s: &mut AppState| {
+                    s.phone_sheet = if s.phone_sheet==id {0} else {id};
+                }).h(33.)
+            };
+            return row().w_full().h(TOPBAR_H).px(8.).center_y().justify_between()
+                .child(panel("Systems",1))
+                .child(eye::view::dim_switch(s))
+                .child(row().gap(CONTROL_GAP).child(panel("Details",2))
+                    .child(button("⋯",false,|s|s.phone_sheet=3).label("More").w(32.).h(33.)));
+        }
         let controls=if s.mode==Mode::Atlas && s.mri.is_none(){
             eye::view::dim_switch(s)
         }else{
@@ -383,6 +395,9 @@ fn tour_controls(s: &AppState) -> El {
 
 fn footer(s: &AppState, w: f32) -> El {
     if w<860.{
+        if s.mode==Mode::Atlas && s.mri.is_none(){
+            return body::phone_nav(s, w, FOOTER_H);
+        }
         let mut bar=row().w_full().center_y().h(FOOTER_H).px(5.).gap(4.).fill(PANEL);
         for (i,label) in [(1,if s.mode==Mode::Simulation{"Causes"}else{"Systems"}),(2,"Details"),(3,"More")]{
             bar=bar.child(button(label,s.phone_sheet==i,move|s|s.phone_sheet=if s.phone_sheet==i{0}else{i}).h(34.).grow(1.));

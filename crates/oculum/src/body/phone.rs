@@ -143,12 +143,15 @@ fn target(label: &'static str, action: impl Fn(&mut AppState) + 'static) -> El {
         })
 }
 
-fn nav(mode: Sheet, w: f32, y: f32) -> El {
+/// Shared five-tab phone navigation. It stays mounted when the Eye workspace is
+/// open, so switching between the body atlas and the eye never removes the bar.
+pub(crate) fn nav_bar(s: &AppState, w: f32, height: f32) -> El {
+    let on_eye = !s.body.active;
+    let mode = current(&s.body);
     let mut bar = row()
         .key("phone-nav")
-        .absolute(0., y)
         .w_full()
-        .h(56.)
+        .h(height)
         .px(5.)
         .center_y()
         .fill(INSET)
@@ -159,13 +162,24 @@ fn nav(mode: Sheet, w: f32, y: f32) -> El {
         ("Library", &BOOKS, Sheet::Library),
         ("Other", &DOTS, Sheet::More),
     ] {
-        let active = match page {
-            Sheet::None => !matches!(mode, Sheet::Library | Sheet::Imaging | Sheet::More),
-            Sheet::More => matches!(mode, Sheet::More | Sheet::Library),
-            Sheet::Library => false,
-            _ => page == mode,
-        };
-        bar = bar.child(tab(label, glyph, active, w, move |s| {
+        let active = !on_eye
+            && match page {
+                Sheet::None => !matches!(mode, Sheet::Library | Sheet::Imaging | Sheet::More),
+                Sheet::More => matches!(mode, Sheet::More | Sheet::Library),
+                Sheet::Library => false,
+                _ => page == mode,
+            };
+        bar = bar.child(tab(label, glyph, active, w, height, move |s| {
+            if !s.body.active {
+                show_body(s);
+                match page {
+                    Sheet::Imaging => imaging::open(s),
+                    Sheet::Library => library::open(s),
+                    Sheet::None => open(s, Sheet::Systems),
+                    _ => open(s, Sheet::More),
+                }
+                return;
+            }
             if page == Sheet::Imaging {
                 imaging::open(s);
                 return;
@@ -174,15 +188,16 @@ fn nav(mode: Sheet, w: f32, y: f32) -> El {
                 library::open(s);
                 return;
             }
-            let next = match (page, mode) {
+            let current_mode = current(&s.body);
+            let next = match (page, current_mode) {
                 (Sheet::None, Sheet::None) => Sheet::Systems,
-                _ if page == mode => Sheet::None,
+                _ if page == current_mode => Sheet::None,
                 _ => page,
             };
             open(s, next);
         }));
     }
-    bar.child(tab("Eye", &EYE, false, w, open_eye))
+    bar.child(tab("Eye", &EYE, on_eye, w, height, open_eye))
 }
 
 fn tab(
@@ -190,19 +205,21 @@ fn tab(
     glyph: &'static Icon,
     active: bool,
     w: f32,
+    height: f32,
     action: impl Fn(&mut AppState) + 'static,
 ) -> El {
+    let tall = height >= 54.;
     let ink = if active { TEXT } else { DIM };
     target(label, action)
         .w((w - 10.) / 5.)
-        .h(54.)
+        .h((height - 2.).max(40.))
         .radius(10.)
         .child(
             col()
                 .center()
-                .gap(3.)
-                .child(icon(glyph, 20.).color(ink))
-                .child(txt(label, 9.3, 600., ink)),
+                .gap(if tall { 3. } else { 1. })
+                .child(icon(glyph, if tall { 20. } else { 18. }).color(ink))
+                .child(txt(label, if tall { 9.3 } else { 8.8 }, 600., ink)),
         )
 }
 
@@ -648,7 +665,7 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32, cx: &Cx<AppState>
     if matches!(mode, Sheet::None | Sheet::Tools) {
         root = root.child(shortcuts(s, w, shortcuts_y, mode == Sheet::Tools));
     }
-    root.child(nav(mode, w, bottom))
+    root.child(nav_bar(s, w, 56.).absolute(0., bottom))
 }
 
 #[cfg(test)]

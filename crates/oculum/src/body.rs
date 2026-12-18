@@ -1194,6 +1194,11 @@ const SYSTEMS: [(&str, u32, &str); 9] = [
     ),
 ];
 
+/// The same phone tab bar used by the body atlas, reused by the mobile Eye workspace.
+pub(crate) fn phone_nav(s: &AppState, w: f32, height: f32) -> El {
+    phone::nav_bar(s, w, height)
+}
+
 pub(crate) fn open_eye(s: &mut AppState) {
     #[cfg(target_arch = "wasm32")]
     film::clear();

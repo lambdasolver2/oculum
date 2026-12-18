@@ -307,6 +307,60 @@ fn drifted_two_finger_gesture_over_phone_controls_stays_inert() {
 }
 
 #[test]
+fn phone_eye_workspace_keeps_the_bottom_tab_bar() {
+    for (width, height) in [(320., 568.), (375., 667.), (390., 844.)] {
+        let mut rt = Runtime::new(
+            AppState::new(),
+            crate::view,
+            (width, height),
+            rune::Env::new(true, 2.),
+        );
+        rt.frame(1. / 60.);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        rt.click_by_role("button", "Eye");
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(!rt.state.body.active, "Eye workspace open at {width}");
+        let rows = rt.elements();
+        let nav = rows
+            .iter()
+            .find(|e| e.key.as_deref() == Some("phone-nav"))
+            .unwrap_or_else(|| panic!("mobile bottom bar missing on Eye at {width}"));
+        assert!(
+            (nav.rect[1] + nav.rect[3] - height as f32).abs() < 1.0,
+            "bottom bar not anchored at {width}: {:?}",
+            nav.rect
+        );
+        let has = |name: &str| {
+            rows.iter().any(|e| {
+                e.label.as_deref() == Some(name) || e.text.as_deref() == Some(name)
+            })
+        };
+        for label in ["Explore", "Imaging", "Library", "Other", "Eye"] {
+            assert!(has(label), "{label} tab missing on Eye at {width}");
+        }
+        for label in ["Systems", "Details"] {
+            assert!(has(label), "{label} panel control missing on Eye at {width}");
+        }
+        let warnings = rt.overflow_warnings();
+        assert!(warnings.is_empty(), "Eye phone chrome overflow at {width}: {warnings:?}");
+        // The Eye panels remain reachable, and Explore returns to the body atlas.
+        rt.click_by_role("button", "Systems");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.phone_sheet, 1);
+        rt.click_by_role("button", "Systems");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.phone_sheet, 0);
+        rt.click_by_role("button", "Explore");
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.state.body.active);
+        assert_eq!(phone::current(&rt.state.body), phone::Sheet::Systems);
+    }
+}
+
+#[test]
 fn eye_and_cells_pinch_zoom_and_two_finger_pan() {
     use rune::TouchPhase::{Ended, Moved, Started};
     let (width, height) = (1180., 820.);
