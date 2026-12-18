@@ -219,6 +219,9 @@ impl Frame {
             && a[34..] == b[34..]
     }
 }
+/// Primes the Eye device and shader with one small draft frame while the atlas
+/// rests. Full-size frames are left for the Eye tab, so touch input on the
+/// skeleton is never left waiting behind a background multi-megapixel render.
 pub(crate) fn warm(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     if s.camera != CameraPreset::Home || s.micro {
         return;
@@ -230,7 +233,6 @@ pub(crate) fn warm(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         v.warmed = true;
         let m = crate::theme::Metrics::atlas(w, h, true, false);
         let [_, _, width, height, _, _] = eye::view::geometry(s, &m, false);
-        let [_, _, sw, sh, _, _] = eye::view::geometry(s, &m, true);
         let aspect = width / height;
         eye::set_section_fit(aspect, 0.5, 1.);
         let scene = Scene {
@@ -239,11 +241,24 @@ pub(crate) fn warm(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             w: width.ceil() as u32,
             h: height.ceil() as u32,
         };
-        v.initial = Some(alternate_scene(s, scene, [sw, sh]));
-        retina::plan(s, &m, cx.env().scale);
         v.prefetch = Some(scene);
-        v.dispatch(scene, Quality::Still);
+        v.dispatch(scene, Quality::Moving);
         cx.wake_at_unix(cx.unix_ms() + 100);
+    });
+}
+
+/// Drops the background Eye warm-up when the user starts touching the skeleton,
+/// so its remaining work cannot delay the next gesture.
+pub(crate) fn release_background() {
+    VIEW.with_borrow_mut(|v| {
+        if v.prefetch.is_none() && v.initial.is_none() {
+            return;
+        }
+        if v.busy[MODEL] {
+            worker::cancel();
+        }
+        v.prefetch = None;
+        v.initial = None;
     });
 }
 
@@ -497,8 +512,10 @@ pub fn poll(s: &AppState, tx: &mut Tx) -> bool {
             match result {
                 Ok(Some(f)) if v.prefetch == Some(f.scene) && v.requested != Some(f.scene) => {
                     let index = usize::from(f.scene.camera == CameraPreset::Section);
-                    v.cached[index] = Some(f);
-                    v.prepared[index] = true;
+                    if f.quality == Quality::Still {
+                        v.cached[index] = Some(f);
+                        v.prepared[index] = true;
+                    }
                     v.prefetch = None;
                     if let Some(other) = v.initial.take() {
                         v.prefetch = Some(other);
@@ -593,7 +610,6 @@ async fn begin(frame: Frame) -> Result<(), String> {
         let output = buffer(bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let read = buffer(bytes, BufferUsages::MAP_READ | BufferUsages::COPY_DST);
         let preview = lane == PREVIEW;
-        let scope = dev.push_error_scope(ErrorFilter::Validation);
         let src = if lane == RETINA {
             crate::cells::CELLS_WGSL
         } else if preview {
@@ -601,9 +617,12 @@ async fn begin(frame: Frame) -> Result<(), String> {
         } else {
             EYE_WGSL
         };
+        let code = crate::picking::shader::tiles(src, preview);
+        crate::web::precompile(&dev, &code, "render_tile").await;
+        let scope = dev.push_error_scope(ErrorFilter::Validation);
         let module = dev.create_shader_module(ShaderModuleDescriptor {
             label: Some("Eye tiles"),
-            source: ShaderSource::Wgsl(crate::picking::shader::tiles(src, preview).into()),
+            source: ShaderSource::Wgsl(code.into()),
         });
         let pipe = dev.create_compute_pipeline(&ComputePipelineDescriptor {
             label: None,

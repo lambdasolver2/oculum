@@ -21,7 +21,8 @@ fn image(r: &Viewer, plane: usize, width: f32, height: f32) -> El {
             r.slice(plane) + 1
         ))
         .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
-            if e.dy == 0. {
+            // A two-finger touch drag reports every few points: not a slice per event.
+            if e.dy == 0. || e.touch {
                 return false;
             }
             let r = edit(s);

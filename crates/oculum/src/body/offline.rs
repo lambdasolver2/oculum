@@ -15,17 +15,28 @@ thread_local! {
     static STATUS: Cell<Status> = const { Cell::new(Status::Idle) };
     static RUN: Cell<u32> = const { Cell::new(0) };
     static STARTED:Cell<bool> = const {Cell::new(false)};
+    static ALLOWED: Cell<bool> = const { Cell::new(false) };
+}
+/// Lets the background download run only while the atlas is at rest.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn allow(resting: bool) {
+    ALLOWED.set(resting);
 }
 /// Called once after the first skeleton settles. A single background
 /// transfer at a time leaves room for an immediately selected system.
+/// On a metered connection or a phone/tablet the files load only when needed,
+/// or when the user saves the atlas from the Offline panel.
 #[cfg(target_arch = "wasm32")]
 pub(super) fn background() {
-    if STARTED.replace(true) || STATUS.get() != Status::Idle {
+    if STATUS.get() != Status::Idle || crate::web::metered() || crate::web::handheld() {
+        return;
+    }
+    if STARTED.replace(true) {
         return;
     }
     let run = RUN.get();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = save(run).await;
+        let result = save(run, true).await;
         if RUN.get() == run {
             STATUS.set(if result.is_ok() {
                 Status::Done
@@ -36,7 +47,7 @@ pub(super) fn background() {
     });
 }
 #[cfg(target_arch = "wasm32")]
-async fn save(run: u32) -> Result<(), wasm_bindgen::JsValue> {
+async fn save(run: u32, background: bool) -> Result<(), wasm_bindgen::JsValue> {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
     async fn get(url: &str) -> Result<web_sys::Response, wasm_bindgen::JsValue> {
@@ -68,6 +79,11 @@ async fn save(run: u32) -> Result<(), wasm_bindgen::JsValue> {
     });
     let mut missing = 0;
     for (i, path) in paths.into_iter().enumerate() {
+        // The system the user just opened downloads first; an automatic
+        // background pass also yields while the app is being touched.
+        while (super::gpu::loading() || (background && !ALLOWED.get())) && RUN.get() == run {
+            crate::web::sleep(250).await;
+        }
         if RUN.get() != run {
             return Ok(());
         }
@@ -122,7 +138,7 @@ pub(super) fn panel(w: f32, h: f32, cx: &mut Cx<AppState>) -> El {
                 {
                     STATUS.set(Status::Saving(0,0));
                     wasm_bindgen_futures::spawn_local(async move{
-                        let ok=save(run).await.is_ok();
+                        let ok=save(run, false).await.is_ok();
                         if RUN.get()==run {STATUS.set(if ok{Status::Done}else{Status::Error});}
                     });
                 }

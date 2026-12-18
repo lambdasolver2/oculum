@@ -130,6 +130,10 @@ impl Volumes {
         }
         panel = panel
             .on_wheel(|s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
+                // A two-finger touch drag reports every few points: not a slice per event.
+                if e.touch {
+                    return false;
+                }
                 if e.dy != 0. {
                     s.body.volumes.step(e.dy.signum() as i32);
                     tx.instant();

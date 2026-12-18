@@ -49,8 +49,15 @@ fn stage(v: &Viewer, w: f32, h: f32) -> El {
             }
         })
         .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
-            let d = e.ticks.filter(|d| d.abs() > 0.001).unwrap_or(e.dy * 0.012);
-            edit(s).zoom((0.15 * d).exp(), [e.x / w - 0.5, e.y / h - 0.5]);
+            let v = edit(s);
+            if e.touch {
+                // Two-finger touch drag pans, matching Shift-drag.
+                v.camera.pan = [v.camera.pan[0] + e.dx / w, v.camera.pan[1] + e.dy / h];
+                v.hover = 0;
+            } else {
+                let d = e.ticks.filter(|d| d.abs() > 0.001).unwrap_or(e.dy * 0.012);
+                v.zoom((0.15 * d).exp(), [e.x / w - 0.5, e.y / h - 0.5]);
+            }
             tx.instant();
             true
         })

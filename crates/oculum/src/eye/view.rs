@@ -980,6 +980,10 @@ pub(crate) fn slice_scrollbar(s: &AppState, x: f32, y: f32, h: f32) -> El {
             tx.wake_after(REFINE_DELAY);
         })
         .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+            // Two-finger touch pan reports as a touch wheel on whatever is under the midpoint.
+            if ev.touch {
+                return false;
+            }
             let raw = if ev.dy.abs() > 0.01 { ev.dy } else { ev.dx };
             let steps = if let Some(t) = ev.ticks { t } else if ev.precise { raw * 0.02 } else { raw.signum() };
             if steps.abs() < 1e-4 {
@@ -1535,7 +1539,24 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let viewport = el()
         .absolute(x, y)
         .size(w, h)
-        .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+        .on_wheel(move |s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+            if ev.touch {
+                // Two fingers moving together pan; their spread arrives as magnify.
+                if s.camera == CameraPreset::Fundus {
+                    return false;
+                }
+                if s.camera == CameraPreset::Section {
+                    let k = 2.0 / h.max(1.0);
+                    s.pan = [s.pan[0] + ev.dx * k, s.pan[1] - ev.dy * k];
+                } else {
+                    let k = crate::eye::mm_per_px(&crate::eye::camera_cfg_for(s), h);
+                    s.pan = [s.pan[0] - ev.dx * k, s.pan[1] + ev.dy * k];
+                }
+                s.mark_interaction();
+                tx.instant();
+                tx.wake_after(REFINE_DELAY);
+                return true;
+            }
             // Rune reports positive dy/ticks as "wheel up" (content moved down), which is
             // the natural zoom-in direction. Pixel-precise trackpad deltas scale smoothly;
             // notched wheels step about 15% per line.
@@ -1560,8 +1581,9 @@ fn atlas_stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             true
         })
         .on_magnify(|s: &mut AppState, ev: MagnifyEvent, tx: &mut Tx| {
+            // Accept the zero-delta Began: declining it gives the whole pinch away.
             if ev.delta.abs() < 1e-5 {
-                return false;
+                return true;
             }
             s.zoom_by((1.0_f32 + ev.delta).clamp(0.6_f32, 1.4_f32));
             s.mark_interaction();

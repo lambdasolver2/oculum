@@ -45,6 +45,17 @@ thread_local! {
     static GPU: RefCell<Option<Studio>> = const { RefCell::new(None) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static FRAME: Cell<Option<Result<Frame,String>>> = const { Cell::new(None) };
+    static STARTED: Cell<f64> = const { Cell::new(0.) };
+    static LOADING: Cell<bool> = const { Cell::new(false) };
+}
+/// A mesh pack is downloading for the current view.
+pub(super) fn loading() -> bool {
+    LOADING.get()
+}
+/// Inflated pack contents, kept in the browser's memory when it can inflate them.
+enum Mesh {
+    Js(js_sys::Uint8Array),
+    Wasm(Vec<u8>),
 }
 pub fn take() -> Option<Result<Frame, String>> {
     FRAME.take()
@@ -53,6 +64,7 @@ pub fn submit(job: Job) {
     if BUSY.replace(true) {
         return;
     }
+    STARTED.set(crate::perf::now());
     spawn_local(async move {
         let result = prepare(&job).await;
         if let Err(message) = result {
@@ -64,6 +76,7 @@ pub fn submit(job: Job) {
 }
 fn finish(frame: Result<Frame, String>) {
     BUSY.set(false);
+    crate::perf::mark("body-frame", crate::perf::now() - STARTED.get());
     if let Ok(ref f) = frame {
         if super::film::capture(f) {
             return;
@@ -142,6 +155,12 @@ async fn prepare(job: &Job) -> Result<(), String> {
             if !response.ok() {
                 return None;
             }
+            // Native inflation keeps the page responsive while a large pack
+            // arrives and never copies the archive into wasm memory.
+            if let Some(inflated) = crate::web::gunzip(&response).await {
+                let data = inflated.ok()?;
+                return (data.length() as usize == v + n * 4).then_some(Mesh::Js(data));
+            }
             let bytes = JsFuture::from(response.array_buffer().ok()?).await.ok()?;
             let bytes = js_sys::Uint8Array::new(&bytes).to_vec();
             let mut raw = Vec::with_capacity(v + n * 4);
@@ -149,17 +168,30 @@ async fn prepare(job: &Job) -> Result<(), String> {
                 .take((v + n * 4 + 1) as u64)
                 .read_to_end(&mut raw)
                 .ok()?;
-            (raw.len() == v + n * 4).then_some(raw)
+            (raw.len() == v + n * 4).then_some(Mesh::Wasm(raw))
         };
-        let raw = match load(0).await {
-            Some(raw) => raw,
-            None => load(1).await.ok_or_else(error)?,
+        LOADING.set(true);
+        let mesh = match load(0).await {
+            Some(mesh) => Some(mesh),
+            None => load(1).await,
         };
+        LOADING.set(false);
+        let mesh = mesh.ok_or_else(error)?;
         GPU.with_borrow_mut(|g| {
             let g = g.as_mut().unwrap();
+            let (vertices, indices) = match &mesh {
+                Mesh::Js(data) => (
+                    g.upload_js(data, 0, v, BufferUsages::VERTEX),
+                    g.upload_js(data, v, n * 4, BufferUsages::INDEX),
+                ),
+                Mesh::Wasm(raw) => (
+                    g.upload(&raw[..v], BufferUsages::VERTEX),
+                    g.upload(&raw[v..], BufferUsages::INDEX),
+                ),
+            };
             g.layers[i] = Some(Layer {
-                vertices: g.upload(&raw[..v], BufferUsages::VERTEX),
-                indices: g.upload(&raw[v..], BufferUsages::INDEX),
+                vertices,
+                indices,
                 ranges: catalog()
                     .parts
                     .iter()
@@ -243,6 +275,20 @@ impl Studio {
             contents,
             usage,
         })
+    }
+    /// Uploads `data[offset..offset + size]` straight from the browser's buffer.
+    fn upload_js(&self, data: &js_sys::Uint8Array, offset: usize, size: usize, usage: BufferUsages) -> Buffer {
+        let buffer = self.dev.create_buffer(&BufferDescriptor {
+            label: None,
+            size: size.max(4) as u64,
+            usage: usage | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if size > 0 && !crate::web::write(&self.queue, &buffer, data, offset as u32, size as u32) {
+            let bytes = data.subarray(offset as u32, (offset + size) as u32).to_vec();
+            self.queue.write_buffer(&buffer, 0, &bytes);
+        }
+        buffer
     }
     fn draw(&self, mut job: Job) {
         let Job {

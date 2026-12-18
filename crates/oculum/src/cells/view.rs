@@ -619,12 +619,27 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
     let (surface,status)=crate::eye::tiles::retina::surface(s,cx,m.w,m.main_h,aspect,draft,budget);
     #[cfg(not(target_arch="wasm32"))]
     let (surface,status)=(crate::eye::raster_layer(cell_shader(s,aspect,draft),m.w,m.main_h,budget),cx.shader_status(&super::shader_spec()));
+    let main_h = m.main_h;
     let mut host = el()
         .key("atlas-host")
         .w_full()
         .h_full()
         .fill(STAGE)
-        .on_wheel(|s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+        .on_wheel(move |s: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
+            if ev.touch {
+                // Two fingers moving together pan, as right-drag does.
+                if two_d(s) {
+                    let k = 2.0 / main_h.max(1.0);
+                    s.pan = [s.pan[0] + ev.dx * k, s.pan[1] - ev.dy * k];
+                } else {
+                    let k = crate::eye::mm_per_px(&crate::cells::cell_cfg(s), main_h);
+                    s.pan = [s.pan[0] - ev.dx * k, s.pan[1] + ev.dy * k];
+                }
+                s.mark_interaction();
+                tx.instant();
+                tx.wake_after(std::time::Duration::from_millis(60));
+                return true;
+            }
             let raw = if ev.dy.abs() > 0.01 { ev.dy } else { ev.dx };
             if raw.abs() < 0.001 && ev.ticks.is_none() {
                 return false;
@@ -653,8 +668,9 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
             true
         })
         .on_magnify(|s: &mut AppState, ev: MagnifyEvent, tx: &mut Tx| {
+            // Accept the zero-delta Began: declining it gives the whole pinch away.
             if ev.delta.abs() < 1e-5 {
-                return false;
+                return true;
             }
             s.zoom = (s.zoom * (1.0 + ev.delta).clamp(0.6, 1.4)).clamp(0.45, 4.0);
             s.mark_interaction();
@@ -709,7 +725,8 @@ fn stage(s: &AppState, cx: &mut Cx<AppState>, m: &Metrics) -> El {
                     }
                     Phase::Up => {
                         s.pointer_drag = false;
-                        if d.dx.abs() + d.dy.abs() < 5.0 {
+                        // A cancelled press is the first finger of a pinch, not a tap.
+                        if !d.cancelled() && d.dx.abs() + d.dy.abs() < 5.0 {
                             crate::picking::request(s, tx, d.w, d.h, d.x, d.y, true);
                         } else {
                             s.mark_interaction();

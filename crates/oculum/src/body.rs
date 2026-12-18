@@ -4,8 +4,8 @@ use crate::{
     theme::*,
 };
 use rune::{
-    Color, Cx, Drag, El, Key, Phase, Pixels, ScrollSpec, TextEdit, Tx, WheelEvent, col, el, row,
-    text_input,
+    Color, Cx, Drag, El, GesturePhase, Key, Phase, Pixels, ScrollSpec, TextEdit, Tx, WheelEvent,
+    col, el, row, text_input,
 };
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -456,6 +456,44 @@ impl Body {
         self.pan = [px, py];
         self.flight = None;
     }
+    /// Screen offset the renderer adds to `pan`: panel clearance and phone framing.
+    fn shift(&self, w: f32) -> [f32; 2] {
+        let context = self.system == 0
+            && self.tree.scene.is_some()
+            && self.plane == 0
+            && self.mask() & 1 != 0
+            && !self.landmarks;
+        let wide = self.left && self.selected.is_none() && w >= 980.;
+        [
+            if self.plane != 0 && wide {
+                198. / w
+            } else if context && wide {
+                286. / w
+            } else {
+                0.
+            },
+            if w < 860. && self.region == 0 && self.only.is_none() {
+                0.10
+            } else {
+                0.
+            },
+        ]
+    }
+    /// Zooms by `factor` (> 1 magnifies) keeping window point (x, y) in place.
+    fn zoom_at(&mut self, factor: f32, x: f32, y: f32, w: f32, h: f32) {
+        let half = (self.half / factor.max(0.2)).clamp(0.002, 3.0);
+        let f = self.half / half;
+        let [sx, sy] = self.shift(w);
+        let m = [2. * x / w - 1. - sx, 1. - 2. * y / h - sy];
+        if m.iter().all(|v| v.is_finite()) {
+            self.pan = [m[0] - f * (m[0] - self.pan[0]), m[1] - f * (m[1] - self.pan[1])];
+        }
+        self.half = half;
+    }
+    /// Two-finger touch drag moves the model with the fingers.
+    fn pan_by(&mut self, dx: f32, dy: f32, w: f32, h: f32) {
+        self.pan = [self.pan[0] + 2. * dx / w, self.pan[1] - 2. * dy / h];
+    }
     fn region(&mut self, i: usize) {
         self.previous = None;
         self.fly(0.06);
@@ -784,6 +822,7 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         motion[1..].fill(0.);
     }
     let [x, y, z, half, yaw, pitch, px, py] = b.pose();
+    let [sx, sy] = b.shift(w);
     let view = [
         x,
         y,
@@ -809,18 +848,8 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
             b.selected.map_or(0, |i| i + 1) as f32
         },
         b.style as f32,
-        px + if b.plane != 0 && b.left && b.selected.is_none() && w >= 980. {
-            198. / w
-        } else if context && b.left && b.selected.is_none() && w >= 980. {
-            286. / w
-        } else {
-            0.
-        },
-        py + if w < 860. && b.region == 0 && b.only.is_none() {
-            0.10
-        } else {
-            0.
-        },
+        px + sx,
+        py + sy,
         if b.dragging || b.flight.is_some() {
             0.0
         } else {
@@ -2401,7 +2430,34 @@ fn credits() -> El {
     }
     content
 }
+/// True once the atlas has been still for a moment. Background preparation
+/// (eye shaders, offline files) then never competes with the first gestures.
+#[cfg(all(target_arch = "wasm32", not(feature = "review")))]
+fn calm(still: bool, cx: &mut Cx<AppState>) -> bool {
+    thread_local! {
+        static SINCE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    }
+    let now = cx.unix_ms() as f64;
+    if !still {
+        crate::eye::tiles::release_background();
+        SINCE.set(None);
+        return false;
+    }
+    // Phones and tablets get a longer quiet spell: an eye warm-up starts only
+    // after the initial skeleton and its entrance rotation are clearly over.
+    let delay = if crate::web::handheld() { 3500. } else { 1500. };
+    let since = SINCE.get().unwrap_or(now);
+    SINCE.set(Some(since));
+    if now - since < delay {
+        cx.wake_at_unix((since + delay) as _);
+        return false;
+    }
+    true
+}
 pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
+    crate::gesture::guard(body_view(s, cx, w, h))
+}
+fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     let b = &s.body;
     // Keep the measured root mounted in every workspace. Without it the
     // next layout pass falls back to desktop dimensions on narrow screens.
@@ -2437,10 +2493,19 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     {
         crate::publish_shader_state(!b.ids.is_empty(), b.error.is_some());
         #[cfg(not(feature = "review"))]
-        if !b.ids.is_empty() && b.flight.is_none() && !b.dragging {
-            crate::eye::tiles::prepare();
-            offline::background();
-            crate::eye::tiles::warm(s, cx, w, h);
+        {
+            let resting = calm(
+                !b.ids.is_empty() && b.flight.is_none() && !b.dragging && !b.muscle.playing,
+                cx,
+            );
+            offline::allow(resting);
+            if resting {
+                if !crate::web::handheld() {
+                    crate::eye::tiles::prepare();
+                    crate::eye::tiles::warm(s, cx, w, h);
+                }
+                offline::background();
+            }
         }
         render(s, cx, w, h);
     }
@@ -2466,16 +2531,33 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 s.body.hover = None
             }
         })
-        .on_wheel(|s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
-            s.body.interrupt();
-            let d = e.ticks.filter(|v| v.abs() > 0.001).unwrap_or(e.dy * 0.012);
-            s.body.half = (s.body.half * (-0.15 * d).exp()).clamp(0.002, 3.0);
+        .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
+            #[cfg(target_arch = "wasm32")]
+            crate::eye::tiles::release_background();
+            let b = &mut s.body;
+            b.interrupt();
+            if e.touch {
+                // Two fingers moving together pan. Their spread arrives as magnify.
+                b.pan_by(e.dx, e.dy, w, h);
+                b.hover = None;
+                b.dragging = e.phase != GesturePhase::Ended;
+            } else {
+                let d = e.ticks.filter(|v| v.abs() > 0.001).unwrap_or(e.dy * 0.012);
+                b.half = (b.half * (-0.15 * d).exp()).clamp(0.002, 3.0);
+            }
             tx.instant();
             true
         })
-        .on_magnify(|s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
-            s.body.interrupt();
-            s.body.half = (s.body.half / (1.0 + e.delta).max(0.2)).clamp(0.002, 3.0);
+        .on_magnify(move |s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
+            #[cfg(target_arch = "wasm32")]
+            crate::eye::tiles::release_background();
+            let b = &mut s.body;
+            b.interrupt();
+            b.zoom_at(1.0 + e.delta, e.x, e.y, w, h);
+            if !e.wheel {
+                b.hover = None;
+                b.dragging = e.phase != GesturePhase::Ended;
+            }
             tx.instant();
             true
         })
@@ -2483,6 +2565,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             let b = &mut s.body;
             match d.phase {
                 Phase::Down => {
+                    #[cfg(target_arch = "wasm32")]
+                    crate::eye::tiles::release_background();
                     b.interrupt();
                     d.data = if d.press_mods().shift || d.press_mods().alt || d.press_mods().ctrl {
                         1.0
@@ -2506,7 +2590,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                     }
                 }
                 Phase::Up => {
-                    if !b.dragging && d.data == 0.0 {
+                    // A second finger cancels the first finger's press: that is
+                    // the start of a pinch or two-finger pan, never a tap.
+                    if !b.dragging && d.data == 0.0 && !d.cancelled() {
                         let hit = b.hit(d.x, d.y, d.w, d.h);
                         if let Some(i) = hit {
                             if s.sound {

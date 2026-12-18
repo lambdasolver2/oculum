@@ -87,7 +87,7 @@ outline!(
 );
 
 // Shared panels also dismiss themselves through the desktop visibility flags.
-fn current(b: &Body) -> Sheet {
+pub(super) fn current(b: &Body) -> Sheet {
     match b.phone {
         Sheet::Systems if !b.left => Sheet::None,
         Sheet::Library | Sheet::Imaging if !b.resources => Sheet::None,

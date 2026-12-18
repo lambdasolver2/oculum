@@ -93,6 +93,14 @@
     window.addEventListener('error', (e) => { if (window.__oculum?.frames) return; boot.classList.remove('gone'); fail(e.error || e.message); });
     window.addEventListener('unhandledrejection', (e) => { if (window.__oculum?.frames) return; boot.classList.remove('gone'); fail(e.reason); });
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // Pinch and two-finger pan belong to the atlas views. Safari would otherwise zoom the whole
+    // page, or open its tab overview, when a pinch starts over a panel without its own zoom.
+    for (const type of ['gesturestart', 'gesturechange']) {
+      document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+    }
+    document.addEventListener('touchmove', (e) => {
+      if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+    }, { passive: false });
     // Right / middle mouse drag on the canvas = pan. Rune drags use the primary button, and the
     // app pans on Shift+drag, so remap those gestures to Shift+primary and suppress the menu.
     {

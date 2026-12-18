@@ -1,6 +1,6 @@
 //! Native-plane teaching acquisitions from Open Knee(s), see scripts/exams.py.
 use crate::{eye::mri::cache::Asset, state::AppState, theme::*};
-use rune::{Color, Drag, El, Phase, Pixels, Tx, WheelEvent, col, el, row};
+use rune::{Color, Drag, El, MagnifyEvent, Phase, Pixels, Tx, WheelEvent, col, el, row};
 use std::rc::Rc;
 
 const PLANES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
@@ -20,6 +20,7 @@ pub(super) struct Exams {
     expanded: bool,
     sources: bool,
     drag: Option<bool>,
+    pinch: f32,
 }
 
 pub(super) fn open(s: &mut AppState) {
@@ -160,8 +161,21 @@ impl Exams {
             .child(
                 el().absolute(0., 0.)
                     .size(w, h)
+                    .on_magnify(|s: &mut AppState, e: MagnifyEvent, tx: &mut Tx| {
+                        let v = &mut s.body.exams;
+                        let steps = crate::gesture::zoom_steps(&mut v.pinch, &e, 1.2);
+                        if steps != 0 {
+                            v.magnify(steps);
+                            tx.instant();
+                        }
+                        true
+                    })
                     .on_wheel(|s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
                         let v = &mut s.body.exams;
+                        // One-finger vertical drags already move through slices.
+                        if e.touch {
+                            return false;
+                        }
                         if e.dy != 0. {
                             if e.mods.ctrl || e.mods.cmd {
                                 v.magnify(e.dy.signum() as i8);
@@ -176,6 +190,20 @@ impl Exams {
                         let v = &mut s.body.exams;
                         if d.phase == Phase::Down {
                             v.drag = None;
+                            return;
+                        }
+                        if d.phase == Phase::Up {
+                            if d.cancelled() {
+                                match v.drag {
+                                    Some(true) => {
+                                        v.contrast = d.data.round() as i8;
+                                        v.refresh();
+                                    }
+                                    Some(false) => v.seek(d.data),
+                                    None => {}
+                                }
+                                tx.instant();
+                            }
                             return;
                         }
                         if v.drag.is_none() && d.dx.abs().max(d.dy.abs()) >= 4. {

@@ -275,6 +275,18 @@ impl Reader {
                     Phase::Up => {}
                 }
             })
+            .on_wheel(move |s: &mut AppState, e: rune::WheelEvent, tx: &mut Tx| {
+                // Two-finger touch drag pans the zoomed plate; other wheels scroll the page.
+                let Some(a) = &mut s.body.archive.reader else {
+                    return false;
+                };
+                if !e.touch {
+                    return false;
+                }
+                a.center = constrain([a.center[0] - e.dx / scale, a.center[1] - e.dy / scale]);
+                tx.instant();
+                true
+            })
             .on_magnify(|s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
                 if let Some(a) = &mut s.body.archive.reader {
                     a.magnify(a.zoom * (1. + e.delta));

@@ -44,7 +44,7 @@ self.addEventListener('activate', event => {
   })());
 });
 
-async function download(store, path, background) {
+async function download(store, path, background, keep) {
   const url = new URL(path, root);
   for (let attempt = 0; ; attempt++) {
     try {
@@ -56,12 +56,20 @@ async function download(store, path, background) {
         cache: 'reload',
       });
       if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
-      try {
-        await store.put(key(path), response.clone());
-      } catch (error) {
-        if (background) throw error;
-        // A full cache must not prevent a foreground view from opening.
+      const save = store.put(key(path), response.clone());
+      if (background) {
+        try {
+          await save;
+        } catch (error) {
+          throw error;
+        }
+        return response;
       }
+      // Hand the foreground response to the page at once; the cache copy
+      // finishes in parallel, kept alive by the fetch event's waitUntil.
+      keep(save.catch(() => {
+        // A full cache must not prevent a foreground view from opening.
+      }));
       return response;
     } catch (error) {
       if (error.name === 'QuotaExceededError' || attempt >= 2) throw error;
@@ -69,15 +77,23 @@ async function download(store, path, background) {
   }
 }
 
-async function load(path, background, retry) {
+async function load(path, background, retry, keep = () => {}) {
   const store = await caches.open(cacheName);
   const saved = await store.match(key(path), {ignoreVary:true});
   if (saved && !retry) return saved;
-  // A click can request the same image as the background preloader.
-  if (!pending.has(path)) {
-    pending.set(path, download(store, path, background).finally(() => pending.delete(path)));
+  // A click can request the same file as the background preloader, but it
+  // must not queue behind a low-priority transfer or a retry.
+  let entry = pending.get(path);
+  if (!entry || retry || (entry.background && !background)) {
+    const next = { background, promise: null };
+    next.promise = download(store, path, background, keep);
+    pending.set(path, next);
+    next.promise.then(() => {}, () => {}).finally(() => {
+      if (pending.get(path) === next) pending.delete(path);
+    });
+    entry = next;
   }
-  return (await pending.get(path)).clone();
+  return (await entry.promise).clone();
 }
 
 self.addEventListener('fetch', event => {
@@ -101,5 +117,15 @@ self.addEventListener('fetch', event => {
   if (!known(path)) return;
   const retry = request.cache === 'no-store' || Number(url.searchParams.get('attempt')) > 0 ||
     Number(url.searchParams.get('r')) > 0;
-  event.respondWith(load(path, false, retry).catch(() => fetch(request)));
+  const waits = [];
+  let release;
+  const keepAlive = new Promise(resolve => { release = resolve; });
+  event.waitUntil(keepAlive);
+  const response = load(path, false, retry, save => waits.push(Promise.resolve(save)))
+    .catch(() => fetch(request));
+  event.respondWith(response);
+  Promise.resolve(response).then(
+    () => Promise.allSettled(waits).then(release),
+    () => release()
+  );
 });

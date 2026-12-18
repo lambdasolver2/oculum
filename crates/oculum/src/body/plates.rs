@@ -567,14 +567,18 @@ pub(super) fn overlay(s: &AppState, w: f32, h: f32) -> El {
     let stage = el()
         .absolute(0., 0.)
         .size(w, h)
-        .on_wheel(|s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
-            let delta = e.ticks.filter(|v| v.abs() > 0.001).unwrap_or(e.dy * 0.012);
-            s.body.half = (s.body.half * (-0.15 * delta).exp()).clamp(0.002, 3.);
+        .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
+            if e.touch {
+                s.body.pan_by(e.dx, e.dy, w, h);
+            } else {
+                let delta = e.ticks.filter(|v| v.abs() > 0.001).unwrap_or(e.dy * 0.012);
+                s.body.half = (s.body.half * (-0.15 * delta).exp()).clamp(0.002, 3.);
+            }
             tx.instant();
             true
         })
-        .on_magnify(|s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
-            s.body.half = (s.body.half / (1. + e.delta).max(0.2)).clamp(0.002, 3.);
+        .on_magnify(move |s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
+            s.body.zoom_at(1. + e.delta, e.x, e.y, w, h);
             tx.instant();
             true
         })
@@ -595,7 +599,7 @@ pub(super) fn overlay(s: &AppState, w: f32, h: f32) -> El {
                     }
                 }
                 Phase::Up => {
-                    if !b.dragging {
+                    if !b.dragging && !d.cancelled() {
                         if let Some(n) = b
                             .hit(d.x, d.y, d.w, d.h)
                             .and_then(|i| b.only.as_ref()?.iter().position(|&id| id == i))

@@ -705,7 +705,19 @@ pub(super) fn panel(b: &Body, content: El) -> El {
                                 (s.body.bone_opacity + n as f32 * 0.01).clamp(0., 1.)
                         })
                         .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
-                            s.body.bone_opacity = (d.x / d.w.max(1.)).clamp(0., 1.);
+                            match d.phase {
+                                Phase::Down => {
+                                    d.data = s.body.bone_opacity;
+                                    s.body.bone_opacity = (d.x / d.w.max(1.)).clamp(0., 1.);
+                                }
+                                Phase::Move => {
+                                    s.body.bone_opacity = (d.x / d.w.max(1.)).clamp(0., 1.);
+                                }
+                                Phase::Up if d.cancelled() => {
+                                    s.body.bone_opacity = d.data;
+                                }
+                                Phase::Up => {}
+                            }
                             tx.instant();
                         })
                         .child(
@@ -1053,6 +1065,7 @@ pub fn layers(b: &Body) -> El {
                     b.opacity[layer] = value;
                 }
             };
+            let get = move |b: &Body| if layer == 0 { b.bone_opacity } else { b.opacity[layer] };
             // Animate the clip height, not the slider or its siblings' identities.
             let reveal = el()
                 .key("opacity-reveal")
@@ -1086,8 +1099,19 @@ pub fn layers(b: &Body) -> El {
                                     set(&mut s.body, value + n as f32 * 0.01)
                                 })
                                 .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
-                                    set(&mut s.body, (d.x - 7.) / (d.w - 14.).max(1.));
-                                    s.body.dragging = !matches!(d.phase, Phase::Up);
+                                    match d.phase {
+                                        Phase::Down => {
+                                            d.data = get(&s.body);
+                                            set(&mut s.body, (d.x - 7.) / (d.w - 14.).max(1.));
+                                        }
+                                        Phase::Move => {
+                                            set(&mut s.body, (d.x - 7.) / (d.w - 14.).max(1.));
+                                        }
+                                        Phase::Up if d.cancelled() => set(&mut s.body, d.data),
+                                        Phase::Up => {}
+                                    }
+                                    s.body.dragging = !d.cancelled()
+                                        && matches!(d.phase, Phase::Down | Phase::Move);
                                     tx.instant();
                                 })
                                 .child(el().grow(value).h(4.).radius(2.).fill(GOLD))

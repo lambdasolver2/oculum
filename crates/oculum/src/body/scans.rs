@@ -129,6 +129,7 @@ pub(super) struct Scans {
     expanded: bool,
     inspector: bool,
     zoom: u8,
+    pinch: f32,
     focus: Point,
     pending: Option<Rc<Asset<Vec<u8>>>>,
     data: Option<Rc<Vec<u8>>>,
@@ -254,8 +255,21 @@ impl Scans {
             .fill(Color::srgb(0))
             .radius(18.)
             .clip_rounded(18.)
+            .on_magnify(|s: &mut AppState, e: rune::MagnifyEvent, tx: &mut Tx| {
+                let v = &mut s.body.scans;
+                let steps = crate::gesture::zoom_steps(&mut v.pinch, &e, 1.25);
+                if steps != 0 {
+                    v.magnify(steps);
+                    tx.instant();
+                }
+                true
+            })
             .on_wheel(move |s: &mut AppState, e: WheelEvent, tx: &mut Tx| {
                 let v = &mut s.body.scans;
+                // Fingers place the crosshair; the slider and arrows change slices.
+                if e.touch {
+                    return false;
+                }
                 if e.dy != 0. {
                     if e.mods.cmd || e.mods.ctrl {
                         v.magnify(e.dy.signum() as i8);

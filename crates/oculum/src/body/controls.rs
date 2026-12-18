@@ -154,3 +154,201 @@ fn add_from_toolbar_preserves_scene_and_is_reversible() {
     assert!(rt.state.body.compare_mode);
     assert!(rt.find_all_by_role("button", "Add").is_empty());
 }
+#[test]
+fn pinch_keeps_the_point_under_the_fingers() {
+    let mut b = Body::new();
+    b.pan = [0.1, -0.2];
+    let (w, h, x, y) = (820., 1180., 300., 400.);
+    let [sx, sy] = b.shift(w);
+    let m = [2. * x / w - 1. - sx, 1. - 2. * y / h - sy];
+    let before = [(m[0] - b.pan[0]) * b.half, (m[1] - b.pan[1]) * b.half];
+    b.zoom_at(1.6, x, y, w, h);
+    let after = [(m[0] - b.pan[0]) * b.half, (m[1] - b.pan[1]) * b.half];
+    for (a, b) in before.iter().zip(after) {
+        assert!((a - b).abs() < 1e-5, "{before:?} {after:?}");
+    }
+}
+#[test]
+fn touch_pinch_zooms_and_two_fingers_pan_without_selecting() {
+    use rune::TouchPhase::{Ended, Moved, Started};
+    // Phone, iPad portrait (phone layout) and iPad landscape (desktop layout).
+    for (width, height) in [(390., 844.), (820., 1180.), (1180., 820.)] {
+        let mut rt = Runtime::new(
+            AppState::new(),
+            crate::view,
+            (width, height),
+            rune::Env::new(true, 2.),
+        );
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        // Every pixel hits part 0, so a misplaced tap would select it and open its sheet.
+        rt.update(|s, tx| {
+            s.body.size = [1, 1];
+            s.body.ids = vec![1, 0, 0, 0];
+            s.body.selected = None;
+            s.body.phone = phone::Sheet::None;
+            tx.instant();
+        });
+        rt.frame(0.);
+        let (cx, cy) = (width * 0.5, height * 0.4);
+        let mut time = 1.;
+        let mut touch = |rt: &mut Runtime<AppState>, id: u64, phase, x: f32, y: f32| {
+            time += 0.016;
+            rt.touch(id, phase, x, y, time);
+            rt.frame(1. / 60.);
+        };
+        let half = rt.state.body.half;
+        touch(&mut rt, 1, Started, cx - 40., cy);
+        touch(&mut rt, 1, Moved, cx - 41., cy);
+        touch(&mut rt, 2, Started, cx + 40., cy);
+        for step in 1..=8 {
+            let d = 40. + 10. * step as f32;
+            touch(&mut rt, 1, Moved, cx - d, cy);
+            touch(&mut rt, 2, Moved, cx + d, cy);
+        }
+        touch(&mut rt, 2, Ended, cx + 120., cy);
+        touch(&mut rt, 1, Ended, cx - 120., cy);
+        let b = &rt.state.body;
+        assert!(b.half < half * 0.8, "pinch zooms in at {width}: {half} -> {}", b.half);
+        assert_eq!(b.selected, None, "the first finger of a pinch is no tap at {width}");
+        assert_eq!(phone::current(b), phone::Sheet::None, "no sheet opens during pinch at {width}");
+        assert!(!b.dragging, "pinch end restores full quality at {width}");
+        let (half, pan, angles) = (b.half, b.pan, b.angles);
+        touch(&mut rt, 3, Started, cx - 50., cy);
+        touch(&mut rt, 4, Started, cx + 50., cy);
+        for step in 1..=6 {
+            let d = 12. * step as f32;
+            touch(&mut rt, 3, Moved, cx - 50. + d, cy + d / 2.);
+            touch(&mut rt, 4, Moved, cx + 50. + d, cy + d / 2.);
+        }
+        touch(&mut rt, 3, Ended, cx + 22., cy + 36.);
+        touch(&mut rt, 4, Ended, cx + 122., cy + 36.);
+        let b = &rt.state.body;
+        assert!(
+            b.pan[0] > pan[0] + 0.05 && b.pan[1] < pan[1] - 0.02,
+            "two fingers pan right and down at {width}: {pan:?} -> {:?}",
+            b.pan
+        );
+        assert!((b.half / half - 1.).abs() < 1e-3, "pan keeps zoom at {width}");
+        assert_eq!(b.angles, angles, "pan does not rotate at {width}");
+        assert_eq!(b.selected, None, "two-finger pan selects nothing at {width}");
+        assert_eq!(phone::current(b), phone::Sheet::None, "no sheet opens after pan at {width}");
+        assert!(!b.dragging);
+        // Starting to rotate with one finger and then adding a second to pinch is still no tap.
+        touch(&mut rt, 6, Started, cx, cy);
+        touch(&mut rt, 6, Moved, cx + 14., cy);
+        touch(&mut rt, 7, Started, cx + 94., cy);
+        for step in 1..=5 {
+            let d = 10. * step as f32;
+            touch(&mut rt, 6, Moved, cx + 14. - d, cy);
+            touch(&mut rt, 7, Moved, cx + 94. + d, cy);
+        }
+        touch(&mut rt, 6, Ended, cx - 36., cy);
+        touch(&mut rt, 7, Ended, cx + 144., cy);
+        assert_eq!(rt.state.body.selected, None, "drag turned pinch selects nothing at {width}");
+        assert_eq!(phone::current(&rt.state.body), phone::Sheet::None);
+        assert!(!rt.state.body.dragging);
+        // One purposeful finger tap still selects the part under it and opens its sheet.
+        touch(&mut rt, 5, Started, cx, cy);
+        touch(&mut rt, 5, Ended, cx, cy);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let b = &rt.state.body;
+        assert_eq!(b.selected, Some(0), "one-finger tap selects at {width}");
+        assert_eq!(phone::current(b), phone::Sheet::Detail, "tap opens detail at {width}");
+    }
+}
+#[test]
+fn drifted_two_finger_gesture_over_phone_controls_stays_inert() {
+    use rune::TouchPhase::{Ended, Moved, Started};
+    let (width, height) = (390., 844.);
+    let mut rt = Runtime::new(
+        AppState::new(),
+        crate::view,
+        (width, height),
+        rune::Env::new(true, 2.),
+    );
+    rt.frame(1. / 60.);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    let button = |rt: &Runtime<AppState>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.inert && e.label.as_deref() == Some("Other"))
+            .expect("Other tab")
+            .visible
+    };
+    let [x, y, w, h] = button(&rt);
+    let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+    let mut time = 1.;
+    let mut touch = |rt: &mut Runtime<AppState>, id: u64, phase, x: f32, y: f32| {
+        time += 0.016;
+        rt.touch(id, phase, x, y, time);
+        rt.frame(1. / 60.);
+    };
+    // The first finger drifts past touch slop before the second lands, all over the same button.
+    touch(&mut rt, 1, Started, cx, cy);
+    touch(&mut rt, 1, Moved, cx + 12., cy);
+    touch(&mut rt, 2, Started, cx - 6., cy);
+    touch(&mut rt, 1, Moved, cx + 16., cy);
+    touch(&mut rt, 2, Moved, cx - 12., cy);
+    touch(&mut rt, 1, Ended, cx + 16., cy);
+    touch(&mut rt, 2, Ended, cx - 12., cy);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert_eq!(phone::current(&rt.state.body), phone::Sheet::None);
+    // A real single-finger tap still opens the tab.
+    touch(&mut rt, 3, Started, cx, cy);
+    touch(&mut rt, 3, Ended, cx, cy);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert_eq!(phone::current(&rt.state.body), phone::Sheet::More);
+}
+
+#[test]
+fn eye_and_cells_pinch_zoom_and_two_finger_pan() {
+    use rune::TouchPhase::{Ended, Moved, Started};
+    let (width, height) = (1180., 820.);
+    let mut rt = Runtime::new(AppState::new(), crate::view, (width, height), rune::Env::new(true, 2.));
+    rt.frame(0.);
+    rt.settle_all();
+    rt.frame(0.);
+    let mut time = 1.;
+    for name in ["Eye", "Cells"] {
+        rt.click_by_role_in("systems-panel", "button", name);
+        rt.settle_all();
+        rt.frame(0.);
+        let host = rect(&rt, "atlas-host");
+        let (cx, cy) = (host[0] + host[2] * 0.55, host[1] + host[3] * 0.4);
+        let mut touch = |rt: &mut Runtime<AppState>, id: u64, phase, x: f32, y: f32| {
+            time += 0.016;
+            rt.touch(id, phase, x, y, time);
+            rt.frame(1. / 60.);
+        };
+        let (zoom, selected) = (rt.state.zoom, rt.state.selected);
+        touch(&mut rt, 1, Started, cx - 40., cy);
+        touch(&mut rt, 2, Started, cx + 40., cy);
+        for step in 1..=6 {
+            let d = 40. + 10. * step as f32;
+            touch(&mut rt, 1, Moved, cx - d, cy);
+            touch(&mut rt, 2, Moved, cx + d, cy);
+        }
+        touch(&mut rt, 1, Ended, cx - 100., cy);
+        touch(&mut rt, 2, Ended, cx + 100., cy);
+        assert!(rt.state.zoom > zoom * 1.3, "{name} pinch: {zoom} -> {}", rt.state.zoom);
+        assert_eq!(rt.state.selected, selected, "{name} pinch is no tap");
+        let (zoom, pan) = (rt.state.zoom, rt.state.pan);
+        touch(&mut rt, 3, Started, cx - 50., cy);
+        touch(&mut rt, 4, Started, cx + 50., cy);
+        for step in 1..=6 {
+            let d = 12. * step as f32;
+            touch(&mut rt, 3, Moved, cx - 50. + d, cy);
+            touch(&mut rt, 4, Moved, cx + 50. + d, cy);
+        }
+        touch(&mut rt, 3, Ended, cx + 22., cy);
+        touch(&mut rt, 4, Ended, cx + 122., cy);
+        assert!(rt.state.pan != pan, "{name} two-finger pan");
+        assert!((rt.state.zoom / zoom - 1.).abs() < 1e-3, "{name} pan keeps zoom");
+    }
+}

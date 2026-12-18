@@ -121,6 +121,7 @@ mod cells;
 mod ddx;
 mod eye;
 mod flashes;
+mod gesture;
 mod optics;
 mod picking;
 mod raster;
@@ -128,6 +129,8 @@ mod simulation;
 mod state;
 mod theme;
 mod vision;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use std::time::Duration;
 
@@ -717,7 +720,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(hm) = help_modal(s, w, h) {
         root = root.child(hm);
     }
-    root
+    gesture::guard(root)
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {

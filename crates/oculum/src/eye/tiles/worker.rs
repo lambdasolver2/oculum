@@ -42,7 +42,7 @@ pub(super) fn check_startup() {
 }
 pub(super) fn cancelled(frame: &Frame) -> bool {
     if IN_WORKER.get() {
-        return CANCELLED.get() && frame.quality == Quality::Still;
+        return CANCELLED.get() && matches!(frame.quality, Quality::Still | Quality::Moving);
     }
     !playback::busy(frame.quality.lane()) && !VIEW.with_borrow(|v| frame.wanted(v))
 }
@@ -57,11 +57,19 @@ fn fallback() {
     if DISABLED.replace(true) {
         return;
     }
-    // Drop callbacks after the current error handler has returned.
+    // A quiet Body workspace warm frame is dropped, never recompiled on the
+    // window's main thread where it would stall the skeleton.
+    let idle = VIEW.with_borrow(|v| v.requested.is_none());
     PENDING.with(|slots| {
-        for slot in slots {
+        for (lane, slot) in slots.iter().enumerate() {
             if let Some(f) = slot.take() {
-                local(f);
+                let warm = idle && lane == MODEL && !playback::busy(lane)
+                    && f.scene.camera == CameraPreset::Home;
+                if warm {
+                    finish(lane, Ok(None));
+                } else {
+                    local(f);
+                }
             }
         }
     });
@@ -199,9 +207,7 @@ pub fn eye_job(values: Vec<f32>) {
         3 => Quality::Cells,
         _ => Quality::Still,
     };
-    if quality == Quality::Still {
-        CANCELLED.set(false);
-    }
+    CANCELLED.set(false);
     let (w, h) = (values[36] as u32, values[37] as u32);
     let camera = CameraPreset::ALL
         .get(values[39] as usize)
