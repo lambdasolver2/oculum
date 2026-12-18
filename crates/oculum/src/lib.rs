@@ -238,16 +238,20 @@ fn topbar(s: &AppState, w: f32) -> El {
                 .child(row().gap(CONTROL_GAP).child(panel("Details",2))
                     .child(button("⋯",false,|s|s.phone_sheet=3).label("More").w(32.).h(33.)));
         }
-        let controls=if s.mode==Mode::Atlas && s.mri.is_none(){
-            eye::view::dim_switch(s)
-        }else{
-            row().center_y().gap(7.).child(button("Eye",false,body::open_eye))
-                .child(section_title(if s.mri.is_some(){"Orbital MRI"}else{s.mode.label()}))
-        };
+        let systems = button("Systems", s.phone_sheet==1, |s: &mut AppState| {
+            s.phone_sheet = if s.phone_sheet==1 {0} else {1};
+        }).h(33.);
+        let controls=row().center_y().gap(7.).child(button("Eye",false,body::open_eye))
+            .child(section_title(if s.mri.is_some(){"Orbital MRI"}else{s.mode.label()}));
         return row().w_full().h(TOPBAR_H).px(8.).center_y().justify_between()
-            .child(button("‹",false,body::show_body).label("Full body").h(33.).w(32.))
+            .child(systems)
             .child(controls)
-            .child(button("⋯",false,|s|s.phone_sheet=3).label("More").w(32.).h(33.));
+            .child(row().gap(CONTROL_GAP)
+                .child(button("‹",false,|s: &mut AppState| {
+                    s.phone_sheet = 0;
+                    body::show_body(s);
+                }).label("Full body").h(33.).w(32.))
+                .child(button("⋯",false,|s|s.phone_sheet=if s.phone_sheet==3 {0} else {3}).label("More").w(32.).h(33.)));
     }
     let mut tabs = segmented();
     for mode in Mode::ALL {
@@ -398,10 +402,8 @@ fn footer(s: &AppState, w: f32) -> El {
         if s.mode==Mode::Atlas && s.mri.is_none(){
             return body::phone_nav(s, w, FOOTER_H);
         }
-        let mut bar=row().w_full().center_y().h(FOOTER_H).px(5.).gap(4.).fill(PANEL);
-        for (i,label) in [(1,if s.mode==Mode::Simulation{"Causes"}else{"Systems"}),(2,"Details"),(3,"More")]{
-            bar=bar.child(button(label,s.phone_sheet==i,move|s|s.phone_sheet=if s.phone_sheet==i{0}else{i}).h(34.).grow(1.));
-        }
+        let mut bar=row().w_full().center_y().h(FOOTER_H).px(5.).gap(4.).fill(PANEL)
+            .child(button("Details",s.phone_sheet==2,move|s|s.phone_sheet=if s.phone_sheet==2{0}else{2}).h(34.).grow(1.));
         return bar.child(if s.mode==Mode::Simulation{
             button(if s.simulation.playing{"Pause"}else{"Play"},true,|s|s.simulation.toggle()).h(34.)
         }else{button("Simulation",false,|s|s.set_mode(Mode::Simulation)).h(34.)});

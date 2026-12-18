@@ -307,6 +307,61 @@ fn drifted_two_finger_gesture_over_phone_controls_stays_inert() {
 }
 
 #[test]
+fn phone_systems_button_is_always_top_left() {
+    let systems = |rt: &Runtime<AppState>| {
+        rt.find_all_by_role("button", "Systems")
+            .into_iter()
+            .filter(|e| !e.inert)
+            .min_by(|a, b| a.visible[1].total_cmp(&b.visible[1]))
+            .unwrap_or_else(|| panic!("missing Systems control"))
+            .visible
+    };
+    for (width, height) in [(320., 568.), (375., 667.), (390., 844.)] {
+        let mut rt = Runtime::new(
+            AppState::new(),
+            crate::view,
+            (width, height),
+            rune::Env::new(true, 2.),
+        );
+        rt.frame(1. / 60.);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let [x, y, w, h] = systems(&rt);
+        assert!(
+            x <= 24. && y < 60. && w >= 44. && h >= 32.,
+            "body Systems at {width}: {:?}",
+            [x, y, w, h]
+        );
+    }
+    for mode in Mode::ALL {
+        let mut rt = Runtime::new(
+            AppState::new(),
+            crate::view,
+            (375., 667.),
+            rune::Env::new(true, 2.),
+        );
+        rt.frame(1. / 60.);
+        rt.update(|s, tx| {
+            if mode == Mode::Atlas {
+                crate::body::open_eye(s);
+            } else {
+                s.body.active = false;
+                s.set_mode(mode);
+            }
+            tx.instant();
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let [x, y, w, h] = systems(&rt);
+        assert!(
+            x <= 24. && y < 60. && w >= 44. && h >= 32.,
+            "{mode:?} Systems: {:?}",
+            [x, y, w, h]
+        );
+    }
+}
+
+#[test]
 fn phone_eye_workspace_keeps_the_bottom_tab_bar() {
     for (width, height) in [(320., 568.), (375., 667.), (390., 844.)] {
         let mut rt = Runtime::new(

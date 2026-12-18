@@ -240,15 +240,17 @@ fn header(s: &AppState) -> El {
         .absolute(0., 5.)
         .w_full()
         .center_y()
-        .pr(7.)
+        .pl(8.)
+        .pr(5.)
         .child(
-            target("Home", |s| {
-                show_body(s);
-                slice::set(&mut s.body, 0);
-                s.body.load_system(0);
-            })
-            .w(44.)
-            .child(icon(&BONE, 19.).color(TEXT)),
+            target("Systems", |s| open(s, Sheet::Systems))
+                .px(5.)
+                .gap(3.)
+                .h(36.)
+                .fill(INSET)
+                .border(1., BORDER)
+                .child(icon(&STACK, 17.).color(TEXT))
+                .child(txt("Systems", 10., 550., TEXT)),
         )
         .child(el().grow(1.))
         .child(
@@ -377,15 +379,6 @@ fn shortcuts(s: &AppState, w: f32, y: f32, tools: bool) -> El {
         .absolute(10., y)
         .w(w - 20.)
         .center_y()
-        .child(
-            target("Systems", |s| open(s, Sheet::Systems))
-                .px(10.)
-                .gap(6.)
-                .fill(INSET)
-                .border(1., BORDER)
-                .child(icon(&STACK, 17.).color(TEXT))
-                .child(txt("Systems", 10.4, 550., TEXT)),
-        )
         .child(el().grow(1.));
     if s.dissect {
         bar = bar.child(
