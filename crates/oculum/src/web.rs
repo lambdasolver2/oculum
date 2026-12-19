@@ -9,6 +9,16 @@ fn get(target: &JsValue, key: &str) -> Option<JsValue> {
         .filter(|v| !v.is_undefined() && !v.is_null())
 }
 
+/// A service worker controls this page, so worker-only routes (offline saving) are served.
+pub fn service_worker_active() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    get(&window.navigator(), "serviceWorker")
+        .and_then(|container| get(&container, "controller"))
+        .is_some()
+}
+
 fn call(target: &JsValue, name: &str, args: &[&JsValue]) -> Option<JsValue> {
     let f = get(target, name)?.dyn_into::<Function>().ok()?;
     Reflect::apply(&f, target, &args.iter().copied().collect::<Array>()).ok()

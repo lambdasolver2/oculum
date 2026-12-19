@@ -919,11 +919,28 @@ fn map_wgt_limits(limits: webgpu_sys::GpuSupportedLimits) -> wgt::Limits {
 
 fn map_adapter_info(adapter_info: &webgpu_sys::GpuAdapterInfo) -> wgt::AdapterInfo {
     // TODO(https://github.com/gfx-rs/wgpu/issues/8819): populate more fields if/when possible
+    //
+    // OCULUM patch: `GPUAdapter.info`, `GPUDevice.adapterInfo`, `isFallbackAdapter` and the
+    // subgroup sizes are recent additions. Browsers that ship WebGPU without them hand back
+    // `undefined`, and the generated getters then throw ("Cannot read properties of undefined
+    // (reading 'description')") before the first frame. Read every field defensively.
+    let value: &JsValue = adapter_info.as_ref();
+    let field = |name: &str| -> Option<JsValue> {
+        if value.is_object() {
+            js_sys::Reflect::get(value, &JsValue::from_str(name))
+                .ok()
+                .filter(|v| !v.is_undefined() && !v.is_null())
+        } else {
+            None
+        }
+    };
+    let size = |name: &str| field(name).and_then(|v| v.as_f64()).map_or(0, |v| v as u32);
+    let fallback = field("isFallbackAdapter").and_then(|v| v.as_bool()).unwrap_or(false);
     wgt::AdapterInfo {
-        name: adapter_info.description().to_string(),
+        name: field("description").and_then(|v| v.as_string()).unwrap_or_default(),
         vendor: 0,
         device: 0,
-        device_type: if adapter_info.is_fallback_adapter() {
+        device_type: if fallback {
             wgt::DeviceType::Cpu
         } else {
             wgt::DeviceType::Other
@@ -932,8 +949,8 @@ fn map_adapter_info(adapter_info: &webgpu_sys::GpuAdapterInfo) -> wgt::AdapterIn
         driver: String::new(),
         driver_info: String::new(),
         backend: wgt::Backend::BrowserWebGpu,
-        subgroup_min_size: adapter_info.subgroup_min_size(),
-        subgroup_max_size: adapter_info.subgroup_max_size(),
+        subgroup_min_size: size("subgroupMinSize"),
+        subgroup_max_size: size("subgroupMaxSize"),
         transient_saves_memory: None,
         limit_bucket: None,
     }

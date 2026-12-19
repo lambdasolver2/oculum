@@ -28,7 +28,13 @@ pub(super) fn allow(resting: bool) {
 /// or when the user saves the atlas from the Offline panel.
 #[cfg(target_arch = "wasm32")]
 pub(super) fn background() {
-    if STATUS.get() != Status::Idle || crate::web::metered() || crate::web::handheld() {
+    // `offline-step` is answered by the service worker; without one (blocked, private
+    // windows, before it takes control) every request would fail as a 404.
+    if STATUS.get() != Status::Idle
+        || crate::web::metered()
+        || crate::web::handheld()
+        || !crate::web::service_worker_active()
+    {
         return;
     }
     if STARTED.replace(true) {
@@ -58,6 +64,9 @@ async fn save(run: u32, background: bool) -> Result<(), wasm_bindgen::JsValue> {
             return Err("offline download failed".into());
         }
         Ok(response)
+    }
+    if !crate::web::service_worker_active() {
+        return Err("offline saving needs the service worker".into());
     }
     let response = get("offline.txt").await?;
     let manifest = JsFuture::from(response.text()?)
