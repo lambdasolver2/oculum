@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::sync::OnceLock;
 mod add;
 mod archive;
+mod atlas;
 mod compare;
 #[cfg(test)]
 mod controls;
@@ -31,6 +32,7 @@ mod offline;
 mod phone;
 mod plates;
 mod practice;
+mod quality;
 mod radiograph;
 #[cfg(all(feature = "review", target_arch = "wasm32"))]
 mod review;
@@ -38,6 +40,7 @@ mod scans;
 mod sections;
 mod slice;
 mod systems;
+mod thumbs;
 pub(crate) mod tree;
 mod volumes;
 mod voxels;
@@ -248,6 +251,38 @@ const REGIONS: [(&str, f32, f32); 8] = [
     ("Upper limbs", 1.028, 0.53),
     ("Lower limbs", 0.452, 0.60),
 ];
+/// Atlas zoom limits (half-height in metres): organ detail to whole body.
+const ATLAS_ZOOM: (f32, f32) = (0.02, 2.2);
+/// Composite overview visible layers: arteries, veins, heart, central nervous system, lungs,
+/// digestive, urinary, endocrine, lymphatic, skin shell and peripheral nerves. Skeleton,
+/// muscle, connective tissue, sense organs and reproductive organs stay off so the body
+/// reads like the reference home; their systems show them.
+const OVERVIEW_MASK: u32 = (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7)
+    | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 14) | (1 << 15);
+
+/// The atlas body systems (title, layer mask, one-line description) in rail order.
+pub(crate) struct AtlasSystem {
+    pub title: &'static str,
+    pub key: &'static str,
+    pub mask: u32,
+    pub description: &'static str,
+}
+pub(crate) const ATLAS_SYSTEMS: [AtlasSystem; 14] = [
+    AtlasSystem { title: "Cardiovascular", key: "cardiovascular", mask: (1 << 3) | (1 << 4) | (1 << 5), description: "The heart drives blood out through the arteries to every tissue, and the veins bring it back." },
+    AtlasSystem { title: "Respiratory", key: "respiratory", mask: 1 << 7, description: "Airways branch down to millions of alveoli, where oxygen enters the blood and carbon dioxide leaves it." },
+    AtlasSystem { title: "Nervous", key: "nervous", mask: (1 << 6) | (1 << 15), description: "The brain, spinal cord and nerves carry fast electrical signals that let the body sense, decide and move." },
+    AtlasSystem { title: "Muscular", key: "muscular", mask: 1 << 1, description: "Skeletal muscles contract across joints to hold posture and produce every movement." },
+    AtlasSystem { title: "Skeletal", key: "skeletal", mask: 1 << 0, description: "More than 200 bones support the body, protect its organs and hold the marrow that makes blood." },
+    AtlasSystem { title: "Digestive", key: "digestive", mask: 1 << 8, description: "A long tract and its glands turn meals into nutrients small enough to pass into the blood." },
+    AtlasSystem { title: "Urinary", key: "urinary", mask: 1 << 9, description: "The kidneys clean the blood and balance its water and salts; urine drains down to the bladder." },
+    AtlasSystem { title: "Senses", key: "sensory", mask: 1 << 12, description: "Eyes, ears and other sense organs convert light, sound and touch into nerve signals." },
+    AtlasSystem { title: "Endocrine", key: "endocrine", mask: 1 << 10, description: "Glands release hormones into the bloodstream to coordinate growth, metabolism and stress." },
+    AtlasSystem { title: "Lymphatic", key: "lymphatic", mask: 1 << 11, description: "Thin vessels and nodes return surplus tissue fluid to the veins, filtering it on the way." },
+    AtlasSystem { title: "Immune", key: "immune", mask: 1 << 11, description: "White blood cells in nodes, spleen and tissues detect and clear infections and damaged cells." },
+    AtlasSystem { title: "Reproductive", key: "reproductive", mask: 1 << 13, description: "The gonads make sex cells and hormones, and the reproductive tract carries them onward." },
+    AtlasSystem { title: "Connective tissue", key: "connective", mask: 1 << 2, description: "Ligaments, tendons and fascia bind structures together and pass forces between them." },
+    AtlasSystem { title: "Skin & hair", key: "integumentary", mask: 1 << 14, description: "Skin shields the body, keeps water in, senses touch and helps control temperature." },
+];
 pub struct Body {
     add: add::Added,
     pair: compare::Pair,
@@ -295,6 +330,10 @@ pub struct Body {
     pixels: Pixels,
     ids: Vec<u8>,
     size: [u32; 2],
+    /// Logical stage size (points) covered by the displayed frame.
+    stage: [f32; 2],
+    /// Wheel/pinch zoom renders the fast, unsupersampled frame until this time (unix ms).
+    moving_until: i64,
     key: u64,
     error: Option<String>,
     mask: u32,
@@ -319,6 +358,17 @@ pub struct Body {
     page: usize,
     scenes: bool,
     compare: Option<usize>,
+    /// Reference-style atlas state: overview composite, selected system filter, body variant.
+    pub variant: u8,
+    pub overview: bool,
+    pub atlas_system: Option<usize>,
+    pub resp_phase: f32,
+    pub anim_t: f64,
+    pub motion_paused: bool,
+    pub atlas_title: Option<String>,
+    pub atlas_hidden_layers: u32,
+    /// The system an inside view was opened from: Back returns there.
+    pub atlas_parent: Option<usize>,
 }
 impl Body {
     pub fn new() -> Self {
@@ -368,22 +418,20 @@ impl Body {
             pixels: Pixels::new(),
             ids: vec![],
             size: [0, 0],
+            stage: [0., 0.],
+            moving_until: 0,
             key: 0,
             error: None,
-            mask: 1,
+            mask: OVERVIEW_MASK,
             selected: None,
             hover: None,
             hidden: vec![],
             only: None,
             search: TextEdit::new(""),
             region: 0,
-            pivot: [0.0, 0.90, 0.0],
-            half: 1.15,
-            angles: if cfg!(all(target_arch = "wasm32", not(feature = "review"))) {
-                [-0.38, 0.035]
-            } else {
-                [0.; 2]
-            },
+            pivot: [0.0, 0.88, 0.0],
+            half: 1.02,
+            angles: [0.0; 2],
             pan: [0.0; 2],
             start: [0.0; 2],
             dragging: false,
@@ -397,6 +445,15 @@ impl Body {
             question: None,
             learning: Default::default(),
             page: 0,
+            variant: 0,
+            overview: true,
+            atlas_system: None,
+            resp_phase: 0.32,
+            anim_t: 0.0,
+            motion_paused: false,
+            atlas_title: None,
+            atlas_hidden_layers: 0,
+            atlas_parent: None,
         }
     }
     fn pose(&self) -> [f32; 8] {
@@ -448,6 +505,12 @@ impl Body {
             });
         }
     }
+    /// Starts a camera flight from an earlier pose (state resets in between must not snap).
+    fn fly_from(&mut self, from: [f32; 8]) {
+        if !self.ids.is_empty() {
+            self.flight = Some(Flight { from, elapsed: 0., pull: 0. });
+        }
+    }
     fn interrupt(&mut self) {
         let [x, y, z, half, yaw, pitch, px, py] = self.pose();
         self.pivot = [x, y, z];
@@ -472,16 +535,74 @@ impl Body {
             } else {
                 0.
             },
-            if w < 860. && self.region == 0 && self.only.is_none() {
+            if self.overview && w < 760. {
+                // Atlas phone layout: the body sits just below centre under the masthead;
+                // an opened structure rises above the bottom reading sheet.
+                if self.only.is_none() { -0.04 } else { 0.30 }
+            } else if w < 860. && self.region == 0 && self.only.is_none() {
                 0.10
             } else {
                 0.
             },
         ]
     }
+    /// The study sub-workspaces, quizzes and overlays that own the stage and hold the
+    /// breathing clock.
+    fn subworkspace(&self) -> bool {
+        self.offline
+            || self.library.active
+            || self.imaging_ui.active
+            || self.voxels.active
+            || self.practice.active
+            || self.archive.active
+            || self.plates.active
+            || self.question.is_some()
+            || self.volumes.active
+            || self.scans.active
+            || self.radiograph.active
+            || self.sections.active
+            || self.adding
+            || self.listing
+            || self.compare_mode
+    }
+    /// Moving/clock state shared by rendering, the breathing clock and films.
+    pub(super) fn mode(&self, now_ms: i64) -> quality::Mode {
+        quality::mode(quality::ModeInput {
+            dragging: self.dragging,
+            flight: self.flight.is_some(),
+            now_ms,
+            moving_until_ms: self.moving_until,
+            sectioned: self.plane != 0 || self.micro.active,
+            paused: self.motion_paused,
+            subworkspace: self.subworkspace(),
+            review: cfg!(feature = "review"),
+        })
+    }
+    /// Half-height the renderer frames at this stage width. Phones show the whole atlas body
+    /// with headroom for the masthead and pills, as the reference does.
+    pub(super) fn view_half(&self, half: f32, w: f32, h: f32) -> f32 {
+        if self.overview && w < 760. && self.only.is_none() {
+            half * 1.16
+        } else if self.overview && self.only.is_some() && w < h * 0.72 {
+            // A structure fitted by height overflows a portrait phone sideways: also fit
+            // its width (focus() sizes `half` from the largest extent).
+            half * (0.72 * h / w.max(1.))
+        } else if w < 860. && self.region == 0 && self.only.is_none() {
+            half * 1.03
+        } else {
+            half
+        }
+    }
+    /// Half-height limits: the atlas stops at organ detail and the whole body; the classic
+    /// workspace reaches cell scale. Shared by wheel, pinch, keys and the zoom buttons.
+    pub(crate) fn zoom_range(&self) -> (f32, f32) {
+        if self.overview { ATLAS_ZOOM } else { (0.002, 3.0) }
+    }
     /// Zooms by `factor` (> 1 magnifies) keeping window point (x, y) in place.
     fn zoom_at(&mut self, factor: f32, x: f32, y: f32, w: f32, h: f32) {
-        let half = (self.half / factor.max(0.2)).clamp(0.002, 3.0);
+        let (lo, hi) = self.zoom_range();
+        // A framing already outside the range may only move back into it.
+        let half = (self.half / factor.max(0.2)).clamp(lo.min(self.half), hi.max(self.half));
         let f = self.half / half;
         let [sx, sy] = self.shift(w);
         let m = [2. * x / w - 1. - sx, 1. - 2. * y / h - sy];
@@ -507,6 +628,8 @@ impl Body {
         self.hover = None;
     }
     fn load_system(&mut self, index: usize) {
+        self.overview = false;
+        self.atlas_system = None;
         self.add = Default::default();
         self.path.clear();
         self.slice = Default::default();
@@ -549,6 +672,96 @@ impl Body {
             }
             _ => {}
         }
+    }
+    /// Visible layer mask for the reference-style atlas (overview or one of the 14 systems).
+    pub(crate) fn atlas_mask(&self) -> u32 {
+        let mask = self
+            .atlas_system
+            .and_then(|i| ATLAS_SYSTEMS.get(i))
+            .map_or(OVERVIEW_MASK, |s| s.mask);
+        atlas_layers(mask, self.variant) & !self.atlas_hidden_layers
+    }
+    /// Return to the reference overview: composite body, full framing, no card/selection.
+    pub(crate) fn home_overview(&mut self) {
+        self.overview = true;
+        self.atlas_system = None;
+        self.mask = OVERVIEW_MASK;
+        self.plane = 0;
+        self.cut = 0.0;
+        self.selected = None;
+        self.hover = None;
+        self.hidden.clear();
+        self.only = None;
+        self.previous = None;
+        self.compare_mode = false;
+        self.compare = None;
+        self.adding = false;
+        self.listing = false;
+        self.resources = false;
+        self.layers = false;
+        self.tools = false;
+        self.orbit = false;
+        self.question = None;
+        self.landmarks = false;
+        self.muscle = Default::default();
+        self.opacity = [1.0; LAYER_COUNT];
+        self.bone_opacity = 1.0;
+        self.region = 0;
+        self.pivot = [0.0, 0.88, 0.0];
+        self.half = 1.02;
+        self.angles = [0.0; 2];
+        self.pan = [0.0; 2];
+        self.flight = None;
+        self.dragging = false;
+        self.phone = phone::Sheet::None;
+        self.search = TextEdit::new("");
+        self.page = 0;
+        self.atlas_title = None;
+        self.atlas_parent = None;
+    }
+    pub(crate) fn open_atlas_system(&mut self, index: usize) {
+        self.home_overview();
+        self.atlas_system = Some(index.min(ATLAS_SYSTEMS.len().saturating_sub(1)));
+    }
+    /// Set the reference body variant (0 male/BodyParts3D, 1 female/HRA+CT shell + female pelvis).
+    pub(crate) fn set_variant(&mut self, variant: u8) {
+        self.variant = variant.min(1);
+        // Female variant shows the female genital layer in place of the male reproductive layer.
+        if self.atlas_system.is_none() {
+            self.mask = OVERVIEW_MASK;
+        }
+    }
+    /// Layers the current atlas view is built from, before the Body layers sheet hides any:
+    /// the open structure's layers, or the system's (overview's) for this body variant.
+    pub(crate) fn atlas_base_layers(&self) -> u32 {
+        if let Some(group) = &self.only {
+            return group.iter().fold(0, |m, &i| m | (1 << catalog().parts[i].layer));
+        }
+        let base = self.atlas_system.and_then(|i| ATLAS_SYSTEMS.get(i)).map_or(OVERVIEW_MASK, |sys| sys.mask);
+        atlas_layers(base, self.variant)
+    }
+    pub(crate) fn atlas_is_inside(&self) -> bool {
+        self.selected.is_some() || self.only.is_some()
+    }
+    pub(crate) fn toggle_atlas_layer(&mut self, layer: usize) {
+        self.atlas_hidden_layers ^= 1 << layer;
+        self.key = 0;
+    }
+    pub(crate) fn reset_atlas_layers(&mut self) {
+        self.atlas_hidden_layers = 0;
+        self.key = 0;
+    }
+    pub(crate) fn breath(&self) -> f32 {
+        let phase = self.resp_phase.rem_euclid(1.0);
+        let smooth = if phase <= 0.4 {
+            let x = (phase / 0.4).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        } else {
+            let x = ((phase - 0.4) / 0.6).clamp(0.0, 1.0);
+            1.0 - x * x * (3.0 - 2.0 * x)
+        };
+        let lung = 500.0 * smooth;
+        1.28125 * lung / (450.0 + lung)
     }
     fn toggle(&mut self, i: usize) {
         tree::toggle(self, i);
@@ -631,6 +844,18 @@ impl Body {
         })
     }
     fn visible(&self) -> Vec<usize> {
+        if self.overview && self.only.is_none() {
+            let mask = self.atlas_mask();
+            return catalog()
+                .parts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    (p.primary() && mask & (1 << p.layer) != 0 && !self.hidden.contains(&i))
+                        .then_some(i)
+                })
+                .collect();
+        }
         let mut ids = self.only.clone().unwrap_or_else(|| {
             catalog()
                 .parts
@@ -648,6 +873,10 @@ impl Body {
                 })
                 .collect()
         });
+        if self.overview && self.atlas_hidden_layers != 0 {
+            // Body layers switched off in the sheet also apply inside a structure.
+            ids.retain(|&i| self.atlas_hidden_layers & (1 << catalog().parts[i].layer) == 0);
+        }
         if self.previous.is_none() {
             add::extend(self, &mut ids);
         }
@@ -745,12 +974,28 @@ pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
         }
         Key::Escape if b.plane != 0 => slice::set(b, 0),
         Key::Escape if b.previous.is_some() => b.back(),
+        Key::Escape if b.overview && b.selected.is_none() && b.only.is_none() && b.atlas_system.is_none() => {
+            return false;
+        }
+        Key::Escape if b.overview && (b.only.is_some() || b.atlas_system.is_some()) => {
+            // One step up: structure -> the system it was opened from -> whole body.
+            match (b.only.is_some(), b.atlas_parent) {
+                (true, Some(system)) => b.open_atlas_system(system),
+                _ => b.home_overview(),
+            }
+        }
         Key::Escape if b.selected.is_some() && b.question.is_none() => {
             b.selected = None;
             b.landmarks = false;
         }
         Key::Text(t) if t == " " && b.muscle.motion.is_some() => {
             b.muscle.playing = !b.muscle.playing
+        }
+        Key::Text(t) if t == " " && b.muscle.motion.is_none() && b.plane == 0 => {
+            b.motion_paused = !b.motion_paused;
+            if !b.motion_paused {
+                tx.wake_after(std::time::Duration::from_millis(33));
+            }
         }
         Key::Escape => {
             b.question = None;
@@ -768,6 +1013,82 @@ pub fn key(b: &mut Body, k: &Key, tx: &mut Tx) -> bool {
     }
     true
 }
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+/// Base colour of a part in the anatomy studio (low 24 bits RGB), shared by the main frame
+/// and rail thumbnails. `shell`: the overview's cool translucent body shell replaces skin.
+fn part_color(p: &Part, variant: u8, shell: bool) -> u32 {
+    if p.pack() == 25 {
+        return crate::eye::mri::TISSUES[(p.id.as_bytes().last().unwrap() - b'0') as usize].1;
+    }
+    // Reference overview: cool blue-slate body shell over the warm organ composite.
+    if shell && p.layer == 14 {
+        return 0x5b7c95;
+    }
+    // Female reference pelvic organs use the warm rose palette of the female layer.
+    if variant == 1 && p.layer == 18 {
+        return 0xcf7f92;
+    }
+    let name = p.name.to_ascii_lowercase();
+    match p.layer {
+        0 | 2
+            if name.contains("cartilage") || name.contains("disc") || name.contains("disk") =>
+        {
+            0xb9cbd5
+        }
+        0 if name.contains("tooth") || name.contains("molar") || name.contains("incisor") => {
+            0xffefd1
+        }
+        1 if [
+            "tendon",
+            "aponeurosis",
+            "retinaculum",
+            "fascia of",
+            "expansion",
+            "ligament",
+            "linea alba",
+            "iliotibial",
+        ]
+        .iter()
+        .any(|k| name.contains(k)) =>
+        {
+            0xe7d8c5
+        }
+        14 if p.detailed() && name.starts_with("origin") => 0xf33932,
+        14 if p.detailed() => 0x397fea,
+        6 if name.ends_with(" lens") => 0xdbdeca,
+        6 if name.contains("ventricle") => 0x87b7cd,
+        6 if name.contains("nerve") => 0xf2c85b,
+        6 => 0xd79c89,
+        7 if name.contains("bronch") || name.contains("trachea") => 0xe5cdb2,
+        7 => 0xd98b86,
+        8 if name.contains("liver") => 0x983f38,
+        8 if name.contains("duct") || name.contains("gallbladder") => 0x93aa50,
+        8 if name.contains("pancrea") => 0xf2b671,
+        8 if name.contains("colon") => 0xc3856a,
+        10 => 0xda9862,
+        11 if name.contains("spleen") => 0x954659,
+        12 if name.contains("sclera") => 0xf2eee6,
+        12 if name.contains("lacrimal") => 0xe4a694,
+        12 if name.contains("iris") => 0x916337,
+        12 if name.contains("retina") => 0xcb6940,
+        16 | 17 => {
+            let territory = name
+                .trim_start_matches("left ")
+                .trim_start_matches("right ");
+            let palette = [
+                0xe39c8b, 0x78b5c9, 0xc3ca84, 0xb09ecd, 0xf2bd72, 0x76c4aa, 0xe587a6, 0x93a8dd,
+            ];
+            let index = territory
+                .bytes()
+                .fold(0usize, |x, c| x.wrapping_mul(31).wrapping_add(c as usize));
+            palette[index % palette.len()]
+        }
+        18 if name.contains("ligament") || name.contains("fascia") => 0xeddace,
+        18 if name.contains("ovary") => 0xf2cda1,
+        18 if name.contains("bladder") => 0xe3aa83,
+        _ => LAYERS[p.layer].2,
+    }
+}
 #[cfg(target_arch = "wasm32")]
 fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     use std::hash::{Hash, Hasher};
@@ -775,28 +1096,35 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     if b.error.is_some() {
         return;
     }
+    let now = cx.unix_ms();
+    let mode = b.mode(now);
+    let moving = mode.moving;
     let eligible = !cfg!(feature = "review")
         && b.muscle.motion.is_some()
         && !b.live_motion
-        && !b.dragging
-        && b.flight.is_none()
+        && !moving
         && b.plane == 0
         && b.selected.is_none();
     if !eligible {
         film::clear();
     }
     let movie = eligible && !film::live();
-    let factor = if b.dragging || b.flight.is_some() {
-        0.52
+    let handheld = crate::web::handheld();
+    let activity = if moving {
+        quality::Activity::Moving
     } else if movie {
-        (1_500_000. / (w * h)).sqrt().min(1.25)
+        quality::Activity::Movie
     } else if b.muscle.playing {
-        0.72
+        quality::Activity::LiveMotion
     } else {
-        1.25
+        quality::Activity::Settled { animated: mode.clock }
     };
-    let width = ((w * factor / 64.0).ceil() as u32).clamp(1, 48) * 64;
-    let height = (h * factor).clamp(1.0, 1800.0) as u32;
+    let screen = quality::Screen {
+        scale: cx.env().scale,
+        handheld,
+        budget_mp: gpu::budget(),
+    };
+    let plan = quality::plan(w, h, screen, activity);
     let mut visible = b.visible();
     if b.compare_mode {
         visible.extend(compare::ids(b));
@@ -823,15 +1151,17 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     }
     let [x, y, z, half, yaw, pitch, px, py] = b.pose();
     let [sx, sy] = b.shift(w);
+    let breath = b.breath();
+    let breathing = if b.plane == 0 && !b.micro.active && !cfg!(feature = "review") {
+        1.0
+    } else {
+        0.0
+    };
     let view = [
         x,
         y,
         z,
-        if w < 860. && b.region == 0 && b.only.is_none() {
-            half * 1.03
-        } else {
-            half
-        },
+        b.view_half(half, w, h),
         yaw,
         pitch,
         w / h,
@@ -842,7 +1172,10 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         } else {
             b.hover.map_or(0, |i| i + 1) as f32
         },
-        if b.compare_mode || b.only.as_ref().is_some_and(|v| v.len() == 1) {
+        if b.compare_mode
+            || (b.overview && b.only.is_some())
+            || b.only.as_ref().is_some_and(|v| v.len() == 1)
+        {
             0.0
         } else {
             b.selected.map_or(0, |i| i + 1) as f32
@@ -850,27 +1183,28 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         b.style as f32,
         px + sx,
         py + sy,
-        if b.dragging || b.flight.is_some() {
-            0.0
-        } else {
-            1.0
-        },
+        if moving { 0.0 } else { 1.0 },
         b.bone_opacity,
         motion[0],
         motion[1],
         motion[2],
         if b.compare_mode { 1. } else { motion[3] },
+        b.anim_t as f32,
+        breath,
+        b.variant as f32,
+        breathing,
     ];
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     (
-        width,
-        height,
+        plan.width,
+        plan.height,
+        plan.supersample.to_bits(),
         mask,
         view.map(f32::to_bits),
         &b.hidden,
         &visible,
         context,
-        (b.compare_mode, b.compare, b.selected),
+        (b.compare_mode, b.compare, b.selected, b.overview, b.atlas_system, b.variant),
         b.opacity.map(f32::to_bits),
     )
         .hash(&mut hash);
@@ -881,6 +1215,19 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         }
         return;
     }
+    if moving && !b.dragging && b.flight.is_none() {
+        // A wheel or pinch burst just ended: come back for the sharp frame.
+        cx.wake_at_unix(b.moving_until + 8);
+    }
+    // Rail previews render between body frames: when the stage is current, or in place of
+    // one breathing step. Never while the user is moving the view.
+    if !moving && !b.ids.is_empty() && gpu::idle() && (b.key == key || plan.adaptive) {
+        if let Some(job) = thumbs::next(b, screen.scale) {
+            gpu::submit(job);
+            cx.wake_at_unix(now + 16);
+            return;
+        }
+    }
     if b.key == key {
         #[cfg(feature = "review")]
         review::ready(b);
@@ -890,71 +1237,8 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
     // the CPU when coalescing draw ranges; the second holds opacity by ID.
     let stride = catalog().parts.len() + 1;
     let mut colors = vec![0; stride * 2];
-    let paint = |p: &Part| {
-        if p.pack() == 25 {
-            return crate::eye::mri::TISSUES[(p.id.as_bytes().last().unwrap() - b'0') as usize].1;
-        }
-        let name = p.name.to_ascii_lowercase();
-        match p.layer {
-            0 | 2
-                if name.contains("cartilage") || name.contains("disc") || name.contains("disk") =>
-            {
-                0xb9cbd5
-            }
-            0 if name.contains("tooth") || name.contains("molar") || name.contains("incisor") => {
-                0xffefd1
-            }
-            1 if [
-                "tendon",
-                "aponeurosis",
-                "retinaculum",
-                "fascia of",
-                "expansion",
-                "ligament",
-                "linea alba",
-                "iliotibial",
-            ]
-            .iter()
-            .any(|k| name.contains(k)) =>
-            {
-                0xe7d8c5
-            }
-            14 if p.detailed() && name.starts_with("origin") => 0xf33932,
-            14 if p.detailed() => 0x397fea,
-            6 if name.ends_with(" lens") => 0xdbdeca,
-            6 if name.contains("ventricle") => 0x87b7cd,
-            6 if name.contains("nerve") => 0xf2c85b,
-            6 => 0xd79c89,
-            7 if name.contains("bronch") || name.contains("trachea") => 0xe5cdb2,
-            7 => 0xd98b86,
-            8 if name.contains("liver") => 0x983f38,
-            8 if name.contains("duct") || name.contains("gallbladder") => 0x93aa50,
-            8 if name.contains("pancrea") => 0xf2b671,
-            8 if name.contains("colon") => 0xc3856a,
-            10 => 0xda9862,
-            11 if name.contains("spleen") => 0x954659,
-            12 if name.contains("sclera") => 0xf2eee6,
-            12 if name.contains("lacrimal") => 0xe4a694,
-            12 if name.contains("iris") => 0x916337,
-            12 if name.contains("retina") => 0xcb6940,
-            16 | 17 => {
-                let territory = name
-                    .trim_start_matches("left ")
-                    .trim_start_matches("right ");
-                let palette = [
-                    0xe39c8b, 0x78b5c9, 0xc3ca84, 0xb09ecd, 0xf2bd72, 0x76c4aa, 0xe587a6, 0x93a8dd,
-                ];
-                let index = territory
-                    .bytes()
-                    .fold(0usize, |x, c| x.wrapping_mul(31).wrapping_add(c as usize));
-                palette[index % palette.len()]
-            }
-            18 if name.contains("ligament") || name.contains("fascia") => 0xeddace,
-            18 if name.contains("ovary") => 0xf2cda1,
-            18 if name.contains("bladder") => 0xe3aa83,
-            _ => LAYERS[p.layer].2,
-        }
-    };
+    let shell = b.overview && b.only.is_none();
+    let paint = |p: &Part| part_color(p, b.variant, shell);
     if context {
         for (i, p) in catalog().parts.iter().enumerate() {
             if p.layer == 0 && p.detailed() && !b.hidden.contains(&i) {
@@ -975,7 +1259,9 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
         } else {
             0
         };
-        let ghost = if b.compare_mode && b.compare != Some(i) && b.selected != Some(i) {
+        let ghost = if b.overview && b.only.is_none() && p.layer == 14 {
+            0x8000_0000
+        } else if b.compare_mode && b.compare != Some(i) && b.selected != Some(i) {
             0x8000_0000
         } else {
             0
@@ -990,9 +1276,18 @@ fn render(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) {
                 paint(p)
             };
     }
+    let studio = b.style == 0 && !b.compare_mode;
     let job = gpu::Job {
-        width,
-        height,
+        tag: gpu::Tag::Main,
+        width: plan.width,
+        height: plan.height,
+        scale: plan.supersample,
+        stage: [w, h],
+        vignette: if studio { 0.15 } else { 0.0 },
+        // Films are compressed per frame: dither noise would defeat LZ4.
+        dither: studio && !movie,
+        cutout: false,
+        adaptive: plan.adaptive,
         key,
         view,
         mask,
@@ -1009,6 +1304,21 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     if b.micro.active {
         return micro::advance(b, t, tx);
     }
+    let mut idle_changed = false;
+    // Poll has seconds, not wall time: the clock part of the mode does not depend on it.
+    if b.mode(0).clock && b.error.is_none() && !b.ids.is_empty() {
+        let dt = if b.last_frame > 0.0 {
+            (t - b.last_frame).clamp(0.0, 0.25)
+        } else {
+            0.016
+        };
+        if dt > 0.0 {
+            b.anim_t += dt;
+            b.resp_phase = (b.resp_phase + dt as f32 * 12.0 / 60.0).rem_euclid(1.0);
+            idle_changed = true;
+            tx.wake_after(std::time::Duration::from_millis(33));
+        }
+    }
     #[cfg(target_arch = "wasm32")]
     let buffering = film::progress().is_some() && b.muscle.motion.is_some();
     #[cfg(not(target_arch = "wasm32"))]
@@ -1019,7 +1329,7 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
         true
     } else {
         b.muscle.advance(t, tx)
-    };
+    } || idle_changed;
     #[cfg(all(feature = "review", target_arch = "wasm32"))]
     {
         changed |= review::poll(b, tx);
@@ -1043,6 +1353,14 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     if let Some(result) = gpu::take() {
         match result {
+            Ok(frame) if matches!(frame.tag, gpu::Tag::Thumb(_)) => {
+                if let gpu::Tag::Thumb(tag) = frame.tag {
+                    thumbs::store(tag, frame.width, frame.height, frame.rgba);
+                }
+                // Shown by the redraw below; come back for the next preview.
+                tx.wake_after(std::time::Duration::from_millis(16));
+            }
+            Err(_) if thumbs::pending() => thumbs::abandon(),
             Ok(mut frame) => {
                 let first = b.ids.is_empty();
                 if b.muscle.motion.is_some() {
@@ -1051,6 +1369,7 @@ pub fn poll(b: &mut Body, t: f64, tx: &mut Tx) -> bool {
                 b.key = frame.key;
                 b.ids = frame.ids;
                 b.size = [frame.width, frame.height];
+                b.stage = frame.stage;
                 b.pixels.set(frame.width, frame.height, frame.rgba);
                 if first
                     && !cfg!(feature = "review")
@@ -1104,11 +1423,12 @@ fn sheet(x: f32, y: f32, w: f32, h: f32, contents: El) -> El {
         .absolute(x, y)
         .w(w)
         .h(h)
-        .radius(17.0)
-        .fill(glass())
+        .radius(22.0)
+        .fill(PANEL.alpha(0.88))
+        .backdrop_blur(26.0)
         .border(1.0, BORDER)
-        .shadow(6.0, 22.0, BG.alpha(0.42))
-        .clip_rounded(17.0)
+        .shadow(3.0, 20.0, Color::BLACK.alpha(0.38))
+        .clip_rounded(22.0)
         .child(scrollable(
             format!("sheet-{}", if x < 30. { "left" } else { "right" }),
             col()
@@ -1230,6 +1550,21 @@ pub(crate) fn show_body(s: &mut AppState) {
     s.cell_playing = false;
     s.exit_tour();
     s.body.active = true;
+    // Leave every study sub-workspace so the brand/Body tab always returns to the atlas rather
+    // than keeping Library, Quiz, Voxels, Plates, Offline or an illustrated section mounted.
+    s.body.micro.active = false;
+    s.body.offline = false;
+    s.body.library.active = false;
+    s.body.voxels.active = false;
+    s.body.practice.active = false;
+    s.body.archive.active = false;
+    s.body.plates.active = false;
+    s.body.other = false;
+    s.body.question = None;
+    s.body.adding = false;
+    s.body.compare_mode = false;
+    s.body.tools = false;
+    s.body.layers = false;
     s.body.phone = phone::Sheet::None;
     s.body.orbit = false;
     s.mri = None;
@@ -1238,6 +1573,7 @@ pub(crate) fn show_body(s: &mut AppState) {
     s.body.resources = false;
     s.body.search = TextEdit::new("");
     s.body.page = 0;
+    s.body.home_overview();
 }
 
 /// The procedural eye is a peer of the mesh systems. Keep the last body scene
@@ -2460,7 +2796,24 @@ fn calm(still: bool, cx: &mut Cx<AppState>) -> bool {
     true
 }
 pub fn view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
-    crate::gesture::guard(body_view(s, cx, w, h))
+    let mut root = body_view(s, cx, w, h);
+    // Append the shared atlas sheets/HUD to every body workspace surface
+    // (main atlas, phone, imaging, library, voxels, micro, archive, offline…).
+    if let Some(ov) = crate::shell::overlay(s, w, h) {
+        root = root.child(ov);
+    }
+    if !s.ui.clean {
+        if let Some(chip) = crate::shell::chrome::preparing_chip(s, w, h) {
+            root = root.child(chip);
+        }
+        if s.ui.show_live {
+            root = root.child(crate::shell::chrome::live_chip(s, w, h));
+        }
+        if s.ui.show_locator {
+            root = root.child(crate::shell::chrome::locator_chip(s, w));
+        }
+    }
+    crate::gesture::guard(root)
 }
 fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     let b = &s.body;
@@ -2541,6 +2894,7 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             crate::eye::tiles::release_background();
             let b = &mut s.body;
             b.interrupt();
+            b.moving_until = tx.unix_ms() + 180;
             if e.touch {
                 // Two fingers moving together pan. Their spread arrives as magnify.
                 b.pan_by(e.dx, e.dy, w, h);
@@ -2548,7 +2902,8 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 b.dragging = e.phase != GesturePhase::Ended;
             } else {
                 let d = e.ticks.filter(|v| v.abs() > 0.001).unwrap_or(e.dy * 0.012);
-                b.half = (b.half * (-0.15 * d).exp()).clamp(0.002, 3.0);
+                let factor = (-0.15 * d).exp();
+                b.zoom_at(1.0 / factor.max(0.05), e.x, e.y, w, h);
             }
             tx.instant();
             true
@@ -2558,6 +2913,7 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             crate::eye::tiles::release_background();
             let b = &mut s.body;
             b.interrupt();
+            b.moving_until = tx.unix_ms() + 180;
             b.zoom_at(1.0 + e.delta, e.x, e.y, w, h);
             if !e.wheel {
                 b.hover = None;
@@ -2587,9 +2943,10 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                         if d.data > 0.0 {
                             b.pan = [b.start[0] + 2.0 * d.dx / d.w, b.start[1] - 2.0 * d.dy / d.h];
                         } else {
+                            let rate = (std::f32::consts::PI / (d.w * 0.86).max(1.0)).max(0.0054);
                             b.angles = [
-                                b.start[0] - d.dx * 0.008,
-                                (b.start[1] + d.dy * 0.008).clamp(-1.57, 1.57),
+                                b.start[0] - d.dx * rate,
+                                (b.start[1] + d.dy * rate).clamp(-1.52, 1.52),
                             ];
                         }
                     }
@@ -2599,6 +2956,20 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                     // the start of a pinch or two-finger pan, never a tap.
                     if !b.dragging && d.data == 0.0 && !d.cancelled() {
                         let hit = b.hit(d.x, d.y, d.w, d.h);
+                        if b.overview {
+                            b.dragging = false;
+                            if let Some(i) = hit {
+                                if s.sound {
+                                    crate::picking::tick();
+                                }
+                                if s.dissect {
+                                    b.hide(i);
+                                } else {
+                                    crate::body::atlas_open_part(s, i, None, true);
+                                }
+                            }
+                            return;
+                        }
                         if let Some(i) = hit {
                             if s.sound {
                                 crate::picking::tick();
@@ -2648,6 +3019,10 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             tx.instant();
         });
     let mut root = el().key("app-root").w_full().h_full().fill(BG).child(stage);
+    if s.ui.clean {
+        // Clean mode: full-bleed stage only; the shell overlay provides the restore pill.
+        return root;
+    }
     #[cfg(target_arch = "wasm32")]
     if let Some((done, total)) = film::progress() {
         let width = (w - 32.).min(256.);
@@ -2681,6 +3056,12 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     }
     if b.plates.active {
         return root.child(plates::overlay(s, w, h));
+    }
+    if b.overview {
+        if atlas::intro_tick(cx.unix_ms()) {
+            cx.wake_at_unix(cx.unix_ms() + 16);
+        }
+        return if s.ui.clean { root } else { atlas::render(s, w, h, root) };
     }
     if b.landmarks && b.flight.is_none() {
         root = root.child(if b.selected.is_some_and(landmarks::available) {
@@ -2721,30 +3102,31 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
         } else {
             el()
         });
-    let header = row()
-        .key("atlas-header")
+    let side = system_width(w);
+    // atlas masthead: brand, reference/workflow tabs, search pill, help and More.
+    // The legacy view/study controls remain as compact glass pills on a second floating row.
+    let mast = crate::shell::chrome::masthead(s, w)
         .absolute(0.0, 0.0)
-        .w_full()
-        .h(64.0)
-        .px(if small { 12.0 } else { 28.0 })
+        .key("atlas-header");
+    let sound_chip = chip(if s.sound { "♫" } else { "×" }, false, |s| {
+        s.sound = !s.sound;
+        if s.sound {
+            crate::picking::tick();
+        }
+    })
+    .label("Toggle sound");
+    let secondary = row()
+        .key("atlas-secondary")
+        .absolute(side + 26.0, 52.0)
+        .w((w - side - 46.0).max(240.0))
+        .h(40.0)
+        .gap(6.0)
         .center_y()
-        .gap(8.0)
-        .child(atlas_brand())
-        .child(el().grow(1.0))
+        .justify_end()
         .child(bar)
-        .child(el().grow(0.67))
         .child(nav)
-        .child(
-            chip(if s.sound { "♫" } else { "×" }, false, |s| {
-                s.sound = !s.sound;
-                if s.sound {
-                    crate::picking::tick();
-                }
-            })
-            .label("Toggle sound"),
-        );
-    root = root.child(header);
-    let side=system_width(w);
+        .child(sound_chip);
+    root = root.child(mast).child(secondary);
     let panel_h = (h - if small { 182.0 } else { 102.0 }).max(140.0);
     if b.question.is_some() {
         root = root.child(sheet(
@@ -2797,7 +3179,7 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
             root = root.child(
                 row()
                     .key("scene-toolbar-anchor")
-                    .absolute(start, if b.plane == 0 { 65. } else { 112. })
+                    .absolute(start, if b.plane == 0 { 102. } else { 154. })
                     .w(w - start - end)
                     .justify_center()
                     .child(scene_bar(b, w - start - end)),
@@ -2819,7 +3201,7 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     } else if b.listing {
         root = root.child(sheet(
             w - rw - 20.0,
-            84.0,
+            96.0,
             rw,
             panel_h.min(710.0),
             structure_list(b),
@@ -2842,7 +3224,7 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     } else if let Some(i) = b.selected.filter(|_| b.question.is_none()) {
         root = root.child(sheet(
             w - rw - 20.0,
-            84.0,
+            96.0,
             rw,
             panel_h.min(580.0),
             details(b, i),
@@ -2857,7 +3239,7 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
     {
         root = root.child(sheet(
             w - rw - 20.,
-            84.,
+            96.,
             rw,
             // Keep the last muscle row clear of the floating scene tools.
             panel_h.min((h - 84. - 90.).clamp(140., 780.)),
@@ -3068,8 +3450,741 @@ fn body_view(s: &AppState, cx: &mut Cx<AppState>, w: f32, h: f32) -> El {
                 .absolute(0.0, h * 0.45)
                 .w_full()
                 .justify_center()
-                .child(txt("Preparing the skeleton…", 13.0, 600.0, GOLD)),
+                .child(txt("Preparing the anatomy…", 13.0, 600.0, GOLD)),
         );
     }
     root
+}
+
+/* -------------------------------------------------------------------------- */
+/* Shell integration helpers (masthead, search, modes, blocks, saved moments)  */
+/* -------------------------------------------------------------------------- */
+
+/// Reference-atlas actions used by the body atlas shell, search, and phone sheets.
+pub(crate) fn atlas_open_system(s: &mut AppState, index: usize) {
+    show_body(s);
+    s.ui.atlas_rail_folded = false;
+    s.body.open_atlas_system(index);
+    s.ui.atlas_tray = false;
+}
+
+pub(crate) fn atlas_set_variant(s: &mut AppState, variant: u8) {
+    let v = variant.min(1);
+    if s.body.variant == v {
+        return;
+    }
+    s.body.set_variant(v);
+    // Reset the scene cache key so the female/male layer set renders immediately.
+    s.body.key = 0;
+}
+
+/// Choose representative structures for a clicked/picked part so clicking a small mesh on the
+/// overview opens the familiar organ-level view (heart, lung, liver, kidney, brain, ...).
+fn atlas_group(visible: &[usize], index: usize) -> Vec<usize> {
+    if index >= catalog().parts.len() {
+        return vec![];
+    }
+    let target = &catalog().parts[index];
+    let layer = target.layer;
+    let name = target.name.to_ascii_lowercase();
+    let by_layer = |want: usize| -> Vec<usize> {
+        visible
+            .iter()
+            .copied()
+            .filter(|&i| catalog().parts[i].layer == want)
+            .collect()
+    };
+    let terms: Vec<String> = match layer {
+        5 | 7 => return by_layer(layer),
+        8 => {
+            if name.contains("liver") || name.contains("hepat") || name.contains("bile") || name.contains("gall") {
+                vec!["liver".into(), "hepat".into(), "bile".into(), "gall".into()]
+            } else if name.contains("stomach") || name.contains("gastr") {
+                vec!["stomach".into(), "gastr".into(), "pylor".into()]
+            } else if name.contains("pancrea") {
+                vec!["pancrea".into()]
+            } else if name.contains("duoden") || name.contains("jejun") || name.contains("ileum") || name.contains("small intest") {
+                vec!["duoden".into(), "jejun".into(), "ileum".into(), "small intest".into()]
+            } else if name.contains("colon") || name.contains("caec") || name.contains("cec") || name.contains("rect") || name.contains("appendix") || name.contains("intest") {
+                vec!["colon".into(), "caec".into(), "cec".into(), "rect".into(), "appendix".into(), "intest".into()]
+            } else if name.contains("spleen") {
+                vec!["spleen".into()]
+            } else {
+                vec![name.clone()]
+            }
+        }
+        9 => {
+            if name.contains("kidney") { vec!["kidney".into()] }
+            else if name.contains("ureter") { vec!["ureter".into(), "kidney".into()] }
+            else { vec!["bladder".into(), "ureth".into(), "ureter".into()] }
+        }
+        10 => return by_layer(10),
+        11 => {
+            if name.contains("spleen") { vec!["spleen".into(), "thymus".into(), "tonsil".into()] }
+            else { vec!["node".into(), "thymus".into(), "spleen".into(), "tonsil".into()] }
+        }
+        12 => {
+            if name.contains("ear") || name.contains("cochlea") || name.contains("tympan") || name.contains("auditory") || name.contains("vestibulo") {
+                vec!["ear".into(), "cochlea".into(), "tympan".into(), "auditory".into(), "vestibulo".into()]
+            } else {
+                vec!["eyeball".into(), "retina".into(), "cornea".into(), "iris".into(), "lacrimal".into(), "sclera".into(), "vitreous".into(), "zonular".into(), "chamber".into(), "segment of eyeball".into()]
+            }
+        }
+        13 | 18 => return by_layer(layer),
+        6 => {
+            let brain = target.bounds[0][1] > 1.46 || target.bounds[1][1] > 1.56;
+            if brain {
+                return visible.iter().copied().filter(|&i| {
+                    let p = &catalog().parts[i];
+                    p.layer == 6 && (p.bounds[0][1] + p.bounds[1][1]) * 0.5 > 1.48
+                }).collect();
+            } else {
+                return visible.iter().copied().filter(|&i| {
+                    let p = &catalog().parts[i];
+                    p.layer == 6 && (p.bounds[0][1] + p.bounds[1][1]) * 0.5 <= 1.48
+                }).collect();
+            }
+        }
+        15 => {
+            let token = target.name.split_whitespace().last().unwrap_or("nerve").to_ascii_lowercase();
+            let group: Vec<usize> = visible.iter().copied().filter(|&i| {
+                let n = catalog().parts[i].name.to_ascii_lowercase();
+                n == name || (n.ends_with(&token) && n.len() <= name.len() + 10)
+            }).collect();
+            return if group.is_empty() { vec![index] } else { group };
+        }
+        0 | 1 | 2 => {
+            let group: Vec<usize> = visible.iter().copied().filter(|&i| {
+                let n = catalog().parts[i].name.to_ascii_lowercase();
+                n == name || (n.len() > 4 && (name.contains(&n) || n.contains(&name)))
+            }).collect();
+            return if group.len() > 1 { group } else { vec![index] };
+        }
+        _ => vec![name.clone()],
+    };
+    let matches: Vec<usize> = visible.iter().copied().filter(|&i| {
+        let n = catalog().parts[i].name.to_ascii_lowercase();
+        catalog().parts[i].layer == layer && terms.iter().any(|term| n.contains(term))
+    }).collect();
+    if matches.is_empty() { vec![index] } else { matches }
+}
+
+fn atlas_major_title(layer: usize, name: &str) -> String {
+    let n = name.to_ascii_lowercase();
+    let title = match layer {
+        5 => "Heart",
+        7 => "Lungs",
+        8 => if n.contains("liver") || n.contains("hepat") || n.contains("bile") || n.contains("gall") { "Liver" }
+             else if n.contains("stomach") || n.contains("gastr") { "Stomach" }
+             else if n.contains("pancrea") { "Pancreas" }
+             else if n.contains("colon") || n.contains("caec") || n.contains("cec") || n.contains("rect") || n.contains("appendix") { "Large intestine" }
+             else if n.contains("intest") || n.contains("duoden") || n.contains("jejun") || n.contains("ileum") { "Small intestine" }
+             else { "Digestive system" },
+        9 => if n.contains("kidney") { "Kidneys" } else if n.contains("ureter") { "Ureters" } else if n.contains("bladder") { "Urinary bladder" } else { "Urinary system" },
+        10 => if n.contains("thyroid") { "Thyroid gland" } else if n.contains("adrenal") || n.contains("suprarenal") { "Adrenal glands" } else if n.contains("pituit") || n.contains("hypophys") { "Pituitary gland" } else if n.contains("pineal") { "Pineal gland" } else { "Endocrine glands" },
+        11 => if n.contains("spleen") { "Spleen" } else if n.contains("thymus") { "Thymus" } else if n.contains("tonsil") { "Tonsils" } else { "Lymphatic vessels" },
+        12 => if n.contains("ear") || n.contains("cochlea") || n.contains("tympan") { "Ear" } else { "Eye" },
+        13 => if n.contains("test") || n.contains("prostat") || n.contains("penis") || n.contains("deferen") || n.contains("epididym") || n.contains("seminal") { "Reproductive organs" } else { "Reproductive organs" },
+        18 => "Reproductive organs",
+        6 => if n.contains("spinal") || n.contains("tract") && n.contains("spinal") { "Spinal cord" } else { "Brain" },
+        15 => "Peripheral nerves",
+        0 => "Skeleton",
+        1 => "Muscles",
+        2 => "Connective tissue",
+        14 => "Skin & hair",
+        _ => return {
+            let mut s = name.to_string();
+            if let Some(ch) = s.get_mut(0..1) { ch.make_ascii_uppercase(); }
+            s
+        },
+    };
+    title.to_string()
+}
+
+/// Primary parts an inside view may group from: the layers of `system` (or the composite
+/// overview) for the body variant, plus `layer` so a search hit on any layer has siblings.
+fn atlas_pool(b: &Body, system: Option<usize>, layer: usize) -> Vec<usize> {
+    let base = system.and_then(|i| ATLAS_SYSTEMS.get(i)).map_or(OVERVIEW_MASK, |sys| sys.mask);
+    let mask = atlas_layers(base, b.variant) | (1 << layer);
+    catalog()
+        .parts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (p.primary() && mask & (1 << p.layer) != 0).then_some(i))
+        .collect()
+}
+
+/// Swaps the reproductive layer for the body variant (13 male, 18 female).
+pub(crate) fn atlas_layers(mask: u32, variant: u8) -> u32 {
+    if variant == 1 {
+        if mask & (1 << 13) != 0 { (mask & !(1 << 13)) | (1 << 18) } else { mask }
+    } else {
+        mask & !(1 << 18)
+    }
+}
+
+/// State an inside view keeps from where it was opened: variant, parent system, camera.
+struct AtlasOrigin {
+    variant: u8,
+    parent: Option<usize>,
+    pose: [f32; 8],
+}
+impl AtlasOrigin {
+    fn capture(b: &Body) -> Self {
+        let parent = if b.overview {
+            b.atlas_system.or(if b.only.is_some() { b.atlas_parent } else { None })
+        } else {
+            None
+        };
+        Self { variant: b.variant, parent, pose: b.pose() }
+    }
+}
+
+/// Resets the stage to the atlas and isolates `group` (camera flies from `origin`).
+fn atlas_enter(s: &mut AppState, origin: &AtlasOrigin, group: Vec<usize>, selected: Option<usize>, title: String) {
+    show_body(s);
+    let b = &mut s.body;
+    b.variant = origin.variant;
+    b.overview = true;
+    b.atlas_system = None;
+    b.atlas_parent = origin.parent;
+    b.plane = 0;
+    b.angles = [0.0; 2];
+    b.pan = [0.0; 2];
+    b.layers = false;
+    b.tools = false;
+    b.resources = false;
+    b.listing = false;
+    b.question = None;
+    b.phone = phone::Sheet::None;
+    b.hidden.clear();
+    b.hover = None;
+    b.focus(&group);
+    b.half = b.half.clamp(0.085, 0.95);
+    b.cut = 0.0;
+    b.fly_from(origin.pose);
+    b.only = Some(group);
+    b.selected = selected;
+    b.atlas_title = Some(title);
+    b.key = 0;
+}
+
+/// Open an explicit group of primary parts with a reading-card title.
+pub(crate) fn atlas_open_group(s: &mut AppState, group: Vec<usize>, title: String, selected: Option<usize>) {
+    if group.is_empty() {
+        return;
+    }
+    let origin = AtlasOrigin::capture(&s.body);
+    let selected = selected.or_else(|| group.first().copied());
+    atlas_enter(s, &origin, group, selected, title);
+}
+
+/// Open a structure in the reference inside view. `from_overview` collapses small picked meshes to
+/// their organ-level title/group; concept/system list selections keep their own title.
+pub(crate) fn atlas_open_part(s: &mut AppState, index: usize, title: Option<String>, from_overview: bool) {
+    let Some(part) = catalog().parts.get(index) else {
+        return;
+    };
+    let origin = AtlasOrigin::capture(&s.body);
+    let pool = atlas_pool(&s.body, origin.parent, part.layer);
+    let group = atlas_group(&pool, index);
+    let group = if group.is_empty() { vec![index] } else { group };
+    let title = match title {
+        Some(t) => t,
+        None if from_overview => atlas_major_title(part.layer, &part.name),
+        None => capitalized(&part.name),
+    };
+    atlas_enter(s, &origin, group, Some(index), title);
+}
+
+/// First letter in upper case (catalogue names are lower case).
+pub(crate) fn capitalized(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut chars = name.chars();
+    if let Some(first) = chars.next() {
+        out.extend(first.to_uppercase());
+        out.push_str(chars.as_str());
+    }
+    out
+}
+
+/// The structure after `current` in a stable (name) order, preferring `layer`; every member
+/// is reached by repeated presses.
+fn next_in_group(group: &[usize], current: Option<usize>, layer: usize) -> Option<usize> {
+    let parts = &catalog().parts;
+    let mut order: Vec<usize> = group.iter().copied().filter(|&i| parts[i].layer == layer).collect();
+    if order.len() < 2 {
+        order = group.to_vec();
+    }
+    order.sort_by(|&a, &b| parts[a].name.cmp(&parts[b].name).then(a.cmp(&b)));
+    order.dedup();
+    let at = current.and_then(|c| order.iter().position(|&i| i == c));
+    let next = order.get(at.map_or(0, |k| (k + 1) % order.len().max(1))).copied()?;
+    (Some(next) != current).then_some(next)
+}
+
+pub(crate) fn atlas_close_reading(s: &mut AppState) {
+    s.body.selected = None;
+    s.body.landmarks = false;
+    s.body.hover = None;
+}
+
+/// Reading-card CTA: move to a related deeper structure within the current isolated group.
+pub(crate) fn atlas_deeper(s: &mut AppState) {
+    let b = &mut s.body;
+    let Some(group) = b.only.clone().filter(|g| !g.is_empty()) else {
+        return;
+    };
+    let current = b.selected;
+    let layer = current
+        .and_then(|i| catalog().parts.get(i).map(|p| p.layer))
+        .unwrap_or(0);
+    let Some(next) = next_in_group(&group, current, layer) else {
+        return;
+    };
+    b.selected = Some(next);
+    b.atlas_title = Some(capitalized(&catalog().parts[next].name));
+    b.hover = None;
+    b.key = 0;
+}
+
+pub(crate) fn atlas_home(s: &mut AppState) {
+    show_body(s);
+}
+
+/// One step up from a structure: the system it was opened from, else the whole body.
+pub(crate) fn atlas_up(s: &mut AppState) {
+    match (s.body.only.is_some(), s.body.atlas_parent) {
+        (true, Some(system)) => atlas_open_system(s, system),
+        _ => atlas_home(s),
+    }
+}
+
+/// Open the classic OCULUM study layout (system picker, slice view, compare/add, layers,
+/// structures list, study workspaces) while keeping the reference atlas available via the brand.
+pub(crate) fn atlas_open_classic(s: &mut AppState) {
+    show_body(s);
+    let b = &mut s.body;
+    b.overview = false;
+    b.atlas_system = None;
+    b.system = 0;
+    b.mask = 1;
+    b.plane = 0;
+    b.left = true;
+    b.selected = None;
+    b.only = None;
+    b.previous = None;
+    b.hidden.clear();
+    b.listing = false;
+    b.resources = false;
+    b.adding = false;
+    b.compare_mode = false;
+    b.layers = false;
+    b.tools = false;
+    b.angles = [0.0; 2];
+    b.pan = [0.0; 2];
+    b.pivot = [0.0, 0.90, 0.0];
+    b.half = 1.15;
+    b.key = 0;
+}
+
+/// Recenter the current reference view: overview resets framing, inside views refit the group.
+pub(crate) fn atlas_recenter(s: &mut AppState) {
+    let b = &mut s.body;
+    b.flight = None;
+    b.pan = [0.0; 2];
+    b.angles = [0.0; 2];
+    if b.overview && b.only.is_none() {
+        b.pivot = [0.0, 0.88, 0.0];
+        b.half = 1.02;
+        b.cut = 0.0;
+    } else if let Some(group) = b.only.clone().filter(|g| !g.is_empty()) {
+        let keep_sel = b.selected;
+        b.focus(&group);
+        b.selected = keep_sel;
+        b.half = b.half.clamp(0.085, 0.95);
+        b.cut = 0.0;
+    }
+    b.key = 0;
+}
+
+pub(crate) fn atlas_zoom(s: &mut AppState, zoom_in: bool) {
+    let b = &mut s.body;
+    b.interrupt();
+    let factor = if zoom_in { 1.24 } else { 1.0 / 1.24 };
+    let (lo, hi) = b.zoom_range();
+    b.half = (b.half / factor).clamp(lo, hi);
+    b.key = 0;
+}
+
+/// The 14 reference body systems for search and atlas navigation.
+pub(crate) fn shell_systems() -> &'static [(&'static str, u32, &'static str)] {
+    static LIST: OnceLock<[(&'static str, u32, &'static str); 14]> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut arr = [("", 0u32, ""); 14];
+        for (i, sys) in ATLAS_SYSTEMS.iter().enumerate() {
+            arr[i] = (sys.title, sys.mask, sys.description);
+        }
+        arr
+    })
+}
+
+/// Open the whole-body workspace on a system from the shell rail/search.
+pub(crate) fn shell_open_system(s: &mut AppState, index: usize) {
+    atlas_open_system(s, index);
+}
+
+/// Reference-style organ/system label for a body layer.
+pub(crate) fn atlas_layer_system(layer: usize) -> &'static str {
+    match layer {
+        3 | 4 | 5 => "Cardiovascular",
+        7 => "Respiratory",
+        6 | 15 => "Nervous",
+        1 => "Muscular",
+        0 => "Skeletal",
+        8 => "Digestive",
+        9 => "Urinary",
+        12 => "Senses",
+        10 => "Endocrine",
+        11 => "Lymphatic & immune",
+        13 | 18 => "Reproductive",
+        2 => "Connective tissue",
+        14 => "Skin & hair",
+        _ => "Anatomy",
+    }
+}
+
+fn title_case(name: &str) -> String {
+    let mut out = name.to_string();
+    if let Some(c) = out.get_mut(0..1) {
+        c.make_ascii_uppercase();
+    }
+    out
+}
+
+/// Pure catalogue search across concepts, FMA/detail/MR-Eye/extras parts.
+/// Returns (representative part index, display title, subtitle).
+/// Lower-case names for search, built once (the catalogue has ~6k parts and ~3k concepts).
+struct SearchIndex {
+    /// (lower-case concept name, first part)
+    concepts: Vec<(String, usize, usize)>,
+    /// (lower-case name, lower-case id, lower-case concept id) per part
+    parts: Vec<(String, String, String)>,
+}
+fn search_index() -> &'static SearchIndex {
+    static INDEX: OnceLock<SearchIndex> = OnceLock::new();
+    INDEX.get_or_init(|| SearchIndex {
+        concepts: catalog()
+            .concepts
+            .iter()
+            .enumerate()
+            .filter_map(|(k, c)| {
+                let first = c.elements.iter().copied().find(|&i| i < catalog().parts.len())?;
+                Some((c.name.to_ascii_lowercase(), first, k))
+            })
+            .collect(),
+        parts: catalog()
+            .parts
+            .iter()
+            .map(|p| (p.name.to_ascii_lowercase(), p.id.to_ascii_lowercase(), p.concept_id.to_ascii_lowercase()))
+            .collect(),
+    })
+}
+
+thread_local! {
+    /// The last search: the sheet re-renders every frame while it is open.
+    static LAST_SEARCH: std::cell::RefCell<Option<(String, usize, Vec<(usize, String, String)>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn search_catalog(query: &str, limit: usize) -> Vec<(usize, String, String)> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    if let Some(hit) = LAST_SEARCH.with_borrow(|last| {
+        last.as_ref().filter(|(lq, ll, _)| *lq == q && *ll == limit).map(|(_, _, r)| r.clone())
+    }) {
+        return hit;
+    }
+    let result = search_catalog_uncached(&q, limit);
+    LAST_SEARCH.set(Some((q, limit, result.clone())));
+    result
+}
+
+fn search_catalog_uncached(q: &str, limit: usize) -> Vec<(usize, String, String)> {
+    let q = q.to_string();
+    let index = search_index();
+    // Concepts give reference-style organ names (Heart, Lungs, Brain, Liver…).
+    let generic = [
+        "anatomical entity", "physical anatomical entity", "material anatomical entity",
+        "anatomical structure", "organ", "human body", "body", "organ component",
+        "cardinal organ part", "tissue", "cell", "system", "region", "segment",
+    ];
+    let mut ranked: Vec<(u8, usize, String, String)> = Vec::new();
+    let layer_system = |i: usize| -> String {
+        catalog()
+            .parts
+            .get(i)
+            .map(|p| atlas_layer_system(p.layer).to_string())
+            .unwrap_or_else(|| "Anatomy".to_string())
+    };
+    for (name, idx, k) in &index.concepts {
+        if name.len() > 48 || generic.iter().any(|g| name == *g) {
+            continue;
+        }
+        if name.contains(&q) {
+            let rank = if *name == q { 0 } else if name.starts_with(&q) { 1 } else { 3 };
+            ranked.push((rank, *idx, title_case(&catalog().concepts[*k].name), layer_system(*idx)));
+        }
+    }
+    // Direct part matches (detail/FMA/extras), including small structures without concepts.
+    for (i, (p, (name, id, concept))) in catalog().parts.iter().zip(&index.parts).enumerate() {
+        if p.pack() == 25 {
+            continue;
+        }
+        if name.contains(&q) || *id == q || *concept == q {
+            let rank = if *name == q { 0 } else if name.starts_with(&q) { 1 } else if *id == q { 1 } else { 2 };
+            let sub = format!("{} · {}", atlas_layer_system(p.layer), p.concept_id);
+            ranked.push((rank, i, title_case(&p.name), sub));
+        }
+    }
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.2.len().cmp(&b.2.len()))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    // De-duplicate titles while preserving rank order; cap concept/part rows.
+    let mut seen = std::collections::BTreeSet::new();
+    ranked
+        .into_iter()
+        .filter(|(_, _, name, _)| seen.insert(name.to_ascii_lowercase()))
+        .take(limit.max(1))
+        .map(|(_, i, name, sub)| (i, name, sub))
+        .collect()
+}
+
+/// Open a catalogue part in the whole-body workspace from search.
+pub(crate) fn shell_open_part(s: &mut AppState, index: usize) {
+    atlas_open_part(s, index, None, false);
+}
+
+/// Name of the body selection (or the active system) for saved moments/reading cards.
+pub(crate) fn shell_selection(s: &AppState) -> Option<String> {
+    let b = &s.body;
+    if let Some(i) = b.selected {
+        return catalog().parts.get(i).map(|p| p.name.clone());
+    }
+    if b.orbit {
+        return Some("Eye connections".to_string());
+    }
+    SYSTEMS.get(b.system).map(|(name, _, _)| (*name).to_string())
+}
+
+/// Coarse active sub-workspace of the body atlas, used to choose sharded blocks.
+pub(crate) fn shell_region(s: &AppState) -> &'static str {
+    let b = &s.body;
+    if !s.body.active {
+        return "eye";
+    }
+    if b.offline {
+        "offline"
+    } else if b.micro.active {
+        "micro"
+    } else if b.plates.active {
+        "plates"
+    } else if b.imaging_ui.active
+        || b.volumes.active
+        || b.scans.active
+        || b.radiograph.active
+        || b.sections.active
+    {
+        "imaging"
+    } else if b.voxels.active {
+        "voxels"
+    } else if b.library.active {
+        "library"
+    } else if b.archive.active || b.practice.active {
+        "archive"
+    } else if b.other || b.question.is_some() || b.resources {
+        "other"
+    } else {
+        "home"
+    }
+}
+
+/// Open one of the body atlas tools from a shell sheet.
+pub(crate) fn shell_panel(s: &mut AppState, which: &str) {
+    match which {
+        "mri" | "eye_mri" => {
+            open_eye(s);
+            crate::eye::mri::open(s);
+        }
+        "female_pelvis" => {
+            // The atlas shows the female pelvis as the female body's reproductive system.
+            atlas_set_variant(s, 1);
+            if let Some(i) = ATLAS_SYSTEMS.iter().position(|sys| sys.key == "reproductive") {
+                atlas_open_system(s, i);
+            } else {
+                show_body(s);
+            }
+        }
+        "plates" => {
+            show_body(s);
+            plates::open(s);
+        }
+        "learning" => {
+            // Learning rounds live in the classic workspace (the atlas has no quiz overlay).
+            atlas_open_classic(s);
+            learning::open(s);
+        }
+        "imaging" => {
+            show_body(s);
+            imaging::open(s);
+        }
+        "library" => {
+            show_body(s);
+            library::open(s);
+        }
+        "other" => {
+            atlas_open_classic(s);
+            s.body.other = true;
+        }
+        "offline" => {
+            show_body(s);
+            offline::open(s);
+        }
+        "voxels" => {
+            show_body(s);
+            voxels::open(s);
+        }
+        "archive" => {
+            show_body(s);
+            archive::open(s);
+        }
+        "micro" => {
+            show_body(s);
+            micro::open(s, 0, 0);
+        }
+        _ => show_body(s),
+    }
+}
+
+#[cfg(test)]
+mod atlas_nav_tests {
+    use super::*;
+
+    fn system(key: &str) -> usize {
+        ATLAS_SYSTEMS.iter().position(|s| s.key == key).unwrap()
+    }
+    fn part(layer: usize, term: &str) -> usize {
+        catalog()
+            .parts
+            .iter()
+            .position(|p| p.layer == layer && p.primary() && p.name.to_ascii_lowercase().contains(term))
+            .unwrap_or_else(|| panic!("no {term} on layer {layer}"))
+    }
+
+    #[test]
+    fn reproductive_layer_follows_the_body_variant() {
+        let both = (1 << 13) | (1 << 18) | 1;
+        assert_eq!(atlas_layers(both, 0), (1 << 13) | 1);
+        assert_eq!(atlas_layers(1 << 13, 1), 1 << 18);
+        assert_eq!(atlas_layers(1, 1), 1);
+    }
+
+    #[test]
+    fn a_part_opened_in_a_system_keeps_its_siblings_and_steps_back_up() {
+        let mut s = AppState::new();
+        let senses = system("sensory");
+        atlas_open_system(&mut s, senses);
+        let cornea = part(12, "cornea");
+        atlas_open_part(&mut s, cornea, None, true);
+        let group = s.body.only.clone().unwrap();
+        assert!(group.len() > 1, "the eye opens as a group, not one mesh");
+        assert!(group.iter().all(|&i| catalog().parts[i].layer == 12));
+        assert_eq!(s.body.atlas_parent, Some(senses));
+        assert_eq!(s.body.atlas_title.as_deref(), Some("Eye"));
+        atlas_up(&mut s);
+        assert_eq!(s.body.atlas_system, Some(senses), "Back returns to the system");
+        assert!(s.body.only.is_none());
+        atlas_up(&mut s);
+        assert_eq!(s.body.atlas_system, None);
+    }
+
+    #[test]
+    fn a_part_opened_on_the_whole_body_goes_home() {
+        let mut s = AppState::new();
+        atlas_open_part(&mut s, part(5, "ventricle"), None, true);
+        assert_eq!(s.body.atlas_parent, None);
+        assert_eq!(s.body.atlas_title.as_deref(), Some("Heart"));
+        atlas_up(&mut s);
+        assert!(s.body.only.is_none() && s.body.atlas_system.is_none());
+    }
+
+    #[test]
+    fn the_deeper_button_reaches_every_member() {
+        let mut s = AppState::new();
+        atlas_open_part(&mut s, part(5, "ventricle"), None, true);
+        let group = s.body.only.clone().unwrap();
+        let hearts = group.iter().filter(|&&i| catalog().parts[i].layer == 5).count();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..hearts * 2 {
+            atlas_deeper(&mut s);
+            seen.insert(s.body.selected.unwrap());
+        }
+        assert_eq!(seen.len(), hearts, "cycles through all {hearts} heart parts");
+    }
+
+    #[test]
+    fn body_layers_sheet_lists_what_the_view_draws() {
+        let mut s = AppState::new();
+        atlas_set_variant(&mut s, 1);
+        atlas_open_system(&mut s, system("reproductive"));
+        assert_eq!(s.body.atlas_base_layers(), 1 << 18);
+        s.body.toggle_atlas_layer(18);
+        assert_eq!(s.body.atlas_mask(), 0);
+        s.body.reset_atlas_layers();
+        atlas_home(&mut s);
+        let base = s.body.atlas_base_layers();
+        assert_eq!(base & ((1 << 0) | (1 << 1) | (1 << 13) | (1 << 18)), 0);
+        assert_ne!(base & (1 << 14), 0, "skin shell");
+    }
+
+    #[test]
+    fn hidden_layers_apply_inside_a_structure() {
+        let mut s = AppState::new();
+        atlas_open_part(&mut s, part(5, "ventricle"), None, true);
+        let before = s.body.visible().len();
+        s.body.toggle_atlas_layer(5);
+        assert!(s.body.visible().len() < before);
+    }
+
+    #[test]
+    fn zoom_limits_are_shared() {
+        let mut s = AppState::new();
+        for _ in 0..80 {
+            atlas_zoom(&mut s, true);
+        }
+        assert_eq!(s.body.half, ATLAS_ZOOM.0);
+        s.body.zoom_at(1.5, 400., 300., 800., 600.);
+        assert_eq!(s.body.half, ATLAS_ZOOM.0, "pinch respects the same floor");
+        for _ in 0..80 {
+            atlas_zoom(&mut s, false);
+        }
+        assert_eq!(s.body.half, ATLAS_ZOOM.1);
+    }
+
+    #[test]
+    fn legacy_destinations_leave_the_atlas() {
+        for which in ["learning", "other"] {
+            let mut s = AppState::new();
+            shell_panel(&mut s, which);
+            assert!(!s.body.overview, "{which} renders in the classic workspace");
+        }
+        let mut s = AppState::new();
+        shell_panel(&mut s, "female_pelvis");
+        assert_eq!(s.body.variant, 1);
+        assert_eq!(s.body.atlas_system, Some(system("reproductive")));
+    }
 }

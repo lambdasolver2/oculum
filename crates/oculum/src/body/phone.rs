@@ -169,7 +169,8 @@ pub(crate) fn nav_bar(s: &AppState, w: f32, height: f32) -> El {
                 Sheet::Library => false,
                 _ => page == mode,
             };
-        bar = bar.child(tab(label, glyph, active, w, height, move |s| {
+        let slots = if on_eye { 5.0 } else { 4.0 };
+        bar = bar.child(tab(label, glyph, active, w, height, slots, move |s| {
             if !s.body.active {
                 show_body(s);
                 match page {
@@ -197,7 +198,13 @@ pub(crate) fn nav_bar(s: &AppState, w: f32, height: f32) -> El {
             open(s, next);
         }));
     }
-    bar.child(tab("Eye", &EYE, on_eye, w, height, open_eye))
+    if on_eye {
+        bar.child(tab("Eye", &EYE, true, w, height, 5.0, open_eye))
+    } else {
+        // On the whole-body atlas the masthead Eye tab switches workspaces; keeping the
+        // bottom strip for study tools avoids a duplicate Eye control.
+        bar
+    }
 }
 
 fn tab(
@@ -206,12 +213,13 @@ fn tab(
     active: bool,
     w: f32,
     height: f32,
+    slots: f32,
     action: impl Fn(&mut AppState) + 'static,
 ) -> El {
     let tall = height >= 54.;
     let ink = if active { TEXT } else { DIM };
     target(label, action)
-        .w((w - 10.) / 5.)
+        .w((w - 10.) / slots)
         .h((height - 2.).max(40.))
         .radius(10.)
         .child(
@@ -234,31 +242,37 @@ fn segment(name: &'static str, active: bool, action: impl Fn(&mut AppState) + 's
     )
 }
 
-fn header(s: &AppState) -> El {
+fn header(s: &AppState, w: f32) -> El {
     let slice = s.body.plane != 0;
+    // Row 1: atlas mobile masthead (brand mark, Body/Eye tabs, search, help, More).
+    let mast = crate::shell::chrome::masthead(s, w).absolute(0.0, 0.0);
+    // Row 2: compact study controls retained as floating glass pills (Systems tray, 3D/Slice,
+    // model style, sound). Positioned below the 52 pt masthead.
     let mut bar = row()
-        .absolute(0., 5.)
+        .absolute(0., 54.)
         .w_full()
+        .h(40.)
         .center_y()
-        .pl(8.)
-        .pr(5.)
+        .px(8.)
         .child(
             target("Systems", |s| open(s, Sheet::Systems))
-                .px(5.)
-                .gap(3.)
+                .px(8.)
+                .gap(4.)
                 .h(36.)
-                .fill(INSET)
+                .radius(18.)
+                .fill(PANEL.alpha(0.82))
                 .border(1., BORDER)
-                .child(icon(&STACK, 17.).color(TEXT))
-                .child(txt("Systems", 10., 550., TEXT)),
+                .hover_fill(CARD_HI)
+                .child(icon(&STACK, 16.).color(TEXT))
+                .child(txt("Systems", 10.2, 550., TEXT)),
         )
         .child(el().grow(1.))
         .child(
             row()
-                .gap(CONTROL_GAP)
-                .px(4.)
-                .radius(23.)
-                .fill(PANEL_HEAD)
+                .gap(3.)
+                .px(3.)
+                .radius(21.)
+                .fill(PANEL.alpha(0.82))
                 .border(1., BORDER)
                 .child(segment("3D view", !slice, |s| slice::set(&mut s.body, 0)))
                 .child(segment("Slice view", slice, |s| {
@@ -282,17 +296,17 @@ fn header(s: &AppState) -> El {
         }),
     ] {
         bar = bar.child(
-            target(name, action).w(44.).child(
-                el().size(36., 36.)
-                    .radius(18.)
+            target(name, action).w(40.).child(
+                el().size(34., 34.)
+                    .radius(17.)
                     .center()
-                    .fill(INSET)
+                    .fill(PANEL.alpha(0.82))
                     .border(1., BORDER)
-                    .child(icon(glyph, 18.).color(TEXT)),
+                    .child(icon(glyph, 17.).color(TEXT)),
             ),
         );
     }
-    bar
+    el().absolute(0., 0.).size(w, 98.).child(mast).child(bar)
 }
 
 fn scene_controls(b: &Body, w: f32) -> El {
@@ -327,7 +341,7 @@ fn scene_controls(b: &Body, w: f32) -> El {
     }
     row()
         .key("phone-scene")
-        .absolute(12., 59.)
+        .absolute(12., 104.)
         .w(w - 24.)
         .h(54.)
         .px(5.)
@@ -596,7 +610,7 @@ pub(super) fn view(mut root: El, s: &AppState, w: f32, h: f32, cx: &Cx<AppState>
         .key("phone-controls")
         .absolute(0., 0.)
         .size(w, h)
-        .child(header(s));
+        .child(header(s, w));
     if b.plane != 0 && !b.compare_mode {
         controls = controls.child(slice::controls(b, w, h, 0.));
     } else if b.system != 0 || b.only.is_some() || b.orbit {

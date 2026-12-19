@@ -1,9 +1,31 @@
 use super::*;
 use rune::Runtime;
 
+/// Classic study layout state for tests that exercise the legacy docked workspace (still
+/// reachable from More → Classic study workspace).
+fn legacy() -> AppState {
+    let mut s = AppState::new();
+    s.body.overview = false;
+    s.body.atlas_system = None;
+    s.body.system = 0;
+    s.body.subsection = 0;
+    s.body.mask = 1;
+    s.body.plane = 0;
+    s.body.left = true;
+    s.body.selected = None;
+    s.body.only = None;
+    s.body.previous = None;
+    s.body.hidden.clear();
+    s.body.pivot = [0.0, 0.90, 0.0];
+    s.body.half = 1.15;
+    s.body.angles = [0.0; 2];
+    s.body.pan = [0.0; 2];
+    s
+}
+
 fn desktop<const W: usize>() -> Runtime<AppState> {
     let mut rt = Runtime::new(
-        AppState::new(),
+        legacy(),
         |s, cx| view(s, cx, W as f32, 900.),
         (W as f32, 900.),
         rune::Env::new(true, 1.),
@@ -21,7 +43,7 @@ fn rect(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
 #[test]
 fn system_panel_stays_anchored_across_eye_scales(){
     for (width,height) in [(860.,640.),(1440.,900.)]{
-        let mut rt=Runtime::new(AppState::new(),crate::view,(width,height),rune::Env::new(true,1.));
+        let mut rt=Runtime::new(legacy(),crate::view,(width,height),rune::Env::new(true,1.));
         rt.frame(0.);
         rt.settle_all();
         rt.frame(0.);
@@ -46,7 +68,7 @@ fn system_panel_stays_anchored_across_eye_scales(){
 #[test]
 fn slice_panel_fits_arteries_and_expands_for_layers() {
     for (width, height) in [(860., 640.), (980., 768.), (1440., 1080.)] {
-        let mut rt = Runtime::new(AppState::new(), crate::view, (width, height), rune::Env::new(true, 1.));
+        let mut rt = Runtime::new(legacy(), crate::view, (width, height), rune::Env::new(true, 1.));
         rt.frame(0.);
         rt.settle_all();
         rt.frame(0.);
@@ -174,7 +196,7 @@ fn touch_pinch_zooms_and_two_fingers_pan_without_selecting() {
     // Phone, iPad portrait (phone layout) and iPad landscape (desktop layout).
     for (width, height) in [(390., 844.), (820., 1180.), (1180., 820.)] {
         let mut rt = Runtime::new(
-            AppState::new(),
+            legacy(),
             crate::view,
             (width, height),
             rune::Env::new(true, 2.),
@@ -264,7 +286,7 @@ fn drifted_two_finger_gesture_over_phone_controls_stays_inert() {
     use rune::TouchPhase::{Ended, Moved, Started};
     let (width, height) = (390., 844.);
     let mut rt = Runtime::new(
-        AppState::new(),
+        legacy(),
         crate::view,
         (width, height),
         rune::Env::new(true, 2.),
@@ -318,7 +340,7 @@ fn phone_systems_button_is_always_top_left() {
     };
     for (width, height) in [(320., 568.), (375., 667.), (390., 844.)] {
         let mut rt = Runtime::new(
-            AppState::new(),
+            legacy(),
             crate::view,
             (width, height),
             rune::Env::new(true, 2.),
@@ -335,7 +357,7 @@ fn phone_systems_button_is_always_top_left() {
     }
     for mode in Mode::ALL {
         let mut rt = Runtime::new(
-            AppState::new(),
+            legacy(),
             crate::view,
             (375., 667.),
             rune::Env::new(true, 2.),
@@ -365,7 +387,7 @@ fn phone_systems_button_is_always_top_left() {
 fn phone_eye_workspace_keeps_the_bottom_tab_bar() {
     for (width, height) in [(320., 568.), (375., 667.), (390., 844.)] {
         let mut rt = Runtime::new(
-            AppState::new(),
+            legacy(),
             crate::view,
             (width, height),
             rune::Env::new(true, 2.),
@@ -419,7 +441,7 @@ fn phone_eye_workspace_keeps_the_bottom_tab_bar() {
 fn eye_and_cells_pinch_zoom_and_two_finger_pan() {
     use rune::TouchPhase::{Ended, Moved, Started};
     let (width, height) = (1180., 820.);
-    let mut rt = Runtime::new(AppState::new(), crate::view, (width, height), rune::Env::new(true, 2.));
+    let mut rt = Runtime::new(legacy(), crate::view, (width, height), rune::Env::new(true, 2.));
     rt.frame(0.);
     rt.settle_all();
     rt.frame(0.);

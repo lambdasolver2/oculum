@@ -8,3 +8,8 @@ dist
 target/
 .ajika-cache/
 /apps/web/dist/.next
+
+# Public repository: only the code and assets the site build needs. Documentation, research
+# and reference material live in the private full repository.
+/docs/
+/assets/

@@ -5,37 +5,50 @@ use rune::{Align, Color, Drag, El, Phase, ScrollSpec, TextStyle, Tx, col, el, ro
 mod scroll;
 
 /* ------------------------------- palette --------------------------------- */
+// The atlas visual system: warm ink on a near-black blue-warm stage, translucent
+// dark-warm glass, hairline warm rims and a single peach accent. All values are linear RGB.
 
 const fn rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
-pub const BG: Color = rgb(0.004025, 0.005182, 0.006049); // #0d1012
-pub const PANEL: Color = rgb(0.011, 0.013, 0.016);
-pub const PANEL_HEAD: Color = rgb(0.016, 0.019, 0.023);
-pub const CARD: Color = rgb(0.022, 0.026, 0.032);
-pub const CARD_HI: Color = rgb(0.055, 0.061, 0.070);
-pub const INSET: Color = rgb(0.008, 0.010, 0.013);
-pub const BORDER: Color = rgb(0.046, 0.052, 0.061);
-pub const BORDER_HI: Color = rgb(0.115, 0.128, 0.14);
-pub const TEXT: Color = rgb(0.96, 0.94, 0.88);
-pub const PANEL_TEXT: Color = rgb(0.74, 0.76, 0.79);
-pub const MUTED: Color = rgb(0.57, 0.60, 0.65);
-pub const DIM: Color = rgb(0.44, 0.47, 0.51);
-pub const ACCENT: Color = rgb(0.95, 0.65, 0.18);
-pub const ACCENT_DIM: Color = rgb(0.084, 0.063, 0.029);
-pub const ACCENT_INK: Color = rgb(1.0, 0.77, 0.35);
+/// Stage / page background (#05070a).
+pub const BG: Color = rgb(0.001518, 0.002125, 0.003035);
+/// Translucent warm-dark glass base (rgba(28,25,25, 0.9) on stage).
+pub const PANEL: Color = rgb(0.011612, 0.009721, 0.009721);
+pub const PANEL_HEAD: Color = rgb(0.008568, 0.010960, 0.018500);
+pub const CARD: Color = rgb(0.011612, 0.009721, 0.009721);
+pub const CARD_HI: Color = rgb(0.023153, 0.016807, 0.015209);
+pub const INSET: Color = rgb(0.003347, 0.004025, 0.005605);
+/// Hairline rim (rgba(255,239,216,0.133)).
+pub const BORDER: Color = Color { r: 1.0, g: 0.871367, b: 0.686685, a: 0.133 };
+pub const BORDER_HI: Color = Color { r: 1.0, g: 0.871367, b: 0.686685, a: 0.24 };
+/// Warm ink (#fff9f0), soft (#ded5cb), quiet (#bdb2a8) and dim hint ink.
+pub const TEXT: Color = rgb(1.0, 0.947307, 0.871367);
+pub const PANEL_TEXT: Color = rgb(0.730461, 0.665387, 0.597202);
+pub const MUTED: Color = rgb(0.508881, 0.445201, 0.391572);
+pub const DIM: Color = rgb(0.274677, 0.230740, 0.205079);
+/// Peach accent (#edb694), brighter ink (#f2c2a4) and soft wash.
+pub const ACCENT: Color = rgb(0.846873, 0.467784, 0.296138);
+pub const ACCENT_INK: Color = rgb(0.887923, 0.539479, 0.371238);
+pub const ACCENT_DIM: Color = Color { r: 0.887923, g: 0.539479, b: 0.371238, a: 0.13 };
 pub const GOLD: Color = ACCENT;
 pub const GOLD_BG: Color = ACCENT_DIM;
-pub const WARN: Color = rgb(1.0, 0.49, 0.18);
-pub const RED: Color = rgb(1.0, 0.26, 0.23);
-pub const PURPLE: Color = rgb(0.59, 0.41, 0.98);
-pub const BLUE: Color = rgb(0.25, 0.57, 0.98);
+pub const PEACH: Color = ACCENT;
+pub const WARN: Color = rgb(0.921582, 0.456411, 0.104616);
+pub const RED: Color = rgb(1.0, 0.198069, 0.168269);
+pub const PURPLE: Color = rgb(0.552011, 0.356400, 1.0);
+pub const BLUE: Color = rgb(0.212231, 0.577580, 0.806952);
 pub const AMBER: Color = GOLD;
-pub const GREEN: Color = rgb(0.20, 0.78, 0.52);
+pub const GREEN: Color = rgb(0.274677, 0.672443, 0.456411);
 
-// Technical viewport colours (the 3D and raster surfaces stay dark for contrast).
+// Stage / glass tokens shared by the atlas shell.
 pub const STAGE: Color = BG;
-pub const STAGE_PANEL: Color = Color { r: 0.014443, g: 0.017641, b: 0.027320, a: 0.92 }; // dark overlay base
-pub const ON_DARK: Color = Color { r: 0.80, g: 0.86, b: 0.91, a: 1.0 };
-pub const ON_DARK_MUTED: Color = Color { r: 0.44, g: 0.52, b: 0.60, a: 1.0 };
+pub const GLASS_SHADE: Color = Color { r: 1.0, g: 0.871367, b: 0.686685, a: 0.078 };
+pub const STAGE_PANEL: Color = Color { r: 0.011612, g: 0.009721, b: 0.009721, a: 0.86 };
+pub const ON_DARK: Color = TEXT;
+pub const ON_DARK_MUTED: Color = MUTED;
+
+/// The atlas motion curve as a short description (used in docs and tests):
+/// `cubic-bezier(.24,.78,.23,1)`; motion is driven by Rune's frame clock and wakeups.
+pub const SLIDE_BEZIER: (f32, f32, f32, f32) = (0.24, 0.78, 0.23, 1.0);
 
 /// Kept as a function so callers can express tints without importing Color directly.
 pub fn alpha(c: Color, a: f32) -> Color {
@@ -53,11 +66,17 @@ pub fn hexc(s: &str, fallback: Color) -> Color {
 }
 
 pub fn glass() -> Color {
-    PANEL.alpha(0.99)
+    // Translucent warm-dark glass laid over the stage (backdrop blur added by glass panels).
+    PANEL.alpha(0.88)
 }
 
 pub fn glass_border() -> Color {
     BORDER
+}
+
+/// Stronger stage glass for floating panels over the 3D viewport.
+pub fn stage_glass() -> Color {
+    BG.alpha(0.72)
 }
 
 /* ------------------------------- typography ------------------------------- */
@@ -78,6 +97,41 @@ pub fn body_style(size: f32, weight: f32) -> TextStyle {
 
 pub fn caption_style(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(ts(size), weight).tracking(0.45)
+}
+
+/// Newsreader display style for editorial titles and the wordmark.
+pub fn display_style(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(size, weight)
+        .family(rune::Family::Named("Newsreader"))
+        .tracking(-size * 0.028)
+}
+
+/// Source Sans 3 style for long-form reference reader text.
+pub fn reader_style(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(size, weight)
+        .family(rune::Family::Named("Source Sans 3"))
+        .lh(size * 1.42)
+}
+
+/// Serif display title (Newsreader).
+pub fn display(content: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
+    text(content.into()).font(display_style(size, weight)).color(color)
+}
+
+/// Reference reader paragraph (Source Sans 3).
+pub fn reader_para(content: impl Into<String>, size: f32, color: Color) -> El {
+    text(content.into())
+        .font(reader_style(size, 400.0))
+        .color(color)
+        .w_full()
+        .wrap()
+}
+
+/// Small uppercase tracked kicker in warm peach (site `.eyebrow`).
+pub fn kicker(content: impl Into<String>) -> El {
+    text(content.into())
+        .font(caption_style(9.0, 650.0))
+        .color(ACCENT_INK)
 }
 
 /// Single-line text with explicit size / weight / colour.
@@ -141,11 +195,11 @@ pub fn rule_line() -> El {
 pub fn panel_strip(title: impl Into<String>, right: Option<El>) -> El {
     let mut strip = row()
         .w_full()
-        .h(36.0)
-        .px(13.0)
+        .h(40.0)
+        .px(15.0)
         .gap(6.0)
         .center_y()
-        .fill(PANEL_HEAD)
+        .fill(Color::TRANSPARENT)
         .border_sides([0.0, 0.0, 1.0, 0.0], BORDER);
     strip = strip.child(
         text(title.into())
@@ -181,23 +235,25 @@ pub fn block_title(content: impl Into<String>) -> El {
 
 pub fn badge(label: impl Into<String>, color: Color) -> El {
     el()
-        .h(16.0)
-        .px(5.0)
+        .h(18.0)
+        .px(7.0)
         .center()
-        .radius(2.0)
-        .fill(color.alpha(0.10))
-        .child(txt(label, 8.4, 650.0, color))
+        .radius(9.0)
+        .fill(color.alpha(0.12))
+        .border(1.0, color.alpha(0.22))
+        .child(txt(label, 8.4, 600.0, color))
 }
 
 pub fn chip(label: impl Into<String>, color: Color) -> El {
     el()
-        .h(19.0)
-        .px(6.0)
+        .h(25.0)
+        .px(9.0)
         .center()
-        .radius(2.0)
-        .fill(CARD)
+        .radius(12.5)
+        .fill(CARD.alpha(0.70))
         .border(1.0, BORDER)
-        .child(txt(label, 9.2, 500.0, color))
+        .hover_fill(CARD_HI)
+        .child(txt(label, 9.6, 500.0, color))
 }
 
 pub fn bullet(content: impl Into<String>, color: Color) -> El {
@@ -232,12 +288,13 @@ pub fn card(content: El) -> El {
     col()
         .w_full()
         .min_w(0.0)
-        .padding(10.0)
-        .gap(7.0)
-        .radius(3.0)
-        .fill(CARD)
+        .padding(12.0)
+        .gap(8.0)
+        .radius(16.0)
+        .fill(CARD.alpha(0.78))
+        .backdrop_blur(18.0)
         .border(1.0, BORDER)
-        .shadow(1.0, 3.0, Color::srgb(0x1e2a34).alpha(0.06))
+        .shadow(2.0, 14.0, BG.alpha(0.35))
         .child(content)
 }
 
@@ -246,10 +303,10 @@ pub fn card2(content: El) -> El {
     col()
         .w_full()
         .min_w(0.0)
-        .padding(9.0)
-        .gap(5.0)
-        .radius(2.0)
-        .fill(INSET)
+        .padding(10.0)
+        .gap(6.0)
+        .radius(12.0)
+        .fill(INSET.alpha(0.72))
         .border(1.0, BORDER)
         .child(content)
 }
@@ -287,18 +344,18 @@ pub fn button_keyed(
     let mut b = el()
         .role("button")
         .focusable(true)
-        .h(28.0)
-        .px(8.0)
+        .h(30.0)
+        .px(11.0)
         .center()
-        .radius(14.0)
-        .fill(if active { TEXT } else { CARD })
-        .border(1.0, if active { TEXT } else { BORDER })
-        .hover_fill(if active { TEXT } else { CARD_HI })
-        .press_fill(if active { GOLD }else{INSET})
+        .radius(15.0)
+        .fill(if active { ACCENT } else { CARD.alpha(0.72) })
+        .border(1.0, if active { ACCENT } else { BORDER })
+        .hover_fill(if active { ACCENT_INK } else { CARD_HI })
+        .press_fill(if active { ACCENT } else { INSET })
         .child(txt(
             label,
             10.4,
-            600.0,
+            550.0,
             if active { BG } else { PANEL_TEXT },
         ))
         .on_press(move |s: &mut crate::state::AppState| on_press(s));
@@ -342,14 +399,14 @@ pub fn icon_button(
     el()
         .role("button")
         .focusable(true)
-        .size(28.0, 28.0)
+        .size(34.0, 34.0)
         .center()
-        .radius(14.0)
-        .fill(if active { ACCENT_DIM } else { CARD })
+        .radius(17.0)
+        .fill(if active { ACCENT_DIM } else { CARD.alpha(0.72) })
         .border(1.0, if active { ACCENT.alpha(0.55) } else { BORDER })
         .hover_fill(CARD_HI)
         .press_fill(INSET)
-        .child(txt(glyph, 11.0, 650.0, if active { ACCENT_INK } else { PANEL_TEXT }))
+        .child(txt(glyph, 12.0, 600.0, if active { ACCENT_INK } else { PANEL_TEXT }))
         .on_press(move |s: &mut crate::state::AppState| on_press(s))
 }
 
@@ -500,7 +557,7 @@ pub fn segment_button(label:impl Into<String>,active:bool,size:f32,action:impl F
         .on_press(move|s:&mut crate::state::AppState,tx:&mut Tx|{action(s);tx.instant();})
 }
 pub fn segmented()->El {
-    row().gap(CONTROL_GAP).center_y().padding(4.).radius(22.).fill(glass()).border(1.,BORDER)
+    row().gap(CONTROL_GAP).center_y().padding(4.).radius(24.).fill(glass()).backdrop_blur(20.).border(1.,BORDER)
 }
 pub fn system_width(w:f32)->f32{
     if w<860. {w-16.}else if w<980. {231.}else{268.}
@@ -605,11 +662,13 @@ pub fn flat_panel(
         .w(w)
         .h(h)
         .min_w(0.0)
-        .radius(16.0)
+        .radius(22.0)
         .fill(glass())
+        .backdrop_blur(26.0)
         .border(1.0, glass_border())
-        .shadow(5.0, 22.0, BG.alpha(0.4))
-        .clip_rounded(16.0);
+        .shadow(6.0, 26.0, Color::WHITE.alpha(0.0))
+        .shadow(2.0, 16.0, Color::BLACK.alpha(0.35))
+        .clip_rounded(22.0);
     let mut right = right;
     if let Some(is_left) = collapse {
         let btn = el()
@@ -679,11 +738,12 @@ pub fn section_card(title: impl Into<String>, right: Option<El>, body: El) -> El
     col()
         .w_full()
         .min_w(0.0)
-        .radius(3.0)
-        .fill(CARD)
+        .radius(18.0)
+        .fill(CARD.alpha(0.80))
+        .backdrop_blur(18.0)
         .border(1.0, BORDER)
-        .shadow(1.0, 4.0, Color::srgb(0x1e2a34).alpha(0.07))
-        .clip_rounded(3.0)
+        .shadow(2.0, 14.0, BG.alpha(0.35))
+        .clip_rounded(18.0)
         .child(panel_strip(title, right))
-        .child(col().w_full().min_w(0.0).padding(9.0).gap(7.0).child(body))
+        .child(col().w_full().min_w(0.0).padding(12.0).gap(8.0).child(body))
 }

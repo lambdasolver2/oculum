@@ -132,7 +132,7 @@ pub(super) const PLATES: &[Plate] = &[
         "Visual pathways to the brain",
         146,
         182,
-        "Follow each color through the optic chiasm. Fibers from the nasal half of each retina cross, while temporal fibers stay on the same side. Each optic tract carries information from both eyes."
+        "Follow each color through the optic chiasm. Fibers from the nasal half of each retina cross, while temporal fibers stay on the same side. So each optic tract carries the opposite half of the visual field, seen by both eyes."
     ),
     plate!(
         385,

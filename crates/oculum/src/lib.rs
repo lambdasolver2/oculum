@@ -52,6 +52,14 @@ export function ocShaderState(ready, failed) {
     st.shaderReady = !!ready;
     st.shaderFailed = !!failed;
 }
+export function ocUi(sheet, clean, typing, done, total, bodyActive, mode) {
+    const st = window.__oculum || (window.__oculum = { frames: 0, fps: 0, firstFrameMs: 0, marks: [] });
+    st.ui = { sheet, clean: !!clean, typing: !!typing, done, total, bodyActive: !!bodyActive, mode: mode | 0 };
+}
+export function ocTyping(typing) {
+    const st = window.__oculum || (window.__oculum = { frames: 0, fps: 0, firstFrameMs: 0, marks: [] });
+    st.typing = !!typing;
+}
 export function ocMark(name, ms) {
     if (typeof window === 'undefined') return;
     const st = window.__oculum || (window.__oculum = { frames: 0, fps: 0, firstFrameMs: 0, marks: [] });
@@ -73,6 +81,10 @@ export function ocMark(name, ms) {
         pub fn fps() -> f32;
         #[wasm_bindgen(js_name = ocShaderState)]
         pub fn shader_state(ready: bool, failed: bool);
+        #[wasm_bindgen(js_name = ocUi)]
+        pub fn ui(sheet: u8, clean: bool, typing: bool, done: u32, total: u32, body_active: bool, mode: u8);
+        #[wasm_bindgen(js_name = ocTyping)]
+        pub fn typing(typing: bool);
         #[wasm_bindgen(js_name = ocMark)]
         pub fn mark(name: &str, ms: f64);
     }
@@ -115,6 +127,7 @@ pub(crate) fn publish_shader_state(ready: bool, failed: bool) {
     }
 }
 
+mod blocks;
 mod body;
 mod case;
 mod cells;
@@ -125,6 +138,7 @@ mod gesture;
 mod optics;
 mod picking;
 mod raster;
+mod shell;
 mod simulation;
 mod state;
 mod theme;
@@ -143,9 +157,23 @@ use state::{
 
 use crate::theme::*;
 
+/// Locally bundled interface fonts (SIL OFL 1.1; notices in assets/fonts/NOTICE.md).
+/// Rune decodes WOFF2 directly; no web font request leaves the page.
+static FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/geist.woff2"),
+    include_bytes!("../assets/fonts/newsreader.woff2"),
+    include_bytes!("../assets/fonts/source-sans-3.woff2"),
+];
+
 /* -------------------------------------------------------------------------- */
 /* Top bar                                                                    */
 /* -------------------------------------------------------------------------- */
+
+/// Native-safe wrapper for the wasm fullscreen bridge.
+pub(crate) fn toggle_fullscreen_native_safe() {
+    #[cfg(target_arch = "wasm32")]
+    web::toggle_fullscreen();
+}
 
 fn kbd(label: &'static str) -> El {
     el()
@@ -225,71 +253,7 @@ fn render_controls(s: &AppState, w: f32) -> El {
 }
 
 fn topbar(s: &AppState, w: f32) -> El {
-    if w<860. {
-        if s.mode==Mode::Atlas && s.mri.is_none(){
-            let panel = |label: &'static str, id: u8| {
-                button(label, s.phone_sheet==id, move |s: &mut AppState| {
-                    s.phone_sheet = if s.phone_sheet==id {0} else {id};
-                }).h(33.)
-            };
-            return row().w_full().h(TOPBAR_H).px(8.).center_y().justify_between()
-                .child(panel("Systems",1))
-                .child(eye::view::dim_switch(s))
-                .child(row().gap(CONTROL_GAP).child(panel("Details",2))
-                    .child(button("⋯",false,|s|s.phone_sheet=3).label("More").w(32.).h(33.)));
-        }
-        let systems = button("Systems", s.phone_sheet==1, |s: &mut AppState| {
-            s.phone_sheet = if s.phone_sheet==1 {0} else {1};
-        }).h(33.);
-        let controls=row().center_y().gap(7.).child(button("Eye",false,body::open_eye))
-            .child(section_title(if s.mri.is_some(){"Orbital MRI"}else{s.mode.label()}));
-        return row().w_full().h(TOPBAR_H).px(8.).center_y().justify_between()
-            .child(systems)
-            .child(controls)
-            .child(row().gap(CONTROL_GAP)
-                .child(button("‹",false,|s: &mut AppState| {
-                    s.phone_sheet = 0;
-                    body::show_body(s);
-                }).label("Full body").h(33.).w(32.))
-                .child(button("⋯",false,|s|s.phone_sheet=if s.phone_sheet==3 {0} else {3}).label("More").w(32.).h(33.)));
-    }
-    let mut tabs = segmented();
-    for mode in Mode::ALL {
-        tabs = tabs.child(mode_tab(mode, s.mode == mode, w < 1240.0));
-    }
-    let views = if s.mode == Mode::Atlas && s.mri.is_some() {
-        button("Eye anatomy",false,body::open_eye)
-    } else if s.mode == Mode::Atlas {
-        eye::view::dim_switch(s)
-    } else {
-        el()
-    };
-    row()
-        .w_full()
-        .h(TOPBAR_H)
-        .px(if w < 1100.0 { 12.0 } else { 28.0 })
-        .gap(8.0)
-        .center_y()
-        .fill(BG)
-        .child(body::atlas_brand())
-        .child(el().grow(1.0))
-        .child(views)
-        .child(el().grow(0.67))
-        .child(tabs)
-        .child(
-            el()
-                .key("help-btn")
-                .role("button")
-                .focusable(true)
-                .size(32.0, 32.0)
-                .center()
-                .radius(16.0)
-                .fill(CARD)
-                .border(1.0, BORDER)
-                .hover_fill(CARD_HI)
-                .child(txt("?", 11.0, 700.0, PANEL_TEXT))
-                .on_press(|s: &mut AppState| s.help_toggle()),
-        )
+    crate::shell::chrome::masthead(s, w)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -398,6 +362,14 @@ fn tour_controls(s: &AppState) -> El {
 }
 
 fn footer(s: &AppState, w: f32) -> El {
+    // Phone eye workspace keeps the shared bottom mode strip; desktop clinical modes float
+    // their controls over the stage. Vision & Simulation always keep their transport.
+    if w < 860.0 && !s.body.active && s.mode == Mode::Atlas && s.mri.is_none() {
+        return body::phone_nav(s, w, FOOTER_H);
+    }
+    if !matches!(s.mode, Mode::Vision | Mode::Simulation) {
+        return el().h(0.0);
+    }
     if w<860.{
         if s.mode==Mode::Atlas && s.mri.is_none(){
             return body::phone_nav(s, w, FOOTER_H);
@@ -523,8 +495,9 @@ fn tour_overlay(s: &AppState, m: &Metrics) -> Option<El> {
                             .on_press(|s: &mut AppState| s.exit_tour()),
                     ),
             )
-            .child(txt(st.title, 12.5, 650.0, TEXT))
-            .child(para(st.body, 10.3, PANEL_TEXT)),
+            .child(display(st.title, 18.0, 440.0, TEXT))
+            .child(para(st.body, 10.3, PANEL_TEXT))
+            .child(tour_controls(s)),
     )
 }
 
@@ -697,60 +670,103 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Mode::Case => case::panels(s, cx, &m),
         Mode::Optics => optics::panels(s, cx, &m),
     };
-    // The middle element fills the remaining height; side panels float over it with absolute pins.
-    let mut main = el()
-        .key("main-stack")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .fill(BG)
-        .child(stage);
-    if w>=860. {main=main.child(left).child(right);}
-    else if s.phone_sheet!=0 {
-        let content=match s.phone_sheet{
-            1=>left,2=>right,
-            _=>{
-                let mut options=col().w_full().gap(8.).padding(12.).scroll(ScrollSpec{stick_bottom:false});
-                for mode in Mode::ALL{
-                    options=options.child(button(mode.label(),s.mode==mode,move|s|s.set_mode(mode)).h(34.));
-                }
-                options=options.child(button("Human anatomy",false,body::show_body).h(34.));
-                flat_panel(8.,8.,w-16.,m.panel_h(),"EXPLORE",None,None,options)
-            }
-        };
-        main=main.child(content);
-    }
+    // Full-bleed stage; the atlas rail/cards float over it as glass surfaces.
     let mut root = col()
         .key("app-root")
         .w_full()
         .h_full()
-        .fill(BG)
-        .child(topbar(s, w))
-        .child(main)
-        .child(footer(s, w));
+        .fill(BG);
+    if s.ui.clean {
+        root = root.child(stage);
+    } else {
+        let mut main = el()
+            .key("main-stack")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .fill(BG)
+            .child(stage);
+        if w >= 1100.0 && !s.ui.rail_folded {
+            main = main.child(left).child(right);
+        } else if w < 860.0 && s.phone_sheet != 0 {
+            let content = match s.phone_sheet {
+                1 => left,
+                2 => right,
+                _ => {
+                    let mut options = col().w_full().gap(8.).padding(12.).scroll(ScrollSpec { stick_bottom: false });
+                    for mode in Mode::ALL {
+                        options = options.child(button(mode.label(), s.mode == mode, move |s| s.set_mode(mode)).h(34.));
+                    }
+                    options = options.child(button("Human anatomy", false, body::show_body).h(34.));
+                    flat_panel(8., 8., w - 16., m.panel_h(), "EXPLORE", None, None, options)
+                }
+            };
+            main = main.child(content);
+        } else if w < 1100.0 {
+            // Compact viewports: floating rail/cards can still be opened from the sheet system.
+            main = main.child(left).child(right);
+        }
+        root = root
+            .child(topbar(s, w))
+            .child(main)
+            .child(footer(s, w));
+    }
     if let Some(t) = toasts_overlay(s, &m) {
         root = root.child(t);
     }
     if let Some(tc) = tour_overlay(s, &m) {
         root = root.child(tc);
     }
-    if let Some(hm) = help_modal(s, w, h) {
-        root = root.child(hm);
+    if w < 760.0 && !s.ui.clean && s.ui.sheet.is_none() {
+        root = root.child(shell::chrome::phone_mode_bar(s, w));
+    }
+    if let Some(ov) = shell::overlay(s, w, h) {
+        root = root.child(ov);
+    }
+    for item in shell::hud(s, w, h) {
+        root = root.child(item);
     }
     gesture::guard(root)
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
+    let mut deferred_close = false;
+    if let Some(at) = s.ui.close_at {
+        if t >= at {
+            s.ui.close_at = None;
+            s.ui.sheet = None;
+            deferred_close = true;
+        } else {
+            tx.wake_after(Duration::from_millis((((at - t) * 1000.0).ceil() as u64).max(1)));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let typing = tx.text_focused();
+        perf::typing(typing);
+        let st = s.blocks.stats();
+        perf::ui(
+            s.ui.sheet.map_or(0, |k| k as u8 + 1),
+            s.ui.clean,
+            typing,
+            st.done() as u32,
+            st.total as u32,
+            s.body.active,
+            s.mode as u8,
+        );
+    }
+    let mut shell_changed = s.poll_blocks(tx) || deferred_close;
     #[cfg(target_arch="wasm32")]
     let eye_changed = eye::tiles::poll(s,tx);
     if s.body.active {
-        return body::poll(&mut s.body, t, tx);
+        let body_changed = body::poll(&mut s.body, t, tx);
+        return body_changed || shell_changed;
     }
     let dt = (t - s.last_clock).clamp(0.0, 0.25);
     s.last_clock = t;
     s.clock = t;
     if s.mode == Mode::Simulation { return vision::poll(s,t,tx) | simulation::poll(s,dt as f32,tx); }
-    let mut changed = false;
+    let mut changed = shell_changed;
     #[cfg(target_arch="wasm32")]
     {changed |= eye_changed;}
     let animating = s.auto_rotate || s.scenario_playing || s.tour_playing;
@@ -863,8 +879,69 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Global atlas shortcuts. While a sheet text field is focused, keys go to the field
+    // first (Rune handles Escape/blur); sheet-dismiss on Escape runs once focus has left the field.
+    if ev.is_command('k') && !tx.text_focused() {
+        s.open_sheet(shell::SheetKind::Search);
+        tx.focus("shell-search-input", true);
+        tx.instant();
+        return true;
+    }
+    // F2 is the bootstrap's Escape stand-in while a Rune text field is focused: Rune's
+    // web text-field blur path re-enters the event loop, so index.html turns that Escape into
+    // F2 before it reaches the field. Text fields ignore function keys; we close/blur cleanly.
+    if matches!(ev.key, Key::Function(2)) {
+        if s.ui.sheet.is_some() {
+            // Defer the tree change out of the key event (Rune web text-field blur re-entrancy).
+            s.queue_sheet_close(tx);
+        } else {
+            tx.blur();
+        }
+        return true;
+    }
     if tx.text_focused() {
         return false;
+    }
+    if matches!(ev.key, Key::Escape) && s.ui.sheet.is_some() {
+        s.ui.sheet = None;
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && s.ui.atlas_tray {
+        s.ui.atlas_tray = false;
+        tx.instant();
+        return true;
+    }
+    if let Key::Text(t) = &ev.key {
+        if s.ui.clean && t.eq_ignore_ascii_case("h") {
+            s.ui.clean = false;
+            return true;
+        }
+    }
+    if let Key::Text(t) = &ev.key {
+        if t == "/" {
+            s.open_sheet(shell::SheetKind::Search);
+            tx.focus("shell-search-input", true);
+            tx.instant();
+            return true;
+        }
+        if t.eq_ignore_ascii_case("h") && s.ui.sheet.is_none() {
+            s.toggle_clean();
+            return true;
+        }
+        if t.eq_ignore_ascii_case("s") && s.ui.sheet.is_none() {
+            s.save_moment();
+            return true;
+        }
+        if s.body.active && t.eq_ignore_ascii_case("g") && s.ui.sheet.is_none() {
+            s.toggle_view_labels();
+            tx.instant();
+            return true;
+        }
+        if s.body.active && t.eq_ignore_ascii_case("f") && s.ui.sheet.is_none() {
+            body::atlas_recenter(s);
+            tx.instant();
+            return true;
+        }
     }
     if s.body.active { return body::key(&mut s.body, &ev.key, tx); }
     if s.mode == Mode::Simulation && !s.help_open {
@@ -937,7 +1014,10 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "+" | "=" => { s.zoom_by(1.16); true }
             "-" | "_" => { s.zoom_by(1.0 / 1.16); true }
             "0" => { s.reset_zoom(); true }
-            "?" => { s.help_toggle(); true }
+            "?" => {
+                s.ui.sheet = if s.ui.sheet == Some(shell::SheetKind::Help) { None } else { Some(shell::SheetKind::Help) };
+                true
+            }
             "[" | "]" if s.camera == state::CameraPreset::Section && s.mode == Mode::Atlas => {
                 let step = if t == "]" { 0.5 } else { -0.5 };
                 let v = s.slice_offset + step;
@@ -952,14 +1032,14 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn start() {
     let spec = AppSpec {
-        title: "OCULUM — Human Anatomy Atlas",
+        title: "OCULUM — Anatomy atlas",
         size: (1280.0, 860.0),
         min_size: Some((320.0, 480.0)),
         init: AppState::new,
         view,
         scenes: &[],
-        fonts: &[],
-        families: ("Inter", "ui-monospace"),
+        fonts: FONTS,
+        families: ("Geist", "ui-monospace"),
         setup: None,
         poll: Some(poll),
         on_key: Some(on_key),

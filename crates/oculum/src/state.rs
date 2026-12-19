@@ -485,6 +485,10 @@ pub const TOUR_STEPS: [TourStep; 11] = [
 pub const MAX_ACCOMMODATION_D: f64 = 9.5;
 
 pub struct AppState {
+    /// atlas shell state (sheets, clean mode, saved moments, search).
+    pub ui: crate::shell::UiState,
+    /// Sharded, content-addressed block scheduler + cache accounting.
+    pub blocks: crate::blocks::Scheduler,
     pub phone_sheet: u8,
     pub body: crate::body::Body,
     pub simulation: crate::simulation::Player,
@@ -620,6 +624,8 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         Self {
+            ui: crate::shell::UiState::new(),
+            blocks: crate::blocks::Scheduler::new(),
             body: crate::body::Body::new(),
             phone_sheet: 0,
             simulation: Default::default(),
@@ -1218,6 +1224,20 @@ impl AppState {
 
     pub fn toggle_labels(&mut self) {
         self.labels = !self.labels;
+    }
+
+    /// Labels of whatever is on screen: the body atlas has its own overlay, every other
+    /// view (eye, classic body workspace) uses `labels`. One switch for menu, help and G.
+    pub fn view_labels(&self) -> bool {
+        if self.body.active && self.body.overview { self.ui.atlas_labels } else { self.labels }
+    }
+
+    pub fn toggle_view_labels(&mut self) {
+        if self.body.active && self.body.overview {
+            self.ui.atlas_labels = !self.ui.atlas_labels;
+        } else {
+            self.labels = !self.labels;
+        }
     }
 
     pub fn set_quality(&mut self, q: Quality) {

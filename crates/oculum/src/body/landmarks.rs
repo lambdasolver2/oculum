@@ -81,10 +81,9 @@ fn state(b: &Body, i: usize) -> Labels {
     }
 }
 
-// controls() has no layout argument. The settled frame is rendered at 1.25x
-// and its width is rounded up to a 64-pixel boundary in body::render.
+// controls() has no layout argument: use the logical stage of the last frame.
 fn compact(b: &Body) -> bool {
-    b.size[0] > 0 && b.size[0] <= 1088
+    b.stage[0] > 0. && b.stage[0] <= 870.
 }
 
 fn show(b: &mut Body, i: usize) {
@@ -92,10 +91,10 @@ fn show(b: &mut Body, i: usize) {
     if !b.landmarks || b.only.as_deref() != Some(&[i]) {
         b.inspect(vec![i]);
         if compact(b) {
-            let [w, h] = b.size;
-            b.half *= (h as f32 / w.max(1) as f32 * 0.8).max(1.);
+            let [w, h] = b.stage;
+            b.half *= (h / w.max(1.) * 0.8).max(1.);
         } else {
-            b.pan[0] = if b.left && b.size[0] > 1280 {
+            b.pan[0] = if b.left && b.stage[0] > 1024. {
                 -0.09
             } else {
                 -0.28

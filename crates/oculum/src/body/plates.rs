@@ -245,8 +245,8 @@ pub(super) fn open(s: &mut AppState) {
         .iter()
         .position(|p| p.system == b.system)
         .unwrap_or(0);
-    let [w, h] = b.size;
-    load(b, index, w as f32 / 1.25, h as f32 / 1.25);
+    let [w, h] = b.stage;
+    load(b, index, w, h);
 }
 
 fn load(b: &mut Body, index: usize, w: f32, h: f32) {
@@ -278,8 +278,8 @@ fn load(b: &mut Body, index: usize, w: f32, h: f32) {
 pub(super) fn review(cases: &mut review::Cases) {
     for (i, p) in PLATES.iter().enumerate() {
         cases.add("plates", format!("{} / {}", p.region, p.title), move |b| {
-            let [w, h] = b.size;
-            load(b, i, w as f32 / 1.25, h as f32 / 1.25);
+            let [w, h] = b.stage;
+            load(b, i, w, h);
             b.tree.original.len() == p.names.len()
         });
     }

@@ -95,7 +95,7 @@ pub(super) fn capture(frame: &gpu::Frame) -> bool {
         f.cursor += f.stride;
         // Decimate time rather than blurring individual frames. The counts
         // are multiples of four, with an extra end pose for reversible joints.
-        let cap = if f.base.width < 860 { 56 } else { 112 } * 1024 * 1024;
+        let cap = if f.base.stage[0] < 690. { 56 } else { 112 } * 1024 * 1024;
         while f.bytes > cap && f.stride < 4 {
             f.stride *= 2;
             let mut index = 0;
@@ -175,6 +175,7 @@ pub(super) fn present(b: &mut Body, tx: &mut Tx) -> bool {
             }
         }
         b.size = [w, h];
+        b.stage = f.base.stage;
         b.pixels.set(w, h, color);
         b.key = 0;
         true

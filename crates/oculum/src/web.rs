@@ -128,3 +128,29 @@ pub async fn sleep(ms: i32) {
     });
     let _ = JsFuture::from(promise).await;
 }
+
+/// Toggle browser fullscreen from a Rust UI handler. Uses standard DOM calls through the
+/// reflective bridge so no extra web-sys feature is required.
+pub fn toggle_fullscreen() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(doc) = get(&js_sys::global(), "document") else { return };
+        // `fullscreenElement` is null (not missing) outside fullscreen: `get` would hide that.
+        let active = ["fullscreenElement", "webkitFullscreenElement"].iter().any(|key| {
+            Reflect::get(&doc, &(*key).into()).is_ok_and(|v| !v.is_null() && !v.is_undefined())
+        });
+        let (target, names) = if active {
+            (doc.clone(), ["exitFullscreen", "webkitExitFullscreen"])
+        } else {
+            let Some(root) = get(&doc, "documentElement") else { return };
+            (root, ["requestFullscreen", "webkitRequestFullscreen"])
+        };
+        // Called synchronously from the press handler, inside the user activation window.
+        let Some(value) = names.iter().find_map(|name| call(&target, name, &[])) else { return };
+        if let Ok(promise) = value.dyn_into::<Promise>() {
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = JsFuture::from(promise).await;
+            });
+        }
+    }
+}

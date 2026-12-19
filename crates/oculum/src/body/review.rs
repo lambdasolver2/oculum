@@ -163,6 +163,7 @@ pub(super) fn poll(b: &mut Body, tx: &mut Tx) -> bool {
         // Reuse Rune's texture across the sweep and keep dimensions for plate fitting.
         let previous = std::mem::replace(b, Body::new());
         b.size = previous.size;
+        b.stage = previous.stage;
         let loaded = (case.load)(b);
         b.pixels = previous.pixels;
         b.flight = None;

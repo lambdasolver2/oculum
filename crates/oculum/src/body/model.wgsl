@@ -5,6 +5,8 @@ struct View {
     options: vec4f, // section axis, hover, selection, shading mode
     pan: vec4f,
     motion: vec4f, // preset, phase, angle in radians, reserved
+    idle: vec4f, // clock seconds, breath value, female variant, breathing enabled
+    frame: vec4f, // shaded width, shaded height, delivered height, thin-structure growth (px)
 }
 @group(0) @binding(0) var<uniform> camera: View;
 @group(0) @binding(1) var<storage, read> parts: array<u32>;
@@ -134,13 +136,63 @@ fn pose(src:vec3f,segment:u32)->vec3f{
     else{p=joint(p,ankle,Z,foot*side*select(-a,a,k==34));}
     return p;
 }
+// Reference atlas living body: female reference proportions and breathing/cardiac deformation,
+// evaluated on rest coordinates so every layer (skin, organs, vessels, nerves) moves coherently.
+fn atlas_shape(src: vec3f) -> vec3f {
+    var q=src;
+    let fem=camera.idle.z;
+    if (fem>0.001) {
+        let shoulder=smoothstep(1.24,1.36,q.y)*(1.0-smoothstep(1.46,1.56,q.y));
+        let hips=smoothstep(0.72,0.84,q.y)*(1.0-smoothstep(0.90,1.00,q.y));
+        let waist=smoothstep(0.98,1.06,q.y)*(1.0-smoothstep(1.12,1.20,q.y));
+        let chest=smoothstep(1.18,1.27,q.y)*(1.0-smoothstep(1.34,1.42,q.y));
+        q.x*=1.0+fem*(-0.075*shoulder+0.09*hips-0.055*waist+0.012*chest);
+        q.z*=1.0+fem*(0.035*hips-0.02*waist);
+        let bx=exp(-(q.x*q.x)/0.0056);
+        let by=exp(-((q.y-1.255)*(q.y-1.255))/0.0032);
+        let front=smoothstep(0.015,0.11,q.z);
+        q.z+=fem*0.018*bx*by*front;
+    }
+    if (camera.idle.w>0.5) {
+        let t=camera.idle.x;
+        let m=camera.idle.y-0.32;
+        let chest=smoothstep(1.08,1.24,q.y)*(1.0-smoothstep(1.42,1.56,q.y));
+        let upper=smoothstep(1.38,1.52,q.y)*(1.0-smoothstep(1.60,1.72,q.y));
+        let torso=smoothstep(0.53,0.92,q.y)*(1.0-smoothstep(1.08,1.36,q.y));
+        let ex=m*0.052*chest;
+        q.x*=1.0+ex;
+        q.z*=1.0+ex*1.15;
+        q.y+=m*0.0045*chest + m*0.0032*upper;
+        q.x+=torso*(0.00235*sin(0.69*t+0.17)+0.00154*cos(0.34*t+2.2));
+        q.z+=0.00215*torso*sin(0.53*t+4.1);
+        let dy=q.y-1.36;
+        let dz=q.z+0.02;
+        let a=chest*(0.009*sin(0.92*t-0.92)+0.004*cos(0.37*t+1.2)+0.018*m);
+        q.y=1.36+dy*cos(a)-dz*sin(a);
+        q.z=-0.02+dy*sin(a)+dz*cos(a);
+        let heart=vec3f(0.036,1.359,-0.012);
+        let d=q-heart;
+        let env=(1.0-smoothstep(0.03,0.18,length(d)))*chest;
+        let beat=pow(max(0.0,sin(t*6.2831853*1.17)),6.0);
+        q+=d*beat*env*0.035;
+    }
+    return q;
+}
 @vertex fn model(@location(0) point: vec3f, @location(1) normal: vec4f, @location(2) id: u32) -> Vertex {
     let segment=(parts[id]>>24u)&0x3fu;
     let ghost=(parts[id]&GHOST)!=0u;
-    let posed=pose(point,segment);
-    let v = rotate(posed-camera.centre.xyz);
+    let shaped=atlas_shape(point);
+    var posed=pose(shaped,segment);
     var n=normal.xyz;
-    if(camera.motion.x>0.5){n=normalize(pose(point+0.00015*n,segment)-posed);}
+    if(camera.motion.x>0.5){n=normalize(pose(atlas_shape(point+0.00015*n),segment)-posed);}
+    // Phone-wire antialiasing: grow opaque surfaces by a fixed fraction of a delivered pixel
+    // so vessels and nerves narrower than a pixel stay continuous instead of breaking into
+    // dashes. Organs grow by well under a millimetre; context and sections stay exact.
+    if (!ghost && camera.options.x==0.0 && camera.frame.z>0.0) {
+        let pixel=2.0*camera.centre.w/camera.frame.z;
+        posed+=normalize(n+vec3f(0.0,0.0,1e-6))*camera.frame.w*pixel;
+    }
+    let v = rotate(posed-camera.centre.xyz);
     var xy = v.xy / (camera.centre.w * vec2f(camera.angles.z, 1.0)) + camera.pan.xy;
     if (parts[id] == 0u) { xy = vec2f(3.0); }
     // Interpolate rest coordinates, not the posed world position: the texture
@@ -214,11 +266,15 @@ fn section_pixel(tissue:vec4f) -> bool {
         // Comparison can pick a ghost directly; other context is passive.
         // material channels for shaded straight-alpha colour.
         let tint=vec3f(f32(paint>>16u),f32((paint>>8u)&255u),f32(paint&255u))/255.0;
+        let skin=paint==0x5b7c95u;
         let key=max(0.0,dot(n,vec3f(-0.48,0.68,0.56)));
         let light=0.46+0.42*key+0.12*n.z;
         let edge=1.0-n.z;
-        let alpha=(0.16+0.17*edge*edge)*select(1.0,camera.pan.w,paint==0xf4deb5u);
-        return GBuffer(vec4f(mix(tint,vec3f(0.79,0.82,0.85),0.50)*light,alpha),
+        let alpha=select(
+            (0.16+0.17*edge*edge)*select(1.0,camera.pan.w,paint==0xf4deb5u),
+            0.24+0.30*edge*edge+0.05*key,
+            skin);
+        return GBuffer(vec4f(mix(tint,vec3f(0.79,0.82,0.85),select(0.50,0.16,skin))*light,alpha),
             select(0u,v.id,camera.motion.w>0.5));
     }
     let opacity=bitcast<f32>(parts[arrayLength(&parts)/2u+v.id]);
@@ -289,7 +345,9 @@ fn decode_normal(encoded:vec2f)->vec3f {
     // Interleaved angles cover the hemisphere across each 3x3 filter footprint.
     let jitter = fract(52.982*fract(dot(vec2f(px),vec2f(0.06711,0.005838))));
     let count = select(12, 24, camera.pan.z > 0.5);
-    let radius = min(48.0,0.052/scale);
+    // Shaded pixels per delivered pixel: keep the reach constant on screen.
+    let supersample = max(1.0,camera.frame.y/max(camera.frame.z,1.0));
+    let radius = min(48.0*supersample,0.052/scale);
     var ray = vec2f(cos(jitter*6.283),sin(jitter*6.283));
     // Rotate by the golden angle without evaluating trig per depth sample.
     let spiral = mat2x2f(vec2f(-0.73737,0.67549),vec2f(-0.67549,-0.73737));
@@ -355,7 +413,7 @@ fn section_color(px:vec2i,id:u32,uv:vec2f,scale:f32,base:vec3f)->vec3f {
     let z=(distance-dot(xy,n.xy))/n.z;
     let basis=mat3x3f(rotate(vec3f(1,0,0)),rotate(vec3f(0,1,0)),rotate(vec3f(0,0,1)));
     let world=camera.centre.xyz+vec3f(xy,z)*basis;
-    let outline=section_edge(px,id,1.35,n);
+    let outline=section_edge(px,id,1.35*max(1.0,camera.frame.y/max(camera.frame.z,1.0)),n);
     var color=base;
     if(camera.options.w==0.0){
         // Illustrative material sampled on the plane, not measured interiors.
@@ -518,4 +576,78 @@ fn highlight(id:u32,color:vec3f,edge:f32)->vec4f {
     }
     if (camera.options.w == 2.0) { color = vec3f(0.98,0.94,0.84)*mix(0.16,1.0,smoothstep(0.0,0.72,n.z)*ao); }
     return highlight(id,color,edge);
+}
+// Delivery: the scene is shaded supersampled; each delivered pixel box-filters its footprint
+// in linear light, so silhouettes, sub-pixel vessels and dithered translucency resolve to
+// smooth coverage instead of stair steps that crawl while the body breathes.
+struct Finish {
+    frame: vec4f, // delivered width, height, dither amount, vignette strength
+    mode: vec4f,  // x: cut-out (transparent background, coverage alpha)
+}
+@group(0) @binding(7) var lit: texture_2d<f32>;
+@group(0) @binding(9) var<uniform> finish: Finish;
+struct Delivered {
+    @location(0) color: vec4f,
+    @location(1) id: u32,
+}
+// Bilinear tap blended after decoding, so fractional ratios stay gamma-correct. At integer
+// ratios every tap lands on a texel centre and this is an exact load.
+fn linear_tap(p: vec2f, last: vec2i) -> vec3f {
+    let q = p-0.5;
+    let base = vec2i(floor(q));
+    let f = q-floor(q);
+    let at = vec4i(base, base+1);
+    let a = pow(textureLoad(lit,clamp(at.xy,vec2i(0),last),0).rgb,vec3f(2.2));
+    let b = pow(textureLoad(lit,clamp(at.zy,vec2i(0),last),0).rgb,vec3f(2.2));
+    let c = pow(textureLoad(lit,clamp(at.xw,vec2i(0),last),0).rgb,vec3f(2.2));
+    let d = pow(textureLoad(lit,clamp(at.zw,vec2i(0),last),0).rgb,vec3f(2.2));
+    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+@fragment fn present(@builtin(position) pos: vec4f) -> Delivered {
+    let size = vec2i(textureDimensions(lit));
+    let last = size-1;
+    let inner = vec2f(size);
+    let ratio = inner/finish.frame.xy;
+    let centre = pos.xy*ratio;
+    let n = i32(clamp(ceil(max(ratio.x,ratio.y)-0.05),1.0,3.0));
+    let cutout = finish.mode.x>0.5;
+    var sum = vec3f(0.0);
+    var covered = 0.0;
+    var found: array<u32,9>;
+    var taps = 0;
+    for (var y = 0; y < n; y++) {
+        for (var x = 0; x < n; x++) {
+            let p = centre+((vec2f(f32(x),f32(y))+0.5)/f32(n)-0.5)*ratio;
+            let id = textureLoad(ids,clamp(vec2i(floor(p)),vec2i(0),last),0).x;
+            found[taps] = id;
+            taps++;
+            if (cutout && id==0u) { continue; }
+            sum += linear_tap(p,last);
+            covered += 1.0;
+        }
+    }
+    // Pick the structure covering most of the pixel, so thin vessels stay pickable.
+    var best = 0u;
+    var most = 0;
+    for (var i = 0; i < taps; i++) {
+        if (found[i]==0u) { continue; }
+        var count = 0;
+        for (var j = 0; j < taps; j++) {
+            if (found[j]==found[i]) { count++; }
+        }
+        if (count>most) { most = count; best = found[i]; }
+    }
+    if (cutout) {
+        if (covered==0.0) { return Delivered(vec4f(0.0),0u); }
+        let straight = pow(sum/covered,vec3f(1.0/2.2));
+        return Delivered(vec4f(saturate(straight),covered/f32(taps)),best);
+    }
+    var color = pow(sum/max(covered,1.0),vec3f(1.0/2.2));
+    // A gentle lens falloff, as in a studio photograph.
+    let xy = (pos.xy/finish.frame.xy-0.5)*2.0;
+    color *= max(0.7,1.0-finish.frame.w*dot(xy,xy));
+    // Sub-LSB dither keeps the dark studio gradient free of 8-bit banding.
+    let noise = fract(52.982*fract(dot(floor(pos.xy),vec2f(0.06711,0.005838))));
+    color += (noise-0.5)*finish.frame.z/255.0;
+    return Delivered(vec4f(saturate(color),1.0),best);
 }

@@ -166,7 +166,7 @@ pub(super) fn controls(b: &Body, w: f32, h: f32, right: f32) -> El {
         .size(w, h)
         .child(
             row()
-                .absolute(0., if phone { 59. } else { 64. })
+                .absolute(0., if phone { 104. } else { 100. })
                 .w(w)
                 .justify_center()
                 .child(selector(b)),
